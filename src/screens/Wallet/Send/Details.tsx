@@ -22,6 +22,7 @@ import {
   LNURL_ARKADE_RAIL,
   ONCHAIN_ROUTE_LOG,
   ONCHAIN_SWAP_RAIL,
+  WALLET_EXIT_RAIL,
   fundedResult,
   isLnurlRail,
   prepareOnchainSend,
@@ -29,7 +30,6 @@ import {
   quoteIsForThisSend,
   trackedPaymentRail,
   withinPricingBudget,
-  WALLET_EXIT_RAIL,
 } from '../../../lib/sendRouter'
 import { extractError } from '../../../lib/error'
 import LoadingLogo from '../../../components/LoadingLogo'
