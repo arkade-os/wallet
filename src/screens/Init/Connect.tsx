@@ -77,10 +77,10 @@ export default function InitConnect() {
 
   return (
     <>
-      <Header text={t('init.connectingToServer')} />
+      <Header text={t('init.connectingToOperator')} />
       <Content>
         <LoadingLogo
-          text={loadingStatus || t('init.connectingToServer')}
+          text={loadingStatus || t('init.connectingToOperator')}
           exitMode={connectDone ? 'fly-up' : 'none'}
           onExitComplete={handleExitComplete}
           done={connectDone}

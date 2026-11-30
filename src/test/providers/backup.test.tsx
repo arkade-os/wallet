@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, waitFor } from '@testing-library/react'
 import { useContext } from 'react'
 import { BackupContext, BackupProvider } from '../../providers/backup'
-import { ConfigContext, ConfigProvider } from '../../providers/config'
-import { readConfigFromStorage } from '../../lib/storage'
+import { ConfigContext } from '../../providers/config'
 import { mockConfigContextValue } from '../screens/mocks'
 import { saveSolverCards } from '../../lib/solverCards'
 import type { Config } from '../../lib/types'
@@ -148,31 +147,6 @@ describe('BackupProvider restore', () => {
       showBalance: false,
       executor: true,
     })
-  })
-
-  it('keeps the local operator when the backup has only the aspUrl of older builds', async () => {
-    localStorage.setItem('config', JSON.stringify({ operatorUrl: 'https://local.server' }))
-    mocks.events = [makeEvent({ config: { aspUrl: 'https://other.server', showBalance: false } }, 100, 100)]
-    let configLoaded = false
-    const Probe = () => {
-      configLoaded = useContext(ConfigContext).configLoaded
-      return null
-    }
-    render(
-      <ConfigProvider>
-        <BackupProvider>
-          <Capture />
-          <Probe />
-        </BackupProvider>
-      </ConfigProvider>,
-    )
-    await waitFor(() => expect(configLoaded).toBe(true))
-
-    await restore(new Uint8Array(32))
-
-    await waitFor(() => expect(readConfigFromStorage()?.showBalance).toBe(false))
-    expect(readConfigFromStorage()?.operatorUrl).toBe('https://local.server')
-    expect(readConfigFromStorage()).not.toHaveProperty('aspUrl')
   })
 
   it('re-enables the Executor on restore even if the backup has it off', async () => {

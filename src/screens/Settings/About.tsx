@@ -24,8 +24,8 @@ export default function About() {
   }, [operatorInfo.unreachable])
 
   const data: TableData = [
-    [t('settings.serverUrl'), operatorInfo.url],
-    [t('settings.serverPubkey'), operatorInfo.signerPubkey],
+    [t('settings.operatorUrl'), operatorInfo.url],
+    [t('settings.operatorPubkey'), operatorInfo.signerPubkey],
     [t('settings.forfeitAddress'), operatorInfo.forfeitAddress],
     [t('common.network'), operatorInfo.network],
     [t('settings.dust'), `${operatorInfo.dust} sats`],

@@ -1,6 +1,6 @@
 import { ReactNode, createContext, useEffect, useState } from 'react'
 import { readConfigFromStorage, saveConfigToStorage } from '../lib/storage'
-import { defaultOperatorUrl, devServer, envOperatorUrl, isExecutorEnabled } from '../lib/constants'
+import { defaultOperatorUrl, devOperatorUrl, envOperatorUrl, isExecutorEnabled } from '../lib/constants'
 import { Config, Currencies, Themes, Unit } from '../lib/types'
 import { normalizeBitcoinUnit } from '../lib/format'
 import { setHapticsEnabled } from '../lib/haptics'
@@ -61,8 +61,6 @@ const updateDefaultConfig = (config: Partial<Config>): Config => {
   const updatedConfig: Config = {
     ...defaultConfig,
     ...config,
-    // older builds stored it as aspUrl, in local storage and in Nostr backups
-    operatorUrl: config.operatorUrl ?? config.aspUrl ?? defaultConfig.operatorUrl,
     // No UI sets this: the build flag always wins over a stored value
     executor: isExecutorEnabled(),
     announcementsSeen: [...announcementsSeen],
@@ -76,14 +74,13 @@ const updateDefaultConfig = (config: Partial<Config>): Config => {
     unit: normalizeBitcoinUnit(config.unit as `${Unit}`),
   }
   // Remove deprecated fields if present
-  if (updatedConfig.aspUrl) delete updatedConfig.aspUrl
   if (updatedConfig.currencyDisplay) delete updatedConfig.currencyDisplay
   if (updatedConfig.fiat) delete updatedConfig.fiat
   return updatedConfig
 }
 
 const shouldUseDevEnvOperator = (operatorUrl: string) =>
-  import.meta.env.DEV && envOperatorUrl() && operatorUrl === devServer
+  import.meta.env.DEV && envOperatorUrl() && operatorUrl === devOperatorUrl
 
 export const resolveTheme = (theme: Themes): Themes.Dark | Themes.Light => {
   if (theme === Themes.Auto) {

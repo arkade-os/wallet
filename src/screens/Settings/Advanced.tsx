@@ -18,7 +18,7 @@ export default function Advanced() {
   const rows = options
     .filter((o) => o.section === SettingsSections.Advanced)
     .filter((o) => o.option !== SettingsOptions.Contracts || devMode)
-    .filter((o) => o.option !== SettingsOptions.Server || !isMainnet(operatorInfo.network))
+    .filter((o) => o.option !== SettingsOptions.Operator || !isMainnet(operatorInfo.network))
     .filter((o) => o.option !== SettingsOptions.Lnurl || Boolean(configuredLnurlServer()))
 
   return (

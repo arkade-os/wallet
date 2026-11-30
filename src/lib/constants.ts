@@ -5,9 +5,9 @@ import { registryIndexUrl, type Network } from '@arkade-os/solver-discovery'
 export const arknoteHRP = 'arknote'
 export const defaultFee = 0
 export const testDomains = ['dev.arkade.money', 'next.arkade.money', 'pages.dev', 'localhost']
-export const devServer = 'http://localhost:7070'
-export const testServer = 'https://mutinynet.arkade.sh'
-export const mainServer = 'https://arkade.computer'
+export const devOperatorUrl = 'http://localhost:7070'
+export const testOperatorUrl = 'https://mutinynet.arkade.sh'
+export const mainOperatorUrl = 'https://arkade.computer'
 export const defaultPassword = 'noah'
 export const minSatsToNudge = 100_000
 export const maxPercentage = import.meta.env.VITE_MAX_PERCENTAGE ?? 10
@@ -25,10 +25,10 @@ export const defaultOperatorUrl = () => {
   if (operatorUrl) return operatorUrl
   for (const domain of testDomains) {
     if (window.location.hostname.includes(domain)) {
-      return window.location.hostname.includes('localhost') ? devServer : testServer
+      return window.location.hostname.includes('localhost') ? devOperatorUrl : testOperatorUrl
     }
   }
-  return mainServer
+  return mainOperatorUrl
 }
 
 export const isMainnet = (network: NetworkName | string): boolean =>

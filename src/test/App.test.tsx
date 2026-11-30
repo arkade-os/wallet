@@ -201,7 +201,7 @@ describe('App startup routing', () => {
       flow: { initInfo: { mnemonic: words, passkeyPrf: true } },
     })
 
-    expect(await screen.findByText('Connecting to server')).toBeInTheDocument()
+    expect(await screen.findByText('Connecting to operator')).toBeInTheDocument()
   })
 
   it('keeps the connect screen up for an ordinary wallet whose pubkey has just landed', async () => {
@@ -213,7 +213,7 @@ describe('App startup routing', () => {
       flow: { initInfo: { mnemonic: words, password: defaultPassword } },
     })
 
-    expect(await screen.findByText('Connecting to server')).toBeInTheDocument()
+    expect(await screen.findByText('Connecting to operator')).toBeInTheDocument()
   })
 
   it('holds a pending app intent until a passkey setup finishes', async () => {

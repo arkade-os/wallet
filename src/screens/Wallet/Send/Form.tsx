@@ -732,11 +732,11 @@ export default function SendForm() {
     lnurlAmountUnavailable,
   ])
 
-  // manage server unreachable error
+  // manage operator unreachable error
   useEffect(() => {
     const errTxt = operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
     if (!operatorInfo.unreachable) {
-      // Server reachable again: clear either unavailable variant we may have
+      // Operator reachable again: clear either unavailable variant we may have
       // shown (generic unreachable or the outdated-client message) without
       // clobbering unrelated errors.
       const outdatedTxt = operatorErrorText({ ...operatorInfo, outdated: true }, errTxt, t('errors.outdatedWallet'))
@@ -744,7 +744,7 @@ export default function SendForm() {
       return
     }
     setError(errTxt)
-    setLabel(t('send.serverUnreachable'))
+    setLabel(t('init.operatorUnreachable'))
   }, [operatorInfo.unreachable, operatorInfo.outdated, t])
 
   // proceed to next step

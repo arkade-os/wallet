@@ -31,7 +31,6 @@ export type Config = {
   unit: Unit
   walletMode: ServiceWorkerWalletMode
   // deprecated
-  aspUrl?: string
   currencyDisplay?: string
   fiat?: Currencies
 }
@@ -81,7 +80,7 @@ export enum SettingsOptions {
   Notes = 'notes',
   Password = 'change password',
   Reset = 'reset wallet',
-  Server = 'server',
+  Operator = 'operator',
   Solvers = 'solvers',
   Support = 'support',
   Theme = 'theme',
