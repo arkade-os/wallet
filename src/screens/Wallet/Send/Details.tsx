@@ -194,6 +194,7 @@ export default function SendDetails() {
         if (cost || !svcWallet) return cost && { cost }
         const most =
           (await maxCollaborativeExit(svcWallet, intentFee(), Number(operatorInfo.dust))) - calcOnchainOutputFee()
+        // `most` is what the exit can deliver, so the exit prices it.
         const atMost =
           most > 0 && most < asked
             ? await previewOnchainCost(router, details.destination!, most, WALLET_EXIT_RAIL)
