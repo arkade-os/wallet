@@ -141,9 +141,9 @@ export const ConfigProvider = ({ children }: { children: ReactNode }) => {
     let config = readConfigFromStorage() ?? { ...defaultConfig }
     // merge with defaults to ensure all fields are present
     config = updateDefaultConfig(config)
-    const devOperatorUrl = envOperatorUrl()
-    if (shouldUseDevEnvOperator(config.operatorUrl) && devOperatorUrl) {
-      config.operatorUrl = devOperatorUrl
+    const envUrl = envOperatorUrl()
+    if (shouldUseDevEnvOperator(config.operatorUrl) && envUrl) {
+      config.operatorUrl = envUrl
     }
     updateConfig(config)
     setConfigLoaded(true)
