@@ -43,7 +43,7 @@ export default function Server() {
   useEffect(() => {
     setError(
       operatorInfo.unreachable
-        ? operatorErrorText(operatorInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))
+        ? operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
         : '',
     )
   }, [operatorInfo.unreachable, operatorInfo.outdated, t])

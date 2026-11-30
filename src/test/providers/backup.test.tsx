@@ -133,7 +133,7 @@ describe('BackupProvider restore', () => {
     expect(mocks.save).toHaveBeenNthCalledWith(3, JSON.stringify({ solverCards: [] }))
   })
 
-  it('keeps the local server and applies the rest of the restored config', async () => {
+  it('keeps the local operator and applies the rest of the restored config', async () => {
     const updateConfig = vi.fn()
     mocks.events = [
       makeEvent({ config: { ...localConfig, operatorUrl: 'https://other.server', showBalance: false } }, 100, 100),

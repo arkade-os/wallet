@@ -1105,7 +1105,7 @@ describe('a changed recipient', () => {
     type(LNURL)
     await waitFor(() => screen.getByDisplayValue(String(SATS)), settle)
     await clickContinue()
-    await waitFor(() => screen.getByText('Arkade server key mismatch'), settle)
+    await waitFor(() => screen.getByText('Operator key mismatch'), settle)
     expect(continueButton()).toBeDisabled()
 
     type(ARK)

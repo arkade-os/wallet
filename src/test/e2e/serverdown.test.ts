@@ -6,5 +6,5 @@ const tr = translations.en
 test('should show server unreachable', async ({ page }) => {
   await page.goto('/')
   await page.context().setOffline(true)
-  await expect(page.getByText(tr.init.arkadeServerUnreachable)).toBeVisible()
+  await expect(page.getByText(tr.init.operatorUnreachable)).toBeVisible()
 })

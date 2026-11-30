@@ -285,7 +285,7 @@ export default function SendForm() {
     setError(
       str === ''
         ? operatorInfo.unreachable
-          ? operatorErrorText(operatorInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))
+          ? operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
           : ''
         : str,
     )
@@ -662,7 +662,7 @@ export default function SendForm() {
     if (arkAddress && arkAddress.length > 0) {
       if (!haveSameServerPubKey(arkAddress, offchainAddr)) {
         // if there's no other way to pay, show error
-        if (!address && !invoice) return setRecipientError(t('send.arkadeServerKeyMismatch'))
+        if (!address && !invoice) return setRecipientError(t('send.operatorKeyMismatch'))
         // remove ark address from possibilities to send and continue
         // we will try to pay to lightning or mainnet instead
         setSendInfo((prev) => ({ ...prev, arkAddress: '' }))
@@ -734,7 +734,7 @@ export default function SendForm() {
 
   // manage server unreachable error
   useEffect(() => {
-    const errTxt = operatorErrorText(operatorInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))
+    const errTxt = operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
     if (!operatorInfo.unreachable) {
       // Server reachable again: clear either unavailable variant we may have
       // shown (generic unreachable or the outdated-client message) without
@@ -955,7 +955,7 @@ export default function SendForm() {
             return
           }
           if (!haveSameServerPubKey(arkAddress, receivingAddresses.offchainAddr)) {
-            setRecipientError(t('send.arkadeServerKeyMismatch'))
+            setRecipientError(t('send.operatorKeyMismatch'))
             setProcessing(false)
             return
           }

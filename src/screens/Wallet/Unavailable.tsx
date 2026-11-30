@@ -18,7 +18,7 @@ export default function Unavailable() {
   // Check JavaScript capabilities on mount
   useEffect(() => {
     if (operatorInfo.unreachable)
-      return setError(operatorErrorText(operatorInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet')))
+      return setError(operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet')))
     detectJSCapabilities()
       .then((result) => {
         if (result.isSupported) return

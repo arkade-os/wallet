@@ -160,7 +160,7 @@ export default function Wallet() {
             <WalletStaggerChild animate={shouldStagger}>
               <ErrorMessage
                 error={error}
-                text={operatorErrorText(operatorInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))}
+                text={operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))}
               />
             </WalletStaggerChild>
           ) : null}

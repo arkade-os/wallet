@@ -33,7 +33,7 @@ export default function NotesRedeem() {
   useEffect(() => {
     setError(
       operatorInfo.unreachable
-        ? operatorErrorText(operatorInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))
+        ? operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
         : (noteInfo.error ?? ''),
     )
   }, [operatorInfo.unreachable, operatorInfo.outdated, noteInfo.error, t])

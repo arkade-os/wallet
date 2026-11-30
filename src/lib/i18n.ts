@@ -244,7 +244,7 @@ export const translations = {
     },
     init: {
       addressRotation: 'Address rotation',
-      arkadeServerUnreachable: 'Arkade server unreachable',
+      operatorUnreachable: 'Operator unreachable',
       biometricsDescription:
         'This will allow you to log in easily through biometrics without a need to remember the password.',
       connectingToServer: 'Connecting to server',
@@ -504,7 +504,7 @@ export const translations = {
       amountBelowOneSat: 'Amount below 1 satoshi',
       amountTooLow: 'Amount too low',
       amountToSend: 'Amount to send',
-      arkadeServerKeyMismatch: 'Arkade server key mismatch',
+      operatorKeyMismatch: 'Operator key mismatch',
       asset: 'Asset',
       assetsOnlyToArkade: 'Assets can only be sent to Arkade addresses',
       available: '{amount} available',
@@ -1226,7 +1226,7 @@ export const translations = {
     },
     init: {
       addressRotation: 'Rotación de direcciones',
-      arkadeServerUnreachable: 'Servidor de Arkade inaccesible',
+      operatorUnreachable: 'Operador inaccesible',
       biometricsDescription:
         'Esto te permitirá iniciar sesión fácilmente con datos biométricos sin necesidad de recordar la contraseña.',
       connectingToServer: 'Conectando al servidor',
@@ -1487,7 +1487,7 @@ export const translations = {
       amountBelowOneSat: 'Monto por debajo de 1 satoshi',
       amountTooLow: 'Monto demasiado bajo',
       amountToSend: 'Monto a enviar',
-      arkadeServerKeyMismatch: 'La clave del servidor Arkade no coincide',
+      operatorKeyMismatch: 'La clave del operador no coincide',
       asset: 'Activo',
       assetsOnlyToArkade: 'Los activos solo pueden enviarse a direcciones Arkade',
       available: '{amount} disponible',
@@ -2216,7 +2216,7 @@ export const translations = {
     },
     init: {
       addressRotation: 'Alternância de endereços',
-      arkadeServerUnreachable: 'Servidor Arkade inacessível',
+      operatorUnreachable: 'Operador inacessível',
       biometricsDescription:
         'Isso permitirá que você entre facilmente usando dados biométricos, sem precisar lembrar a senha.',
       connectingToServer: 'Conectando ao servidor',
@@ -2477,7 +2477,7 @@ export const translations = {
       amountBelowOneSat: 'Valor abaixo de 1 satoshi',
       amountTooLow: 'Valor muito baixo',
       amountToSend: 'Valor a enviar',
-      arkadeServerKeyMismatch: 'A chave do servidor Arkade não corresponde',
+      operatorKeyMismatch: 'A chave do operador não corresponde',
       asset: 'Ativo',
       assetsOnlyToArkade: 'Ativos só podem ser enviados para endereços Arkade',
       available: '{amount} disponível',
