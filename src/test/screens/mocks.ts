@@ -197,7 +197,7 @@ export const mockLimitsContextValue = {
 
 export const mockSvcWallet = {
   identity: SingleKey.fromRandomBytes(),
-  getArkadeInfo: () => Promise.resolve({}),
+  getOperatorInfo: () => Promise.resolve({}),
   getArkadeReader: () => Promise.resolve({}),
   getAddress: () => '',
   getBoardingAddress: () => Promise.resolve(''),
