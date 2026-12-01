@@ -32,7 +32,7 @@ Users control their own keys. Remote servers, operators, solvers, plugins, peers
 
 ## Security Invariants
 
-- Private keys, seeds, signing material, and production credentials must never be sent to Arkade servers or emitted in logs, analytics, or crash reports. A user-initiated backup or export is the only exception, and it must be explicit, clearly labeled, and treated as sensitive.
+- Private keys, seeds, signing material, and production credentials must never be sent to the operator or other servers, or emitted in logs, analytics, or crash reports. A user-initiated backup or export is the only exception, and it must be explicit, clearly labeled, and treated as sensitive.
 - A client must validate network, server identity, address, amount, fee, asset, signatures, and contract artifact before signing, and must sign only the transaction intent shown to the user.
 - Remote content, relay messages, quotes, package updates, and generated bindings must not gain arbitrary code execution or weaken local transaction checks.
 - Backup, restore, mint, payment, and recovery retries must not duplicate a spend, issuance, payment, or payout when an earlier outcome is unknown.

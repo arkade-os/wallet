@@ -142,7 +142,7 @@ export async function runNewAssetMint(
     const walletAddress = await wallet.getAddress()
     let pending = readPendingAssetMint()
     if (pending && (!(await ownsAddress(wallet, pending.walletAddress)) || pending.server !== server)) {
-      throw new Error('A pending asset mint belongs to another wallet or server. Restore it before minting.')
+      throw new Error('A pending asset mint belongs to another wallet or operator. Restore it before minting.')
     }
     if (pending && create) {
       onChange(pending)
