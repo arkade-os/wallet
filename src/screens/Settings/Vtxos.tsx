@@ -44,7 +44,7 @@ export default function Vtxos() {
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { assetMetadataCache, reloadWallet, vtxos, vtxoManager, wallet, svcWallet, revalidatingOperator } =
     useContext(WalletContext)
-  const operatorUnavailable = aspInfo.unreachable || revalidatingOperator
+  const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
   const { language, t } = useTranslation()
 
   const defaultLabel = t('vtxos.renewVirtualCoins')

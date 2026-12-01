@@ -22,7 +22,7 @@ export default function NotesRedeem() {
   const { noteInfo } = useContext(FlowContext)
   const { navigate } = useContext(NavigationContext)
   const { svcWallet, revalidatingOperator } = useContext(WalletContext)
-  const operatorUnavailable = aspInfo.unreachable || revalidatingOperator
+  const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
   const { t } = useTranslation()
 
   const defaultButtonLabel = t('notes.redeemNote')
