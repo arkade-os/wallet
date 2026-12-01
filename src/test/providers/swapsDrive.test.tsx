@@ -431,7 +431,7 @@ const lightningQuote = (id = 'chained-ln', expiresAt = now + 60): Quote => ({
   market: { kind: 'restored', backend: 'rfq' },
 })
 
-const conversionQuote = (id = 'chained-conversion'): Quote & { carrierSats: bigint } => ({
+const conversionQuote = (id = 'chained-conversion'): Quote & { depositCarrierSats: bigint } => ({
   id,
   route: {
     give: { corridor: 'arkade', asset: token, instrument: { kind: 'wallet' } },
@@ -442,7 +442,7 @@ const conversionQuote = (id = 'chained-conversion'): Quote & { carrierSats: bigi
   fee: { asset: btc, amount: 10n },
   expiresAt: now + 90,
   market: { kind: 'restored', backend: 'rfq' },
-  carrierSats: carrier,
+  depositCarrierSats: carrier,
 })
 
 const recordTerms = (quote: Quote) => ({

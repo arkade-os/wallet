@@ -58,7 +58,7 @@ function assetQuote(from: AssetId<'arkade'>, to: AssetId<'arkade'>, give: bigint
 }
 
 const receiveAsset = assetQuote(bitcoin, token, bridge, 20n)
-const sellAsset = { ...assetQuote(token, bitcoin, 20n, bridge), carrierSats: 330n }
+const sellAsset = { ...assetQuote(token, bitcoin, 20n, bridge), depositCarrierSats: 330n }
 
 const recordTerms = (quote: Quote) => ({
   id: quote.id,
