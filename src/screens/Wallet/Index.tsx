@@ -1,9 +1,9 @@
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import DismissibleBanner from '../../components/DismissibleBanner'
 import ErrorMessage from '../../components/Error'
-import { AspContext } from '../../providers/asp'
 import { WalletContext } from '../../providers/wallet'
-import { aspErrorText } from '../../lib/asp'
+import { OperatorContext } from '../../providers/operator'
+import { operatorErrorText } from '../../lib/operator'
 import { ConfigContext } from '../../providers/config'
 import HomeIcon from '../../icons/Home'
 import Padded from '../../components/Padded'
@@ -28,8 +28,8 @@ import { BackupContext } from '@/providers/backup'
 import { useTranslation } from '../../providers/language'
 
 export default function Wallet() {
-  const { aspInfo } = useContext(AspContext)
   const { revalidatingOperator, operatorRevalidationFailed } = useContext(WalletContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { announcement } = useContext(AnnouncementContext)
   const { config } = useContext(ConfigContext)
   const { backupAndUpdateConfig } = useContext(BackupContext)
@@ -125,17 +125,17 @@ export default function Wallet() {
             <PortfolioHero ref={balanceRef} collapseProgress={balanceCollapseProgress} />
             <div role='status'>
               <ErrorMessage
-                error={aspInfo.unreachable || Boolean(operatorRevalidationFailed)}
+                error={operatorInfo.unreachable || Boolean(operatorRevalidationFailed)}
                 text={
-                  aspInfo.unreachable
-                    ? aspErrorText(aspInfo, t('wallet.showingLastSyncedData'), t('errors.outdatedWallet'))
+                  operatorInfo.unreachable
+                    ? operatorErrorText(operatorInfo, t('wallet.showingLastSyncedData'), t('errors.outdatedWallet'))
                     : t('wallet.operatorSignerUnverified')
                 }
               />
             </div>
           </WalletStaggerChild>
           <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
-            <HomeQuickActions operatorUnavailable={aspInfo.unreachable || Boolean(revalidatingOperator)} />
+            <HomeQuickActions operatorUnavailable={operatorInfo.unreachable || Boolean(revalidatingOperator)} />
           </WalletStaggerChild>
           {hasHomeNotices ? (
             <WalletStaggerChild animate={shouldStagger}>

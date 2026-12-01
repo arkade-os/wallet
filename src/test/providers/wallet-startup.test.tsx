@@ -2,9 +2,9 @@ import { act, render, waitFor } from '@testing-library/react'
 import { useContext } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
-import { AspContext, type AspInfo } from '../../providers/asp'
+import { OperatorContext, type OperatorInfo } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
-import { mockAspContextValue, mockConfigContextValue } from '../screens/mocks'
+import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
 import fixtures from '../fixtures.json'
 
 // A fresh service per test: a provider outlives its test (its status ping keeps running), and must
@@ -53,18 +53,18 @@ const startWallet = async (
   config = mockConfigContextValue.config,
   credentials: Parameters<typeof wallet.initWallet>[0] = { privateKey: new Uint8Array(32).fill(1) },
 ) => {
-  const tree = (aspInfo: AspInfo) => (
-    <AspContext.Provider value={{ ...mockAspContextValue, aspInfo }}>
+  const tree = (operatorInfo: OperatorInfo) => (
+    <OperatorContext.Provider value={{ ...mockOperatorContextValue, operatorInfo }}>
       <ConfigContext.Provider value={{ ...mockConfigContextValue, config }}>
         <WalletProvider>
           <Capture />
         </WalletProvider>
       </ConfigContext.Provider>
-    </AspContext.Provider>
+    </OperatorContext.Provider>
   )
-  const { rerender } = render(tree(mockAspContextValue.aspInfo))
+  const { rerender } = render(tree(mockOperatorContextValue.operatorInfo))
   await act(() => wallet.initWallet(credentials))
-  return (aspInfo: AspInfo) => rerender(tree(aspInfo))
+  return (operatorInfo: OperatorInfo) => rerender(tree(operatorInfo))
 }
 
 // reloadWallet is the only caller of an unfiltered getVtxos()
@@ -106,7 +106,7 @@ it('tries one restart for a persistent signer mismatch and resumes after the sig
   const [oldAddress, newAddress] = fixtures.lib.address.ark
   const { getAddress } = mocks.current.service
   getAddress.mockResolvedValue(oldAddress.address)
-  const operator = { ...mockAspContextValue.aspInfo, signerPubkey: newAddress.serverPubKey }
+  const operator = { ...mockOperatorContextValue.operatorInfo, signerPubkey: newAddress.serverPubKey }
 
   updateOperator({ ...operator, unreachable: true })
   expect(wallet.revalidatingOperator).toBe(true)
@@ -145,7 +145,7 @@ it('registers the boarding watch with a configured Executor, then reloads', asyn
   await startWallet()
 
   expect(mocks.setup).toHaveBeenCalledWith(expect.objectContaining({ executorUrl: 'https://executor.example' }))
-  // the mocked Ark server is on regtest, whose VTXOs expire after a day
+  // the mocked operator is on regtest, whose VTXOs expire after a day
   await vi.waitFor(() =>
     expect(mocks.current.service.executor.registerBoarding).toHaveBeenCalledWith(
       { renewalWindow: 43_200, maxFee: 1_000 },
@@ -254,13 +254,12 @@ describe('Executor registration state', () => {
     return (await Promise.race([p, Promise.resolve(sentinel)])) === sentinel
   }
 
-  it('settles after both registrations and records the renewal address of a static wallet', async () => {
+  it('settles after both registrations', async () => {
     withExecutor()
     mocks.current.service.executor.registerRenewal.mockResolvedValue(registration(RENEWAL))
     await startWallet()
 
-    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'success', renewalAddress: RENEWAL })
-    await vi.waitFor(() => expect(wallet.executorRenewalAddress).toBe(RENEWAL))
+    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'success' })
     expect(wallet.executorStatus).toBe('success')
     expect(wallet.executorSettledCount).toBe(1)
   })
@@ -278,34 +277,21 @@ describe('Executor registration state', () => {
     await expect(wallet.executorSettled()).resolves.toMatchObject({ status: 'success' })
   })
 
-  it('does not record a renewal address on an HD wallet', async () => {
-    withExecutor()
-    mocks.current.service.executor.registerRenewal.mockResolvedValue(registration(RENEWAL))
-    await startWallet(mockConfigContextValue.config, {
-      mnemonic: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
-      walletMode: 'hd',
-    })
-
-    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'success', renewalAddress: undefined })
-    expect(wallet.executorRenewalAddress).toBeUndefined()
-  })
-
-  it('settles as a failure when the boarding registration fails, keeping a renewal address it did get', async () => {
+  it('settles as a failure when the boarding registration fails', async () => {
     withExecutor()
     mocks.current.service.executor.registerBoarding.mockRejectedValue(new Error('unreachable'))
     mocks.current.service.executor.registerRenewal.mockResolvedValue(registration(RENEWAL))
     await startWallet()
 
-    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'failure', renewalAddress: RENEWAL })
+    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'failure' })
   })
 
-  it('settles as a failure, without an address, when the renewal registration fails', async () => {
+  it('settles as a failure when the renewal registration fails', async () => {
     withExecutor()
     mocks.current.service.executor.registerRenewal.mockRejectedValue(new Error('parameters differ'))
     await startWallet()
 
     await expect(wallet.executorSettled()).resolves.toEqual({ status: 'failure' })
-    expect(wallet.executorRenewalAddress).toBeUndefined()
   })
 
   it('settles at once without an Executor URL', async () => {
@@ -324,7 +310,7 @@ describe('Executor registration state', () => {
     await vi.waitFor(() => expect(wallet.executorSettledCount).toBe(1))
   })
 
-  it('settles, and forgets the address, on lock', async () => {
+  it('settles on lock', async () => {
     withExecutor()
     let renewed!: (r: unknown) => void
     mocks.current.service.executor.registerRenewal.mockReturnValue(new Promise((r) => (renewed = r)))
@@ -338,7 +324,6 @@ describe('Executor registration state', () => {
     await expect(pending).resolves.toEqual({ status: 'no-executor' })
     // the aborted session cannot come back with its late answer
     await act(async () => renewed(registration(RENEWAL)))
-    expect(wallet.executorRenewalAddress).toBeUndefined()
     expect(wallet.executorStatus).toBe('no-executor')
     expect(wallet.executorSettledCount).toBe(0)
   })
@@ -400,11 +385,10 @@ describe('Executor registration state', () => {
 
     await act(async () => first(registration('tark1old')))
     expect(await isPending(pending)).toBe(true)
-    expect(wallet.executorRenewalAddress).toBeUndefined()
     expect(wallet.executorSettledCount).toBe(0)
 
     await act(async () => second(registration(RENEWAL)))
-    await expect(pending).resolves.toEqual({ status: 'success', renewalAddress: RENEWAL })
+    await expect(pending).resolves.toEqual({ status: 'success' })
   })
 })
 

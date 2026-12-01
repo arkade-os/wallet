@@ -1,10 +1,10 @@
 import { ReactNode, createContext, useContext, useEffect, useState } from 'react'
-import { ArkadeInfo, ScheduledSession } from '@arkade-os/sdk'
-import { emptyAspInfo, getAspInfo } from '../lib/asp'
 import { readWalletFromStorage } from '../lib/storage'
+import { OperatorInfo as SdkOperatorInfo, ScheduledSession } from '@arkade-os/sdk'
+import { emptyOperatorInfo, getOperatorInfo } from '../lib/operator'
 import { ConfigContext } from './config'
 
-export type AspInfo = ArkadeInfo & {
+export type OperatorInfo = SdkOperatorInfo & {
   unreachable: boolean
   url: string
   retryable?: boolean
@@ -15,28 +15,28 @@ export type AspInfo = ArkadeInfo & {
   minBuildVersion?: string
 }
 
-interface AspContextProps {
-  aspInfo: AspInfo
+interface OperatorContextProps {
+  operatorInfo: OperatorInfo
   calcBestMarketHour: (nextRollOver: number) => ScheduledSession | undefined
   calcNextMarketHour: (nextRollOver: number) => ScheduledSession | undefined
-  setAspInfo: (info: AspInfo) => void
+  setOperatorInfo: (info: OperatorInfo) => void
 }
 
-export const AspContext = createContext<AspContextProps>({
-  aspInfo: emptyAspInfo,
+export const OperatorContext = createContext<OperatorContextProps>({
+  operatorInfo: emptyOperatorInfo,
   calcBestMarketHour: () => undefined,
   calcNextMarketHour: () => undefined,
-  setAspInfo: () => {},
+  setOperatorInfo: () => {},
 })
 
-export const AspProvider = ({ children }: { children: ReactNode }) => {
+export const OperatorProvider = ({ children }: { children: ReactNode }) => {
   const { config, configLoaded } = useContext(ConfigContext)
 
-  const [aspInfo, setAspInfo] = useState(emptyAspInfo)
+  const [operatorInfo, setOperatorInfo] = useState(emptyOperatorInfo)
 
   useEffect(() => {
-    if (!config.aspUrl || !configLoaded) return
-    const url = config.aspUrl
+    if (!config.operatorUrl || !configLoaded) return
+    const url = config.operatorUrl
     let cancelled = false
     let checking = false
     let timer: ReturnType<typeof setTimeout>
@@ -44,11 +44,11 @@ export const AspProvider = ({ children }: { children: ReactNode }) => {
       if (checking) return
       checking = true
       clearTimeout(timer)
-      const info = await getAspInfo(url).catch(() => ({ ...emptyAspInfo, unreachable: true, url }))
+      const info = await getOperatorInfo(url).catch(() => ({ ...emptyOperatorInfo, unreachable: true, url }))
       if (cancelled) return
       checking = false
       const wallet = readWalletFromStorage()
-      setAspInfo((previous) => {
+      setOperatorInfo((previous) => {
         if (!info.retryable) return info
         if (previous.url === url && previous.signerPubkey) {
           return { ...previous, unreachable: true, retryable: true, serviceStatus: {} }
@@ -58,7 +58,7 @@ export const AspProvider = ({ children }: { children: ReactNode }) => {
       })
       timer = setTimeout(check, info.unreachable ? 10_000 : 60_000)
     }
-    setAspInfo(emptyAspInfo)
+    setOperatorInfo(emptyOperatorInfo)
     void check()
     window.addEventListener('online', check)
     return () => {
@@ -66,7 +66,7 @@ export const AspProvider = ({ children }: { children: ReactNode }) => {
       clearTimeout(timer)
       window.removeEventListener('online', check)
     }
-  }, [config.aspUrl, configLoaded])
+  }, [config.operatorUrl, configLoaded])
 
   /**
    * Calculates the best market hour that fits within the given expiration time.
@@ -75,10 +75,10 @@ export const AspProvider = ({ children }: { children: ReactNode }) => {
    * @returns The best market hour with duration, or undefined if none found
    */
   const calcBestMarketHour = (expiration: number): ScheduledSession | undefined => {
-    if (!aspInfo.scheduledSession) return undefined
-    let startTime = aspInfo.scheduledSession.nextStartTime
+    if (!operatorInfo.scheduledSession) return undefined
+    let startTime = operatorInfo.scheduledSession.nextStartTime
     if (startTime > expiration) return undefined
-    const period = aspInfo.scheduledSession.period
+    const period = operatorInfo.scheduledSession.period
     if (period <= 0) return undefined
     // a period too small will result in too many iterations,
     // so we limit it to 3600 iterations to prevent performance issues
@@ -88,9 +88,9 @@ export const AspProvider = ({ children }: { children: ReactNode }) => {
       startTime += period
     }
     return {
-      ...aspInfo.scheduledSession,
+      ...operatorInfo.scheduledSession,
       nextStartTime: startTime,
-      nextEndTime: startTime + aspInfo.scheduledSession.duration,
+      nextEndTime: startTime + operatorInfo.scheduledSession.duration,
     }
   }
 
@@ -100,26 +100,26 @@ export const AspProvider = ({ children }: { children: ReactNode }) => {
    * @returns The next market hour with duration, or undefined if it starts after expiration
    */
   const calcNextMarketHour = (expiration: number): ScheduledSession | undefined => {
-    if (!aspInfo.scheduledSession) return undefined
-    let startTime = aspInfo.scheduledSession.nextStartTime
+    if (!operatorInfo.scheduledSession) return undefined
+    let startTime = operatorInfo.scheduledSession.nextStartTime
     if (startTime > expiration) return undefined
     return {
-      ...aspInfo.scheduledSession,
+      ...operatorInfo.scheduledSession,
       nextStartTime: startTime,
-      nextEndTime: startTime + aspInfo.scheduledSession.duration,
+      nextEndTime: startTime + operatorInfo.scheduledSession.duration,
     }
   }
 
   return (
-    <AspContext.Provider
+    <OperatorContext.Provider
       value={{
-        aspInfo,
+        operatorInfo,
         calcBestMarketHour,
         calcNextMarketHour,
-        setAspInfo,
+        setOperatorInfo,
       }}
     >
       {children}
-    </AspContext.Provider>
+    </OperatorContext.Provider>
   )
 }

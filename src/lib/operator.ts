@@ -1,7 +1,7 @@
 import {
   IWallet,
   ArkNote,
-  RestArkProvider,
+  RestOperatorProvider,
   ExtendedCoin,
   ServiceWorkerWallet,
   ExtendedVirtualCoin,
@@ -17,9 +17,10 @@ import {
   ArkAddress,
   Estimator,
   IntentFeeConfig,
+  toXOnlySignerHex,
 } from '@arkade-os/sdk'
 import { Addresses, Tx, Vtxo, Wallet } from './types'
-import { AspInfo } from '../providers/asp'
+import { OperatorInfo } from '../providers/operator'
 import { consoleError } from './logs'
 import { getConfirmedAndNotExpiredUtxos } from './utxo'
 import * as Sentry from '@sentry/react'
@@ -34,7 +35,7 @@ const emptyFees: FeeInfo = {
   txFeeRate: '',
 }
 
-export const emptyAspInfo: AspInfo = {
+export const emptyOperatorInfo: OperatorInfo = {
   boardingExitDelay: BigInt(0),
   checkpointTapscript: '',
   deprecatedSigners: [],
@@ -75,13 +76,13 @@ const BUILD_VERSION_TOO_OLD = 'BUILD_VERSION_TOO_OLD'
 // to each caller's existing wording for the non-outdated case. `outdatedText`
 // lets callers localize the update-required message; it defaults to English so
 // existing callers and tests keep working unchanged.
-export const aspErrorText = (info: AspInfo, fallback: string, outdatedText?: string): string =>
+export const operatorErrorText = (info: OperatorInfo, fallback: string, outdatedText?: string): string =>
   info.outdated
     ? (outdatedText ??
       'Your wallet is outdated and needs to be updated to be compatible with the latest Arkade version.')
     : fallback
 
-export const canOpenWithCachedOperator = (wallet: Wallet, info: AspInfo): boolean =>
+export const canOpenWithCachedOperator = (wallet: Wallet, info: OperatorInfo): boolean =>
   Boolean(
     wallet.pubkey &&
       wallet.network &&
@@ -239,18 +240,18 @@ export const collaborativeExitWithFees = async (
   }
 }
 
-export const getAspInfo = async (url: string): Promise<AspInfo> => {
+export const getOperatorInfo = async (url: string): Promise<OperatorInfo> => {
   let fullUrl = url
   if (url.startsWith('localhost') || url.startsWith('127.0.0.1')) fullUrl = 'http://' + url
   else if (!url.startsWith('http')) fullUrl = 'https://' + url
-  const provider = new RestArkProvider(fullUrl)
+  const provider = new RestOperatorProvider(fullUrl)
   try {
     const infos = await provider.getInfo()
     getNetwork(infos.network as NetworkName)
     toXOnlySignerHex(infos.signerPubkey)
     return { ...infos, unreachable: false, url }
   } catch (err) {
-    consoleError(err, 'error getting asp info')
+    consoleError(err, 'error getting operator info')
     // A too-old client is rejected with a structured BUILD_VERSION_TOO_OLD error
     // (handleError in the SDK surfaces it as a typed ArkError). Surface it as an
     // actionable "update your wallet" state instead of a generic unreachable.
@@ -259,9 +260,9 @@ export const getAspInfo = async (url: string): Promise<AspInfo> => {
       // since arkd's guard error reaches us without populated metadata.
       const minBuildVersion =
         err.metadata?.min_version ?? err.metadata?.minVersion ?? err.message.match(/>=\s*v?([\d.]+)/)?.[1]
-      return { ...emptyAspInfo, unreachable: true, outdated: true, minBuildVersion, url }
+      return { ...emptyOperatorInfo, unreachable: true, outdated: true, minBuildVersion, url }
     }
-    return { ...emptyAspInfo, unreachable: true, retryable: isRetryableProviderError(err), url }
+    return { ...emptyOperatorInfo, unreachable: true, retryable: isRetryableProviderError(err), url }
   }
 }
 
@@ -347,35 +348,45 @@ export const getReceivingAddresses = async (wallet: IWallet): Promise<Addresses>
 /** How long Receive waits for the unlock-time Executor registration. The SDK's own request deadline is 30 s. */
 export const EXECUTOR_SETTLE_TIMEOUT_MS = 5_000
 
-/** What the user is shown to receive on. `ownAddr` is the wallet's own Ark address (`getAddress()`) and what every
- * other use keeps; `displayOffchainAddr` is the Executor renewal contract when one is recorded, else `ownAddr`. */
+/** What the user is shown to receive on. `ownAddr` is the wallet's own Ark address (`getOwnAddress()`), which the
+ * LNURL binding and support use; `displayOffchainAddr` is `getAddress()`, the Executor renewal contract when one is
+ * live, else the own address. */
 export type DisplayAddresses = {
   boardingAddr: string
   ownAddr: string
   displayOffchainAddr: string
 }
 
+/** The wallet's own Ark address, never the Executor twin `getAddress()` answers once renewal is registered. Falls back
+ * to `getAddress()` where the wallet has no `getOwnAddress` (a worker older than SDK 0.5.15 answers the own address
+ * there). */
+export const ownAddress = async (wallet: Pick<IWallet, 'getAddress' | 'getOwnAddress'>): Promise<string> =>
+  (await wallet.getOwnAddress?.()) ?? wallet.getAddress()
+
 /** Addresses for screens that show them to the user. Waits (bounded) for the Executor registration first: until it
- * settles the SDK answers `getBoardingAddress()` with an address the Executor does not watch. Never throws on a
- * failed or slow registration — the fallback is the SDK's own addresses. Does not change `getReceivingAddresses`. */
+ * settles the SDK can answer an unwatched boarding address and the own Ark address. Never throws on a failed or slow
+ * registration — the fallback is the SDK's own addresses. Does not change `getReceivingAddresses`. */
 export const getDisplayAddresses = async (
   wallet: IWallet,
-  executor?: { settled: () => Promise<{ status?: string; renewalAddress?: string }>; timeoutMs?: number },
+  executor?: { settled: () => Promise<unknown>; timeoutMs?: number },
 ): Promise<DisplayAddresses> => {
-  let renewalAddress: string | undefined
   if (executor) {
     let timer: number | undefined
     const timeout = new Promise<undefined>((resolve) => {
       timer = window.setTimeout(resolve, executor.timeoutMs ?? EXECUTOR_SETTLE_TIMEOUT_MS)
     })
     try {
-      renewalAddress = (await Promise.race([executor.settled().catch(() => undefined), timeout]))?.renewalAddress
+      await Promise.race([executor.settled().catch(() => undefined), timeout])
     } finally {
       window.clearTimeout(timer)
     }
   }
-  const { offchainAddr, boardingAddr } = await getReceivingAddresses(wallet)
-  return { boardingAddr, ownAddr: offchainAddr, displayOffchainAddr: renewalAddress || offchainAddr }
+  const [boardingAddr, ownAddr, displayOffchainAddr] = await Promise.all([
+    wallet.getBoardingAddress(),
+    ownAddress(wallet),
+    wallet.getAddress(),
+  ])
+  return { boardingAddr, ownAddr, displayOffchainAddr }
 }
 
 export const redeemNotes = async (wallet: IWallet, notes: string[]): Promise<void> => {
@@ -474,7 +485,7 @@ const captureSettleError = async (
 ): Promise<void> => {
   const settle: Record<string, number | string | undefined> = { ...context }
   try {
-    settle.wallet = walletFingerprint(await wallet.getAddress())
+    settle.wallet = walletFingerprint(await wallet.identity.xOnlyPublicKey())
   } catch {
     // report without it if the address is unavailable
   }

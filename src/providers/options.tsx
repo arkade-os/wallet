@@ -60,7 +60,7 @@ export const options: Option[] = [
   },
   {
     icon: <ServerIcon />,
-    option: SettingsOptions.Server,
+    option: SettingsOptions.Operator,
     section: SettingsSections.Advanced,
   },
   {

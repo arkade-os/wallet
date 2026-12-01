@@ -74,7 +74,7 @@ outageTest('shows the operator error for a new wallet during an outage', async (
   operator.stop()
   await page.goto('/')
 
-  await expect(page.getByText(tr.init.arkadeServerUnreachable, { exact: true })).toBeVisible()
+  await expect(page.getByText(tr.init.operatorUnreachable, { exact: true })).toBeVisible()
   await expect(page.getByTestId('home-action-receive')).toHaveCount(0)
 })
 
