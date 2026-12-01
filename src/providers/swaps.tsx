@@ -687,7 +687,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
    */
   const runOnDriver = async <T,>(op: DriverOp, args: unknown[], here?: () => Promise<T>): Promise<T> => {
     if (operatorUnavailable && op !== 'cancelOpenSwapQuotes' && op !== 'cancelSwap' && op !== 'recoverSwap') {
-      throw new Error('Arkade server unreachable')
+      throw new Error('Operator unreachable')
     }
     const locally = () => (here ? here() : (runHere(op, args) as Promise<T>))
     if (!navigator.locks) return locally()
