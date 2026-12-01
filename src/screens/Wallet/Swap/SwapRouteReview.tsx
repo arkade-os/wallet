@@ -103,9 +103,9 @@ export default function SwapRouteReview({
                     <p>
                       {t('swap.fees')} · {format(quote.fee)}
                     </p>
-                    {quote.carrierSats !== undefined && quote.carrierSats > 0n ? (
+                    {quote.depositCarrierSats !== undefined && quote.depositCarrierSats > 0n ? (
                       <p>
-                        {t('send.chainCarrier')} · {formatQuoteAmount(quote.carrierSats, 0)} {t('common.sats')}
+                        {t('send.chainCarrier')} · {formatQuoteAmount(quote.depositCarrierSats, 0)} {t('common.sats')}
                       </p>
                     ) : null}
                   </li>

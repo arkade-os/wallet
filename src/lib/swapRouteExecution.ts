@@ -101,7 +101,7 @@ export async function findSwapRoutePayout(
   if (!payout || next.route.give.corridor !== 'arkade') return
   const parsed = parseAssetId(next.give.asset)
   const btc = parsed.assetNamespace === 'slip44'
-  const debit = btc ? next.give.amount : next.carrierSats
+  const debit = btc ? next.give.amount : next.depositCarrierSats
   if (debit === undefined || debit <= 0n) return
   const coins = await wallet.getSpendableVtxos({
     withRecoverable: false,

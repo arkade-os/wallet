@@ -7,14 +7,14 @@ import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import Details, { DetailsProps } from '../../../components/Details'
 import ErrorMessage from '../../../components/Error'
 import { WalletContext } from '../../../providers/wallet'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { SwapsContext } from '../../../providers/swaps'
 import Header from '../../../components/Header'
 import { defaultFee } from '../../../lib/constants'
 import { prettyNumber } from '../../../lib/format'
 import Content from '../../../components/Content'
 import FlexCol from '../../../components/FlexCol'
-import { InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/asp'
+import { InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/operator'
 import {
   ASSET_RAIL,
   ASSET_SWAP_PAYMENT_RAIL,
@@ -22,6 +22,7 @@ import {
   LNURL_ARKADE_RAIL,
   ONCHAIN_ROUTE_LOG,
   ONCHAIN_SWAP_RAIL,
+  WALLET_EXIT_RAIL,
   fundedResult,
   isLnurlRail,
   prepareOnchainSend,
@@ -29,7 +30,6 @@ import {
   quoteIsForThisSend,
   trackedPaymentRail,
   withinPricingBudget,
-  WALLET_EXIT_RAIL,
 } from '../../../lib/sendRouter'
 import { extractError } from '../../../lib/error'
 import LoadingLogo from '../../../components/LoadingLogo'
@@ -75,7 +75,7 @@ export default function SendDetails() {
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { assetMetadataCache, availableAssetBalances, availableBalance, balance, reloadWallet, svcWallet, wallet } =
     useContext(WalletContext)
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { sendRouter, onchainPaymentRouteCandidates } = useContext(SwapsContext)
   const readOnchainCandidates = useRef(onchainPaymentRouteCandidates)
   readOnchainCandidates.current = onchainPaymentRouteCandidates
@@ -111,7 +111,7 @@ export default function SendDetails() {
   const lnurlTarget = sendInfo.lnurlInvoice && sendInfo.lnurlInvoice.pr === invoice ? lnUrl : undefined
   const lnurlRoute = Boolean(lnUrl && pendingLnSend && isLnurlRail(pendingLnSend.railId))
   const { acceptPaymentQuote } = useContext(SwapsContext)
-  const network = aspInfo.network as NetworkName
+  const network = operatorInfo.network as NetworkName
   const allowOffchain = vtxoTxsAllowed()
   const onchainDraft = Boolean(address && !arkAddress && !invoice && !lnurlRoute && !isAssetSend && sendInfo.reviewId)
   const exactOnchainAmount = useMemo(() => exactBip21Amount(address, sendInfo.recipient), [address, sendInfo.recipient])
@@ -242,8 +242,12 @@ export default function SendDetails() {
 
     // The RFQ lockup carries exactly the invoice amount (exact-out, fee_bps
     // from the card; 0 today), so total == satoshis on the Lightning path.
-    const total = pendingLnSend ? pendingLnSend.total : satoshis
-    const amount = destinationType === 'mainnet' ? (exactOnchainAmount ?? satoshis - calcOnchainOutputFee()) : satoshis
+    // Onchain, the amount typed arrives and the output fee goes on top; send-max pays it out of the amount.
+    // Both are provisional until the router prices the send below.
+    const outputFee = destinationType === 'mainnet' ? calcOnchainOutputFee() : 0
+    const sendMax = !exactOnchainRequest && satoshis === availableBalance
+    const total = pendingLnSend ? pendingLnSend.total : satoshis + (sendMax ? 0 : outputFee)
+    const amount = sendMax ? satoshis - outputFee : satoshis
     const fees = total - amount > 0 ? total - amount : 0
     setDetails({
       destination,
@@ -292,16 +296,26 @@ export default function SendDetails() {
       ...(exitOnly ? { exitOnly: true } : {}),
     })
       .then(async (router): Promise<Priced | undefined> => {
-        const method = exitOnly ? WALLET_EXIT_RAIL : overrideMethod
-        const cost = await prepareOnchainSend(router, details.destination!, asked, method)
+        const sendMax = !exactOnchainRequest && satoshis === availableBalance
+        // Send-max is priced on the exit unless a route was picked: a solver charging more than the balance must not block it.
+        const method = exitOnly || (sendMax && !overrideMethod) ? WALLET_EXIT_RAIL : overrideMethod
+        let cost = await prepareOnchainSend(router, details.destination!, asked, method)
+        // A picked route dearer than the exit, such as a solver, takes the excess out of a send-max.
+        if (sendMax && cost && cost.total > availableBalance) {
+          cost = await prepareOnchainSend(router, details.destination!, asked - (cost.total - availableBalance), method)
+        }
         if (cost || !svcWallet) return cost && { cost }
         if (overrideMethod) return undefined
-        const most = (await maxCollaborativeExit(svcWallet, intentFee(), Number(aspInfo.dust))) - calcOnchainOutputFee()
+        const most =
+          (await maxCollaborativeExit(svcWallet, intentFee(), Number(operatorInfo.dust))) - calcOnchainOutputFee()
+        // `most` is what the exit can deliver, so the exit prices it.
         const atMost =
-          most > 0 && most < asked ? await prepareOnchainSend(router, details.destination!, most, method) : undefined
+          most > 0 && most < asked
+            ? await prepareOnchainSend(router, details.destination!, most, WALLET_EXIT_RAIL)
+            : undefined
         if (!atMost) return undefined
         // Max asks for the whole balance, so the fees can only come out of the amount, as the exit fee does.
-        if (!exactOnchainRequest && satoshis === availableBalance) return { cost: atMost }
+        if (sendMax) return { cost: atMost }
         // Any other amount stays as asked, at the fee of spending every coin: more than they hold.
         return { cost: { ...atMost, amount: asked, total: asked + atMost.fee }, most }
       })
@@ -499,7 +513,7 @@ export default function SendDetails() {
   }, [initialOpenOffers, automaticFallback, openOfferPolicy, chainActive, chain.checking])
   const assetChoiceOpen = Boolean(firm && chain.choosing && chain.canPick && !chainActive)
   const assetSourceBalance = availableAssetBalances.find(({ assetId }) => assetId === chain.selectedId)?.amount ?? 0n
-  const carrier = chain.conversion?.carrierSats
+  const carrier = chain.conversion?.depositCarrierSats
   const chainReady =
     Boolean(chain.conversion && chain.conversion.give.amount <= assetSourceBalance) &&
     carrier !== undefined &&
@@ -566,7 +580,7 @@ export default function SendDetails() {
    *  quote exists to go stale. A rail that cannot quote is skipped. */
   const payOnchain = async (address: string, shown: DetailsProps): Promise<void> => {
     const router = await sendRouter({ outputFee: calcOnchainOutputFee, intentFee })
-    // Receiver-exact: "what leaves" was subtracted when `details` was built.
+    // Receiver-exact: `details` shows what arrives.
     const options = await router.options({ raw: address, amount: shown.satoshis! })
     let repriced: RouteQuote | undefined
     let insufficient = false

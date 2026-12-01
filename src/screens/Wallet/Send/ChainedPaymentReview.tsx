@@ -34,7 +34,7 @@ export default function ChainedPaymentReview({
     })
   const selected = choices.find(({ assetId }) => assetId === chain.selectedId)
   const conversion = chain.conversion
-  const carrier = conversion?.carrierSats
+  const carrier = conversion?.depositCarrierSats
   const sats = (amount: bigint) =>
     config.showBalance
       ? `${amount.toLocaleString(language)} ${t('common.sats')}`

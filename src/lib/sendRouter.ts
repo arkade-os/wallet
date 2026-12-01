@@ -2,8 +2,8 @@
  * The send path's `PaymentRouter`. The fallback is not written here: a rail whose
  * `available()` returns false or throws is dropped from `options()` without
  * taking the router with it, replacing a six-case refusal enum. Amounts are
- * receiver-exact; the screen translates from "what leaves" at the boundary,
- * which keeps "send max" working.
+ * receiver-exact, as on the screen; only "send max" takes its fees out of the
+ * amount.
  */
 import {
   PaymentRouter,
@@ -39,7 +39,7 @@ import {
   LNURL_LIGHTNING_RAIL,
   lnurlRails,
 } from '@arkade-os/lnurl-client/arkade'
-import { collaborativeExitWithFees, planCollaborativeExit, sendAssets } from './asp'
+import { collaborativeExitWithFees, planCollaborativeExit, sendAssets } from './operator'
 import { decodeInvoice } from './bolt11'
 import { consoleError } from './logs'
 import { prettyNumber } from './format'
@@ -285,11 +285,13 @@ export const quoteIsForThisInvoice = (quote: Pick<RouteQuote, 'meta'>, invoice: 
 /** What an on-chain send really costs, asked before the sign screen commits to a
  *  total. `calcOnchainOutputFee()` is the collaborative exit's fee and no other
  *  rail's, so pricing the screen with it leaves {@link quoteIsForThisSend} a
- *  ceiling only the exit can meet. The spend re-quotes against this figure. */
+ *  ceiling only the exit can meet. The spend re-quotes against this figure.
+ *  `railId` prices that rail alone. */
 export const previewOnchainCost = async (
   router: PaymentRouter,
   address: string,
   amount: number,
+  railId?: string,
 ): Promise<Pick<RouteQuote, 'amount' | 'fee' | 'total'> | undefined> => {
   const quote = await prepareOnchainSend(router, address, amount)
   return quote && { amount: quote.amount, fee: quote.fee, total: quote.total }

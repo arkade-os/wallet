@@ -9,7 +9,7 @@ import { readOpenOffersFirst, saveOpenOfferPolicy, saveOpenOffersFirst } from '.
 import type { PaymentQuoteRequest } from '../../../lib/paymentQuotes'
 import { readSolverRouting, saveSolverRouting } from '../../../lib/solverRouting'
 import { Unit } from '../../../lib/types'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FeesContext } from '../../../providers/fees'
 import { FiatContext } from '../../../providers/fiat'
@@ -21,7 +21,7 @@ import { WalletContext } from '../../../providers/wallet'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import fixtures from '../../fixtures.json'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -114,7 +114,7 @@ const conversionQuote = (lightning: Quote): Quote => ({
     take: { corridor: 'arkade', asset: bitcoin, instrument: { kind: 'wallet' } },
   },
   assetPayment: undefined,
-  carrierSats: 330n,
+  depositCarrierSats: 330n,
 })
 const assetBid = {
   id: 'asset-bid',
@@ -153,7 +153,9 @@ const review = (info: SendInfo = sendInfo, chainBalance?: number) => (
   <NavigationContext.Provider value={mockNavigationContextValue}>
     <ConfigContext.Provider value={context}>
       <FiatContext.Provider value={mockFiatContextValue}>
-        <AspContext.Provider value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network } }}>
+        <OperatorContext.Provider
+          value={{ ...mockOperatorContextValue, operatorInfo: { ...mockOperatorContextValue.operatorInfo, network } }}
+        >
           <FeesContext.Provider value={{ calcOnchainOutputFee: () => 500 } as never}>
             <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo: info, setSendInfo }}>
               <WalletContext.Provider
@@ -206,7 +208,7 @@ const review = (info: SendInfo = sendInfo, chainBalance?: number) => (
               </WalletContext.Provider>
             </FlowContext.Provider>
           </FeesContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </FiatContext.Provider>
     </ConfigContext.Provider>
   </NavigationContext.Provider>
@@ -784,7 +786,7 @@ describe('reviewing a solver payment', () => {
         { railId: 'onchain', quote: exit },
       ],
     })
-    render(review({ address, satoshis: 10_500, reviewId }))
+    render(review({ address, satoshis: 10_000, reviewId }))
 
     expect(await screen.findByText('Collaborative exit')).toBeVisible()
     expect(screen.getByTestId('Total')).toHaveTextContent('10,500')

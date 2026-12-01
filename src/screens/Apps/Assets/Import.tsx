@@ -12,7 +12,7 @@ import { ConfigContext } from '../../../providers/config'
 import { FlowContext } from '../../../providers/flow'
 import { WalletContext } from '../../../providers/wallet'
 import { AssetsContext } from '../../../providers/assets'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { consoleError } from '../../../lib/logs'
 import { extractError } from '../../../lib/error'
 import InputAssetId from '../../../components/InputAssetId'
@@ -32,7 +32,7 @@ export default function AppAssetImport() {
   const { setAssetInfo } = useContext(FlowContext)
   const { svcWallet, assetBalances, assetMetadataCache, isVerifiedAsset, setCacheEntry } = useContext(WalletContext)
   const { registryAssetIds, registryStatus } = useContext(AssetsContext)
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { t } = useTranslation()
 
   const [query, setQuery] = useState('')
@@ -49,7 +49,7 @@ export default function AppAssetImport() {
     return () => {
       requestVersion.current++
     }
-  }, [svcWallet, aspInfo.network])
+  }, [svcWallet, operatorInfo.network])
 
   useEffect(() => {
     if (!svcWallet || !registryAssetIds) return
@@ -195,7 +195,7 @@ export default function AppAssetImport() {
                 </div>
                 <dl className='flex justify-between gap-2 text-sm'>
                   <dt className='text-muted-foreground'>{t('common.network')}</dt>
-                  <dd>{aspInfo.network === 'bitcoin' ? t('swap.bitcoinMainnet') : aspInfo.network}</dd>
+                  <dd>{operatorInfo.network === 'bitcoin' ? t('swap.bitcoinMainnet') : operatorInfo.network}</dd>
                 </dl>
               </div>
             ) : (

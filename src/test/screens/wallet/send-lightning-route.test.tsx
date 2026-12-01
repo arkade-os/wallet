@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeHandle } from '@arkade-os/sdk'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import SendForm from '../../../screens/Wallet/Send/Form'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FeesContext } from '../../../providers/fees'
 import { FiatContext } from '../../../providers/fiat'
@@ -19,7 +19,7 @@ import fixtures from '../../fixtures.json'
 import { decodeInvoice } from '../../../lib/bolt11'
 import { encodeBip21Asset } from '../../../lib/bip21'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -79,7 +79,7 @@ const renderSign = (sendInfo: SendInfo) =>
     <NavigationContext.Provider value={mockNavigationContextValue}>
       <ConfigContext.Provider value={mockConfigContextValue}>
         <FiatContext.Provider value={mockFiatContextValue}>
-          <AspContext.Provider value={mockAspContextValue}>
+          <OperatorContext.Provider value={mockOperatorContextValue}>
             <FeesContext.Provider value={{ calcOnchainOutputFee: () => 500 } as never}>
               <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo, setSendInfo }}>
                 <WalletContext.Provider
@@ -93,7 +93,7 @@ const renderSign = (sendInfo: SendInfo) =>
                 </WalletContext.Provider>
               </FlowContext.Provider>
             </FeesContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </FiatContext.Provider>
       </ConfigContext.Provider>
     </NavigationContext.Provider>,
@@ -209,7 +209,7 @@ const renderForm = (initial: SendInfo, wallet: Partial<typeof mockWalletContextV
     const [currentSendInfo, setCurrentSendInfo] = useState(initial)
     return (
       <NavigationContext.Provider value={mockNavigationContextValue}>
-        <AspContext.Provider value={mockAspContextValue}>
+        <OperatorContext.Provider value={mockOperatorContextValue}>
           <ConfigContext.Provider value={mockConfigContextValue as never}>
             <FiatContext.Provider value={mockFiatContextValue as never}>
               <OptionsContext.Provider value={mockOptionsContextValue as never}>
@@ -244,7 +244,7 @@ const renderForm = (initial: SendInfo, wallet: Partial<typeof mockWalletContextV
               </OptionsContext.Provider>
             </FiatContext.Provider>
           </ConfigContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </NavigationContext.Provider>
     )
   }

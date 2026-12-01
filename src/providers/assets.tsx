@@ -1,7 +1,7 @@
 import { ReactNode, createContext, useContext, useEffect, useState } from 'react'
 import { normalizeAssetId, trackedAssetIds } from '../lib/assetLibrary'
 import { consoleError } from '../lib/logs'
-import { AspContext } from './asp'
+import { OperatorContext } from './operator'
 
 const repo = 'https://raw.githubusercontent.com/ArkLabsHQ/asset-registry/master'
 
@@ -16,7 +16,7 @@ export const AssetsContext = createContext<AssetsContextProps>({
 })
 
 export const AssetsProvider = ({ children }: { children: ReactNode }) => {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
 
   const [assetRegistry, setAssetRegistry] = useState<{ network: string; ids: string[] | null }>()
 
@@ -35,9 +35,10 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
   }
 
   useEffect(() => {
-    if (!aspInfo.network) return
-    const network = aspInfo.network
-    const url = getRegistryUrl(network)
+    setAssetRegistry(undefined)
+    if (!operatorInfo.network) return
+    const network = operatorInfo.network
+    const url = getRegistryUrl(operatorInfo.network)
     if (!url) return
     const controller = new AbortController()
     fetch(url, { signal: controller.signal })
@@ -57,14 +58,14 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
         consoleError(error, 'Error fetching asset registry data:')
       })
     return () => controller.abort()
-  }, [aspInfo.network])
+  }, [operatorInfo.network])
 
-  const registry = assetRegistry?.network === aspInfo.network ? assetRegistry : undefined
+  const registry = assetRegistry?.network === operatorInfo.network ? assetRegistry : undefined
   const registryAssetIds = registry?.ids ?? undefined
   const isRegistered = (assetId: string) => registryAssetIds?.includes(normalizeAssetId(assetId)) ?? false
   const registryStatus = registryAssetIds
     ? 'ready'
-    : registry || !getRegistryFileName(aspInfo.network)
+    : registry || !getRegistryFileName(operatorInfo.network)
       ? 'unavailable'
       : 'loading'
 

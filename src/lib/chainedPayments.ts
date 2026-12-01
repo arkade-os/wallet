@@ -47,11 +47,11 @@ export function assertConversionQuote(
     quote.take.asset !== take ||
     quote.give.amount <= 0n ||
     quote.take.amount !== sats ||
-    typeof quote.carrierSats !== 'bigint' ||
-    quote.carrierSats <= 0n ||
-    quote.carrierSats < dust ||
+    typeof quote.depositCarrierSats !== 'bigint' ||
+    quote.depositCarrierSats <= 0n ||
+    quote.depositCarrierSats < dust ||
     sats < dust ||
-    quote.carrierSats > BigInt(Number.MAX_SAFE_INTEGER)
+    quote.depositCarrierSats > BigInt(Number.MAX_SAFE_INTEGER)
   ) {
     throw new Error('The conversion quote does not deliver the required Bitcoin to this wallet')
   }

@@ -11,7 +11,7 @@ import AppAssetsSettings from '../../screens/Apps/Assets/Settings'
 import AssetsSection from '../../screens/Wallet/AssetsSection'
 import { MAINNET_DEPIX_ASSET_ID } from '../../lib/accountAssets'
 import type { Config } from '../../lib/types'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { AssetsContext } from '../../providers/assets'
 import { BackupContext } from '../../providers/backup'
 import { ConfigContext } from '../../providers/config'
@@ -19,7 +19,7 @@ import { FlowContext } from '../../providers/flow'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { WalletContext } from '../../providers/wallet'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockBackupContextValue,
   mockConfigContextValue,
   mockFlowContextValue,
@@ -81,8 +81,11 @@ function renderLibrary(
   } as unknown as ContextType<typeof WalletContext>
 
   render(
-    <AspContext.Provider
-      value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+    <OperatorContext.Provider
+      value={{
+        ...mockOperatorContextValue,
+        operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+      }}
     >
       <ConfigContext.Provider value={{ ...mockConfigContextValue, config }}>
         <AssetsContext.Provider value={{ isRegistered, registryAssetIds: options.registry, registryStatus: 'ready' }}>
@@ -99,7 +102,7 @@ function renderLibrary(
           </BackupContext.Provider>
         </AssetsContext.Provider>
       </ConfigContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
   return { backupAndUpdateConfig, getAssetDetails, goBack, navigate, replace }
 }

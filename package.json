@@ -5,9 +5,9 @@
   "homepage": ".",
   "dependencies": {
     "@arkade-os/lnurl-client": "0.9.4",
-    "@arkade-os/sdk": "0.5.15",
+    "@arkade-os/sdk": "0.5.16",
     "@arkade-os/solver-discovery": "0.4.0",
-    "@arkade-os/swap": "0.1.17",
+    "@arkade-os/swap": "0.1.18",
     "@base-ui/react": "^1.4.1",
     "@branta-ops/branta": "4.0.5",
     "@fontsource-variable/geist": "^5.2.8",
@@ -45,7 +45,7 @@
   "scripts": {
     "prepare": "husky install",
     "start": "pnpm git-info && pnpm build:worker && vite",
-    "start:mainnet": "pnpm git-info && pnpm build:worker && cross-env VITE_ARK_SERVER=https://arkade.computer vite",
+    "start:mainnet": "pnpm git-info && pnpm build:worker && cross-env VITE_OPERATOR_URL=https://arkade.computer vite",
     "build": "pnpm csp:check && pnpm git-info && pnpm build:worker && vite build",
     "build:worker": "vite build -c vite.worker.config.ts",
     "test": "vitest run",

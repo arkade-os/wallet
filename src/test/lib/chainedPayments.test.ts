@@ -27,7 +27,7 @@ const quote = (): Quote => ({
   },
   give: { asset: token, amount: 100n },
   take: { asset: btc, amount: sats },
-  carrierSats: 330n,
+  depositCarrierSats: 330n,
   expiresAt: Math.floor(Date.now() / 1000) + 60,
   market: { kind: 'restored', backend: 'rfq' },
   fee: { asset: btc, amount: 100n },
@@ -63,9 +63,9 @@ describe('asset-funded Lightning route', () => {
     expect(() => assertConversionQuote(quote(), assetId, sats, network, 330n)).not.toThrow()
     expect(() => assertConversionQuote(quote(), assetId, sats + 1n, network, 330n)).toThrow('required Bitcoin')
     expect(() => assertConversionQuote(quote(), assetId, sats, network, 331n)).toThrow('required Bitcoin')
-    expect(() => assertConversionQuote({ ...quote(), carrierSats: undefined }, assetId, sats, network, 330n)).toThrow(
-      'required Bitcoin',
-    )
+    expect(() =>
+      assertConversionQuote({ ...quote(), depositCarrierSats: undefined }, assetId, sats, network, 330n),
+    ).toThrow('required Bitcoin')
     expect(() => assertConversionQuote({ ...quote(), expiresAt: 0 }, assetId, sats, network, 330n)).toThrow('expired')
     const external: Quote = {
       ...quote(),

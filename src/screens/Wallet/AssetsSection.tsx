@@ -8,7 +8,7 @@ import { prettyFiatAmount } from '../../lib/format'
 import { FlowContext } from '../../providers/flow'
 import { WalletContext } from '../../providers/wallet'
 import { useTranslation } from '../../providers/language'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { rawAssetPresentation, verifiedDesignatedCurrency } from '../../lib/accountAssets'
 import { assetVisibleOnHome, normalizeAssetId, trackedAssetIds } from '../../lib/assetLibrary'
 import { truncatedAssetId } from '../../lib/assets'
@@ -20,7 +20,7 @@ export default function AssetsSection() {
   const { fiatDecimals } = useContext(FiatContext)
   const { setAssetInfo } = useContext(FlowContext)
   const { navigate } = useContext(NavigationContext)
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { assetMetadataCache, booting, dataReady, isVerifiedAsset } = useContext(WalletContext)
   const { t } = useTranslation()
   const homeBusy = Boolean(booting) && !dataReady
@@ -40,7 +40,7 @@ export default function AssetsSection() {
       continue
     }
     const meta = assetMetadataCache.get(assetId)?.metadata
-    const fiatCurrency = verifiedDesignatedCurrency(aspInfo.network, assetId, isVerifiedAsset)
+    const fiatCurrency = verifiedDesignatedCurrency(operatorInfo.network, assetId, isVerifiedAsset)
     const presentation = rawAssetPresentation(meta, truncatedAssetId(assetId) || t('mint.unknownAsset'))
     accountRows.push({
       assetId,
