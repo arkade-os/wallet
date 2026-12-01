@@ -47,9 +47,9 @@ const outageTest = test.extend<{ operator: { stop: () => void; start: () => void
     if (!address || typeof address === 'string') throw new Error('Operator test proxy did not bind a port')
 
     try {
-      await page.addInitScript((aspUrl) => {
+      await page.addInitScript((operatorUrl) => {
         const config = JSON.parse(localStorage.getItem('config') ?? '{}')
-        localStorage.setItem('config', JSON.stringify({ ...config, aspUrl }))
+        localStorage.setItem('config', JSON.stringify({ ...config, operatorUrl }))
       }, `http://127.0.0.1:${address.port}`)
 
       await use({
