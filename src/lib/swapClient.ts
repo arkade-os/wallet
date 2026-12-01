@@ -22,7 +22,7 @@
  *   can look up; the package's per-network pin is the fallback.
  *
  * No server URL and no providers built from one: `ServiceWorkerWallet` answers
- * `getArkadeInfo`, `getArkadeReader` and `getArkadeBroadcaster`, so chain reads
+ * `getOperatorInfo`, `getArkadeReader` and `getArkadeBroadcaster`, so chain reads
  * and broadcast go through the worker's own connection rather than a second one
  * opened beside it. No transport either — the client opens the card's own Nostr
  * rendezvous, which is the only shipped transport that can attest who answered.
