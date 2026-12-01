@@ -16,7 +16,7 @@ import { prettyLongText } from '../../../lib/format'
 import { readSolverCards, saveSolverCards } from '../../../lib/solverCards'
 import { SwapsContext } from '../../../providers/swaps'
 import { redirectToCallback } from '../../../lib/appIntent'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { FlowContext, type SendInfo } from '../../../providers/flow'
@@ -27,7 +27,7 @@ import { LanguageContext, translate } from '../../../providers/language'
 import { Language } from '../../../lib/types'
 import { btcUsdt, USDT_ID } from '../../lib/swapFixtures'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -60,7 +60,7 @@ const renderSuccess = (
     <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
       <ConfigContext.Provider value={mockConfigContextValue}>
         <FiatContext.Provider value={mockFiatContextValue}>
-          <AspContext.Provider value={mockAspContextValue}>
+          <OperatorContext.Provider value={mockOperatorContextValue}>
             <NotificationsContext.Provider value={notifications as never}>
               <WalletContext.Provider value={{ ...mockWalletContextValue, ...wallet }}>
                 <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo, ...flow }}>
@@ -70,7 +70,7 @@ const renderSuccess = (
                 </FlowContext.Provider>
               </WalletContext.Provider>
             </NotificationsContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </FiatContext.Provider>
       </ConfigContext.Provider>
     </NavigationContext.Provider>

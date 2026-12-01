@@ -6,7 +6,7 @@ import Toggle from '../../../components/Toggle'
 import Button from '../../../components/Button'
 import Content from '../../../components/Content'
 import FlexCol from '../../../components/FlexCol'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
@@ -14,7 +14,7 @@ import { useTranslation } from '../../../providers/language'
 
 export default function AppAssetsSettings() {
   const { config } = useContext(ConfigContext)
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { balance } = useContext(WalletContext)
   const { navigate } = useContext(NavigationContext)
   const { backupAndUpdateConfig } = useContext(BackupContext)
@@ -42,7 +42,7 @@ export default function AppAssetsSettings() {
               <Button
                 label={t('mint.mint')}
                 onClick={() => navigate(Pages.AppAssetMint)}
-                disabled={balance < aspInfo.dust}
+                disabled={balance < operatorInfo.dust}
               />
             ) : null}
           </FlexCol>

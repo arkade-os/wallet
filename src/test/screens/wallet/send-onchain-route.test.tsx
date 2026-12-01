@@ -7,9 +7,9 @@ import SendDetails from '../../../screens/Wallet/Send/Details'
 import { readAllTransactionActivityMetadata } from '../../../lib/storage'
 import { readOnchainSendPreference, saveOnchainSendPreference } from '../../../lib/openOfferPolicy'
 import { readSolverRouting, saveSolverRouting } from '../../../lib/solverRouting'
-import { InsufficientFundsError } from '../../../lib/asp'
+import { InsufficientFundsError } from '../../../lib/operator'
 import { Unit } from '../../../lib/types'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FeesContext } from '../../../providers/fees'
 import { FiatContext } from '../../../providers/fiat'
@@ -19,7 +19,7 @@ import { SwapsContext } from '../../../providers/swaps'
 import { NavigationContext } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -32,8 +32,8 @@ import {
 const collaborativeExitWithFees = vi.fn<
   (wallet: unknown, input: number, output: number, address: string) => Promise<string>
 >(async () => 'exit-txid')
-vi.mock('../../../lib/asp', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../lib/asp')>()),
+vi.mock('../../../lib/operator', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/operator')>()),
   collaborativeExitWithFees: (...args: Parameters<typeof collaborativeExitWithFees>) =>
     collaborativeExitWithFees(...args),
 }))
@@ -169,7 +169,7 @@ const renderSign = (
     <NavigationContext.Provider value={mockNavigationContextValue}>
       <ConfigContext.Provider value={config}>
         <FiatContext.Provider value={mockFiatContextValue}>
-          <AspContext.Provider value={mockAspContextValue}>
+          <OperatorContext.Provider value={mockOperatorContextValue}>
             <FeesContext.Provider
               value={{ calcOnchainOutputFee: () => outputFee, intentFee: () => intentFee } as never}
             >
@@ -190,7 +190,7 @@ const renderSign = (
                 </WalletContext.Provider>
               </FlowContext.Provider>
             </FeesContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </FiatContext.Provider>
       </ConfigContext.Provider>
     </NavigationContext.Provider>,
@@ -361,7 +361,7 @@ describe('signing an on-chain send', () => {
   })
 
   it('remembers the exit picked in Change route after the wallet funds it', async () => {
-    const network = mockAspContextValue.aspInfo.network
+    const network = mockOperatorContextValue.operatorInfo.network
     const sent = vi.fn()
     optionsFor = (req) => [solverOption({ amount: 10_000, total: 10_530 }, sent), exitOption(req)]
     let settleExit!: (txid: string) => void
@@ -393,7 +393,7 @@ describe('signing an on-chain send', () => {
     { action: 'remembers', keepPreference: true },
     { action: 'does not remember after clearing the checkbox for', keepPreference: false },
   ])('$action the selected Bitcoin provider after funding', async ({ keepPreference }) => {
-    const network = mockAspContextValue.aspInfo.network as NetworkName
+    const network = mockOperatorContextValue.operatorInfo.network as NetworkName
     const direction = JSON.stringify([network, btcOn('arkade', network), btcOn('bitcoin', network)])
     const original = { providerName: 'Harbor', providerId: 'harbor' }
     const selected = { providerName: 'My solver', providerId: 'custom' }

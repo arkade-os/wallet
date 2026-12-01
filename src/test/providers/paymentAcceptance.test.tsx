@@ -2,12 +2,12 @@ import { useContext, useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { btcOn, type Quote, type Swap, type SwapRecord } from '@arkade-os/swap'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { WalletContext } from '../../providers/wallet'
 import { SwapsContext, SwapsProvider } from '../../providers/swaps'
 import { checkpointPaymentRecord, readPaymentFunding, type PaymentFundingAttempt } from '../../lib/paymentFunding'
 import { paymentAttemptKey } from '../../lib/paymentQuotes'
-import { mockAspContextValue, mockWalletContextValue } from '../screens/mocks'
+import { mockOperatorContextValue, mockWalletContextValue } from '../screens/mocks'
 import fixtures from '../fixtures.json'
 
 const mocks = vi.hoisted(() => ({
@@ -154,7 +154,9 @@ function PayProbe() {
 
 const renderProvider = () =>
   render(
-    <AspContext.Provider value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network } }}>
+    <OperatorContext.Provider
+      value={{ ...mockOperatorContextValue, operatorInfo: { ...mockOperatorContextValue.operatorInfo, network } }}
+    >
       <WalletContext.Provider
         value={
           {
@@ -170,7 +172,7 @@ const renderProvider = () =>
           <PayProbe />
         </SwapsProvider>
       </WalletContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
 
 const pay = async (expected: string) => {

@@ -9,7 +9,7 @@ import { readOpenOffersFirst, saveOpenOfferPolicy, saveOpenOffersFirst } from '.
 import type { PaymentQuoteRequest } from '../../../lib/paymentQuotes'
 import { readSolverRouting, saveSolverRouting } from '../../../lib/solverRouting'
 import { Unit } from '../../../lib/types'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FeesContext } from '../../../providers/fees'
 import { FiatContext } from '../../../providers/fiat'
@@ -21,7 +21,7 @@ import { WalletContext } from '../../../providers/wallet'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import fixtures from '../../fixtures.json'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -138,7 +138,9 @@ const review = (info: SendInfo = sendInfo) => (
   <NavigationContext.Provider value={mockNavigationContextValue}>
     <ConfigContext.Provider value={context}>
       <FiatContext.Provider value={mockFiatContextValue}>
-        <AspContext.Provider value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network } }}>
+        <OperatorContext.Provider
+          value={{ ...mockOperatorContextValue, operatorInfo: { ...mockOperatorContextValue.operatorInfo, network } }}
+        >
           <FeesContext.Provider value={{ calcOnchainOutputFee: () => 500 } as never}>
             <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo: info, setSendInfo }}>
               <WalletContext.Provider
@@ -181,7 +183,7 @@ const review = (info: SendInfo = sendInfo) => (
               </WalletContext.Provider>
             </FlowContext.Provider>
           </FeesContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </FiatContext.Provider>
     </ConfigContext.Provider>
   </NavigationContext.Provider>

@@ -123,8 +123,9 @@ export const BackupProvider = ({ children }: { children: ReactNode }) => {
     const data = (await loadData(provider)) as NostrStorageData
 
     // a restored wallet registers with the Executor again, which re-watches its boarded coins,
-    // unless this build switches the Executor off; the server stays the locally configured one
-    if (data?.config) updateConfig({ ...data.config, aspUrl: configRef.current.aspUrl, executor: isExecutorEnabled() })
+    // unless this build switches the Executor off; the operator stays the locally configured one
+    if (data?.config)
+      updateConfig({ ...data.config, operatorUrl: configRef.current.operatorUrl, executor: isExecutorEnabled() })
 
     if (data?.contacts) {
       if (!restoreContacts(data.contacts, data.contactsSplitVersion === 1)) {

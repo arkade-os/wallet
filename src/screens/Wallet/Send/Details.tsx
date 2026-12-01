@@ -7,14 +7,14 @@ import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import Details, { DetailsProps } from '../../../components/Details'
 import ErrorMessage from '../../../components/Error'
 import { WalletContext } from '../../../providers/wallet'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { SwapsContext } from '../../../providers/swaps'
 import Header from '../../../components/Header'
 import { defaultFee } from '../../../lib/constants'
 import { prettyNumber } from '../../../lib/format'
 import Content from '../../../components/Content'
 import FlexCol from '../../../components/FlexCol'
-import { InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/asp'
+import { InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/operator'
 import {
   ASSET_RAIL,
   ASSET_SWAP_PAYMENT_RAIL,
@@ -72,7 +72,7 @@ export default function SendDetails() {
   const isAssetSend = Boolean(sendInfo.account || sendInfo.assets?.length)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { assetMetadataCache, availableBalance, balance, reloadWallet, svcWallet } = useContext(WalletContext)
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { sendRouter, onchainPaymentRouteCandidates } = useContext(SwapsContext)
   const readOnchainCandidates = useRef(onchainPaymentRouteCandidates)
   readOnchainCandidates.current = onchainPaymentRouteCandidates
@@ -108,7 +108,7 @@ export default function SendDetails() {
   const lnurlTarget = sendInfo.lnurlInvoice && sendInfo.lnurlInvoice.pr === invoice ? lnUrl : undefined
   const lnurlRoute = Boolean(lnUrl && pendingLnSend && isLnurlRail(pendingLnSend.railId))
   const { acceptPaymentQuote } = useContext(SwapsContext)
-  const network = aspInfo.network as NetworkName
+  const network = operatorInfo.network as NetworkName
   const allowOffchain = vtxoTxsAllowed()
   const onchainDraft = Boolean(address && !arkAddress && !invoice && !lnurlRoute && !isAssetSend && sendInfo.reviewId)
   const exactOnchainAmount = useMemo(() => exactBip21Amount(address, sendInfo.recipient), [address, sendInfo.recipient])
@@ -310,7 +310,8 @@ export default function SendDetails() {
         }
         if (cost || !svcWallet) return cost && { cost }
         if (overrideMethod) return undefined
-        const most = (await maxCollaborativeExit(svcWallet, intentFee(), Number(aspInfo.dust))) - calcOnchainOutputFee()
+        const most =
+          (await maxCollaborativeExit(svcWallet, intentFee(), Number(operatorInfo.dust))) - calcOnchainOutputFee()
         // `most` is what the exit can deliver, so the exit prices it.
         const atMost =
           most > 0 && most < asked

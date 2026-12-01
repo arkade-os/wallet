@@ -18,7 +18,7 @@ import { encodeBip21, encodeBip21Asset } from '../../../lib/bip21'
 import { assetVisibleOnHome, trackedAssetIds } from '../../../lib/assetLibrary'
 import { atomicToUnits, truncatedAssetId, unitsToAtomic } from '../../../lib/assets'
 import ErrorMessage from '../../../components/Error'
-import { getDisplayAddresses } from '../../../lib/asp'
+import { getDisplayAddresses } from '../../../lib/operator'
 import { extractError } from '../../../lib/error'
 import InputAmount, { type InputAmountMode } from '../../../components/InputAmount'
 import Keyboard, { KeyboardInputMode } from '../../../components/Keyboard'
@@ -43,7 +43,7 @@ import { EASE_OUT_QUINT } from '../../../lib/animations'
 import { rawAssetPresentation, walletAssetPresentationForId } from '../../../lib/accountAssets'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { AssetsContext } from '../../../providers/assets'
 import { useSwapRail } from '../../../lib/receive/swapRail'
 import SwapRailStatus from './SwapRail'
@@ -109,7 +109,7 @@ const CloseIcon = () => (
 )
 
 export default function ReceiveQRCode() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { isRegistered } = useContext(AssetsContext)
   const { config, useFiat } = useContext(ConfigContext)
   const { fromFiat, toFiat, toFiatAmount, fiatDecimals } = useContext(FiatContext)
@@ -475,7 +475,7 @@ export default function ReceiveQRCode() {
   }
 
   const assetPresentation = walletAssetPresentationForId(
-    aspInfo.network,
+    operatorInfo.network,
     assetId,
     isRegistered,
     assetMeta?.metadata,
@@ -512,6 +512,10 @@ export default function ReceiveQRCode() {
   const copyDisabled = hasError || !addressesCurrent || !copyValue || generating || quoteExpired || noPaymentMethods
 
   const hasAmount = isAssetReceive ? assetAmount > BigInt(0) : satoshis > 0
+  const prettySats = (sats: number) =>
+    useFiat && currencyConversionUseful
+      ? prettyFiatAmount(toFiat(sats), config.currency, { bitcoinUnit: config.unit })
+      : prettyAmount(sats)
   const amountHeadline = !hasAmount
     ? ''
     : isAssetReceive
@@ -632,6 +636,11 @@ export default function ReceiveQRCode() {
         btc: t('receive.bitcoinSub'),
         token: '',
       }[shown]
+  // Where a Lightning wallet can pay, the fee follows the caption on the same line.
+  const feeNote =
+    lnurlRails.lightningFee && lnurlRails.lightningFee > 0 && (shown === 'lightning' || shown === 'full')
+      ? t('receive.lightningDepositFee', { fee: prettySats(lnurlRails.lightningFee) })
+      : ''
   // Only a registered asset gets an official logo: a self-reported ticker could claim any.
   const assetRow = (id: string): FormatRow => {
     const p = id
@@ -876,7 +885,7 @@ export default function ReceiveQRCode() {
                     />
                   ) : caption ? (
                     <Text small color='neutral-500' wrap centered>
-                      {caption}
+                      {feeNote ? `${caption}. ${feeNote}` : caption}
                     </Text>
                   ) : null}
                 </div>

@@ -6,7 +6,7 @@ import Reset from './Reset'
 import About from './About'
 import Vtxos from './Vtxos'
 import NotesForm from '../Wallet/Notes/Form'
-import Server from './Server'
+import Operator from './Operator'
 import Support from './Support'
 import { OptionsContext } from '../../providers/options'
 import SettingsMenu from './Menu'
@@ -64,8 +64,8 @@ function settingsContent(option: SettingsOptions): JSX.Element {
       return <Password />
     case SettingsOptions.Reset:
       return <Reset />
-    case SettingsOptions.Server:
-      return <Server />
+    case SettingsOptions.Operator:
+      return <Operator />
     case SettingsOptions.Support:
       return <Support />
     case SettingsOptions.Solvers:
