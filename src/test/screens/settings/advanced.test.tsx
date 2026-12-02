@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import Advanced from '../../../screens/Settings/Advanced'
 import { DevModeContext } from '../../../providers/devMode'
-import { NavigationContext, Pages } from '../../../providers/navigation'
+import { NavigationContext } from '../../../providers/navigation'
 import { OptionsContext } from '../../../providers/options'
 import { mockNavigationContextValue, mockOptionsContextValue } from '../mocks'
 
