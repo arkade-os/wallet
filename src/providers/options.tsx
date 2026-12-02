@@ -35,7 +35,7 @@ export const options: Option[] = [
   },
   {
     icon: <CoinsIcon />,
-    option: SettingsOptions.ArkadeMint,
+    option: SettingsOptions.Assets,
     section: SettingsSections.Advanced,
   },
   {
