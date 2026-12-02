@@ -11,11 +11,15 @@ import {
   Asset,
   ArkError,
   isVtxoSpent,
+  isRetryableProviderError,
+  getNetwork,
+  type NetworkName,
   ArkAddress,
   Estimator,
   IntentFeeConfig,
+  toXOnlySignerHex,
 } from '@arkade-os/sdk'
-import { Addresses, Tx, Vtxo } from './types'
+import { Addresses, Tx, Vtxo, Wallet } from './types'
 import { OperatorInfo } from '../providers/operator'
 import { consoleError } from './logs'
 import { getConfirmedAndNotExpiredUtxos } from './utxo'
@@ -77,6 +81,15 @@ export const operatorErrorText = (info: OperatorInfo, fallback: string, outdated
     ? (outdatedText ??
       'Your wallet is outdated and needs to be updated to be compatible with the latest Arkade version.')
     : fallback
+
+export const canOpenWithCachedOperator = (wallet: Wallet, info: OperatorInfo): boolean =>
+  Boolean(
+    wallet.pubkey &&
+      wallet.network &&
+      wallet.network === info.network &&
+      info.retryable &&
+      (!wallet.operatorUrl || wallet.operatorUrl === info.url),
+  )
 
 // Compare by batch expiry ascending; VTXOs without an expiry sort last.
 export const byExpiryAsc = (a: { expiresAt?: Date | null }, b: { expiresAt?: Date | null }): number =>
@@ -234,6 +247,8 @@ export const getOperatorInfo = async (url: string): Promise<OperatorInfo> => {
   const provider = new RestOperatorProvider(fullUrl)
   try {
     const infos = await provider.getInfo()
+    getNetwork(infos.network as NetworkName)
+    toXOnlySignerHex(infos.signerPubkey)
     return { ...infos, unreachable: false, url }
   } catch (err) {
     consoleError(err, 'error getting operator info')
@@ -247,7 +262,7 @@ export const getOperatorInfo = async (url: string): Promise<OperatorInfo> => {
         err.metadata?.min_version ?? err.metadata?.minVersion ?? err.message.match(/>=\s*v?([\d.]+)/)?.[1]
       return { ...emptyOperatorInfo, unreachable: true, outdated: true, minBuildVersion, url }
     }
-    return { ...emptyOperatorInfo, unreachable: true, url }
+    return { ...emptyOperatorInfo, unreachable: true, retryable: isRetryableProviderError(err), url }
   }
 }
 

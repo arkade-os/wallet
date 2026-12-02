@@ -14,7 +14,7 @@ import { defaultFee } from '../../../lib/constants'
 import { prettyNumber } from '../../../lib/format'
 import Content from '../../../components/Content'
 import FlexCol from '../../../components/FlexCol'
-import { InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/operator'
+import { operatorErrorText, InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/operator'
 import {
   ASSET_RAIL,
   ASSET_SWAP_PAYMENT_RAIL,
@@ -71,13 +71,26 @@ export default function SendDetails() {
   const { calcOnchainOutputFee, intentFee } = useContext(FeesContext)
   const isAssetSend = Boolean(sendInfo.account || sendInfo.assets?.length)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
-  const { assetMetadataCache, availableBalance, balance, reloadWallet, svcWallet } = useContext(WalletContext)
+  const {
+    assetMetadataCache,
+    availableBalance,
+    balance,
+    reloadWallet,
+    svcWallet,
+    revalidatingOperator,
+    operatorRevalidationFailed,
+  } = useContext(WalletContext)
   const { operatorInfo } = useContext(OperatorContext)
   const { sendRouter, onchainPaymentRouteCandidates } = useContext(SwapsContext)
   const readOnchainCandidates = useRef(onchainPaymentRouteCandidates)
   readOnchainCandidates.current = onchainPaymentRouteCandidates
   const { backupContacts } = useContext(BackupContext)
   const { t } = useTranslation()
+  const operatorError = operatorInfo.unreachable
+    ? operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
+    : revalidatingOperator
+      ? t(operatorRevalidationFailed ? 'wallet.operatorSignerUnverified' : 'wallet.syncing')
+      : ''
 
   const assetPayment = sendInfo.assetPayment?.address === sendInfo.arkAddress ? sendInfo.assetPayment : undefined
   const assetId = assetPayment?.assetId ?? sendInfo.account?.assetId ?? sendInfo.assets?.[0]?.assetId
@@ -832,9 +845,9 @@ export default function SendDetails() {
             onClick={handleContinue}
             label={buttonLabel}
             disabled={
-              Boolean(error) ||
               pricing ||
               commitStarted.current ||
+              Boolean(error || operatorError) ||
               ((onchainDraft || exactOnchainRequest) && isOnchain && !onchainQuote)
             }
           />
