@@ -39,7 +39,7 @@ export const LimitsProvider = ({ children }: { children: ReactNode }) => {
 
   // update limits when operatorInfo or svcWallet changes
   useEffect(() => {
-    if (!operatorInfo.network || !svcWallet) return
+    if (!operatorInfo.network || operatorInfo.unreachable || !svcWallet) return
 
     limits.current.utxo = {
       min: Number(import.meta.env.VITE_UTXO_MIN_AMOUNT || operatorInfo.utxoMinAmount || operatorInfo.dust || -1),
@@ -50,7 +50,7 @@ export const LimitsProvider = ({ children }: { children: ReactNode }) => {
       min: Number(import.meta.env.VITE_VTXO_MIN_AMOUNT || operatorInfo.vtxoMinAmount || operatorInfo.dust || -1),
       max: Number(import.meta.env.VITE_VTXO_MAX_AMOUNT || operatorInfo.vtxoMaxAmount || -1),
     }
-  }, [operatorInfo.network, svcWallet])
+  }, [operatorInfo, svcWallet])
 
   /**
    * Calculates the maximum allowed amount based on UTXO and VTXO limits.
