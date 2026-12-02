@@ -1214,7 +1214,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     if (!didInit) return
     openedThisSession.current = true
     // One write with the pubkey: a failed init leaves no unlock method on a wallet that has none.
-    updateWallet({ ...wallet, network, pubkey, ...credentials.passkeyUnlock })
+    updateWallet((current) => ({ ...current, network, operatorUrl, pubkey, ...credentials.passkeyUnlock }))
     setInitialized(true)
   }
 

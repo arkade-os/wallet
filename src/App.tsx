@@ -163,8 +163,6 @@ export default function App() {
 
   useEffect(() => {
     if (isIAB) return navigate(Pages.InAppBrowser)
-    if (operatorInfo.unreachable) return navigate(Pages.Unavailable)
-    if (jsCapabilitiesChecked && !isCapable) return navigate(Pages.Unavailable)
     if (isSettingUpWallet) return
     if (!walletLoaded) return navigate(Pages.Loading)
     // dev auto-init: stay on loading screen while VITE_DEV_NSEC/MNEMONIC initializes the wallet
@@ -177,17 +175,7 @@ export default function App() {
     if (screen === Pages.Init && (authState === 'authenticated' || authState === 'passwordless')) {
       return navigate(Pages.Wallet)
     }
-  }, [
-    walletLoaded,
-    wallet.pubkey,
-    authState,
-    initInfo,
-    operatorInfo.unreachable,
-    jsCapabilitiesChecked,
-    isCapable,
-    hasDevAutoInit,
-    initialized,
-  ])
+  }, [walletLoaded, wallet.pubkey, authState, initInfo, hasDevAutoInit, initialized])
 
   const prefersReduced = useReducedMotion()
   const effectiveDirection = prefersReduced ? 'none' : direction
