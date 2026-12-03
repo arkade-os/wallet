@@ -921,7 +921,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       svcWallet.activity.use(
         swapRecordResolver(undefined, async (script) => {
           if (operatorUnreachable.current) return []
-          const reader = await svcWallet.getArkadeReader()
+          const reader = await svcWallet.getOutputIndexer()
           const { vtxos } = await reader.getVtxos({ scripts: [script] })
           return vtxos
         }),
