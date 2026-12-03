@@ -24,6 +24,7 @@ const makeService = () => {
     getVtxos: vi.fn().mockResolvedValue([]),
     getAddress: vi.fn<() => Promise<string>>(),
     getContractManager: vi.fn(async () => ({ getSyncState: () => sync.state })),
+    restore: vi.fn(async () => {}),
   }
 }
 
@@ -220,6 +221,41 @@ it('starts the wallet when the Executor refuses the registration', async () => {
   // the renewal of the displayed key needs no boarding watch, so it is still tried
   await vi.waitFor(() => expect(mocks.current.service.executor.registerRenewal).toHaveBeenCalled())
   expect(wallet.svcWallet).toBe(mocks.current.service)
+})
+
+describe('restoring from a seed', () => {
+  const restoring = { privateKey: new Uint8Array(32).fill(1), restoring: true }
+
+  it('scans again once the Executor watches exist, before settling', async () => {
+    vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+    let registered!: () => void
+    mocks.current.service.executor.registerRenewal.mockReturnValue(new Promise<void>((r) => (registered = r)))
+    await startWallet(mockConfigContextValue.config, restoring)
+
+    await vi.waitFor(() => expect(mocks.current.service.executor.registerRenewal).toHaveBeenCalled())
+    expect(mocks.current.service.restore).toHaveBeenCalledTimes(1)
+    registered()
+    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'success' })
+    expect(mocks.current.service.restore).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not scan again when no registration went through', async () => {
+    vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+    mocks.current.service.executor.registerBoarding.mockRejectedValue(new Error('unreachable'))
+    mocks.current.service.executor.registerRenewal.mockRejectedValue(new Error('unreachable'))
+    await startWallet(mockConfigContextValue.config, restoring)
+
+    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'failure' })
+    expect(mocks.current.service.restore).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not scan on an ordinary unlock', async () => {
+    vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+    await startWallet()
+
+    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'success' })
+    expect(mocks.current.service.restore).not.toHaveBeenCalled()
+  })
 })
 
 it("uses the network's Executor unless the URL is overridden", async () => {

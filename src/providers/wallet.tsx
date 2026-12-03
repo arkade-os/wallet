@@ -981,13 +981,16 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           if (!isCurrent()) return
           if (!executor) return settle(noExecutorSettlement)
           const params = getExecutorParams(network)
-          // the emulator key swaps already trust; undefined keeps the SDK's pinned one
+          // The emulator key swaps already trust: registers the contract that standalone emulator co-signs.
+          // Left out, the SDK registers the operator-only templates, which need executor 0.0.7 and arkd 0.9.27.
           const options = { emulatorPubkey: getEmulatorPubkeyOverrideForNetwork(network) }
           let failed = false
+          let registered = false
           // Boarding first: renewal also covers every key that holds a live boarding watch. Each failure
           // is its own, so a refused renewal neither hides a registered boarding nor skips its reload.
           try {
             await executor.registerBoarding(params, options)
+            registered = true
             if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
           } catch (err) {
             failed = true
@@ -997,10 +1000,22 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           if (!isCurrent()) return
           try {
             await executor.registerRenewal(params, options)
+            registered = true
             if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
           } catch (err) {
             failed = true
             consoleError(err, 'Executor renewal registration failed')
+          }
+          // The SDK's restore() finds delegated coins only through the watches the wallet holds, and a wallet
+          // restored from its seed had none when it ran above: scan again, for rotated HD keys and the other
+          // contract of the same params. Before settling, so Receive does not show an address this moves past.
+          if (restoring && registered && isCurrent()) {
+            try {
+              await svcWallet.restore()
+              if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
+            } catch (err) {
+              consoleError(err, 'Error scanning for delegated coins on restore')
+            }
           }
           settle({ status: failed ? 'failure' : 'success' })
         })().catch((err) => {
