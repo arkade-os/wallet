@@ -80,6 +80,7 @@ import { hapticLight } from '../../../lib/haptics'
 import { testDomains } from '../../../lib/constants'
 import UnverifiedBadge from '../../../components/UnverifiedBadge'
 import { useTranslation } from '../../../providers/language'
+import { CashContext } from '../../../providers/cash'
 import ContactPicker from '../../../components/ContactPicker'
 import Checkbox from '../../../components/Checkbox'
 import InputContainer from '../../../components/InputContainer'
@@ -195,6 +196,7 @@ export default function SendForm() {
   const { navigate } = useContext(NavigationContext)
   const { outcomeOf, sendRouter } = useContext(SwapsContext)
   const { t } = useTranslation()
+  const { setVoucher } = useContext(CashContext)
   const {
     assetBalances,
     availableAssetBalances,
@@ -202,6 +204,7 @@ export default function SendForm() {
     availableBalance,
     balance,
     isVerifiedAsset,
+    issueCash,
     setCacheEntry,
     svcWallet,
   } = useContext(WalletContext)
@@ -270,6 +273,15 @@ export default function SendForm() {
   )
   const activeAsset = accountAsset ?? selectedAsset
   const isAssetSend = activeAsset !== null
+  // No destination at all is not a missing recipient: it issues an Arkade Cash
+  // voucher. A pre-filled target (deep link, previous step) still wins.
+  const isCash =
+    !isAssetSend &&
+    !recipient.trim() &&
+    !sendInfo.address &&
+    !sendInfo.arkAddress &&
+    !sendInfo.invoice &&
+    !sendInfo.lnUrl
 
   const RECIPIENT_DEBOUNCE_MS = 800
   const hasAssets = assetBalances.length > 0
@@ -403,7 +415,7 @@ export default function SendForm() {
     if (!readyToParse) return
     setRecipientError('')
     const parseRecipient = async () => {
-      if (!recipient) return
+      if (!recipient) return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient: undefined }))
       const lowerCaseData = recipient.toLowerCase().replace(/^lightning:/, '')
       if (isURLWithLightningQueryString(recipient)) {
         const url = new URL(recipient)
@@ -704,6 +716,17 @@ export default function SendForm() {
       setLabel(assetAmount > activeAsset.balance ? t('send.insufficientAssetBalance') : t('send.continue'))
       return
     }
+    if (isCash) {
+      const sats = sendInfo.satoshis ?? 0
+      setLabel(
+        sats > liquidBalance
+          ? t('send.insufficientFunds')
+          : sats && sats < 1
+            ? t('send.amountBelowOneSat')
+            : t('send.issueVoucher'),
+      )
+      return
+    }
     const satoshis = sendInfo.satoshis ?? 0
     setLabel(
       satoshis > liquidBalance
@@ -730,6 +753,7 @@ export default function SendForm() {
     activeAsset,
     lnUrlResponse,
     lnurlAmountUnavailable,
+    isCash,
   ])
 
   // manage operator unreachable error
@@ -750,6 +774,25 @@ export default function SendForm() {
   // proceed to next step
   useEffect(() => {
     if (!proceed) return
+    if (isCash) {
+      if (!svcWallet || !sendInfo.satoshis) return setProcessing(false)
+      // A destination typed mid-issue, or a changed amount, invalidates the result.
+      const stale = () =>
+        Boolean(sendInfoRef.current.recipient?.trim()) || sendInfoRef.current.satoshis !== sendInfo.satoshis
+      ;(async () => {
+        try {
+          const record = await issueCash!(sendInfo.satoshis!)
+          if (stale()) return setProcessing(false)
+          resetFlow()
+          setProcessing(false)
+          setVoucher(record.id)
+          navigate(Pages.CashDetail)
+        } catch (error) {
+          handleError(error)
+        }
+      })()
+      return
+    }
     if (!sendInfo.address && !sendInfo.arkAddress && !sendInfo.invoice && !sendInfo.pendingLnSend) return
     // Everything except an un-negotiated invoice goes straight through: an ark
     // address, an on-chain address, and an invoice whose quote is already in
@@ -785,7 +828,7 @@ export default function SendForm() {
       setSendInfo((prev) => ({ ...prev, pendingLnSend }))
     }
     negotiate().catch(handleError)
-  }, [proceed, sendInfo.address, sendInfo.arkAddress, sendInfo.invoice, sendInfo.pendingLnSend])
+  }, [proceed, isCash, sendInfo.address, sendInfo.arkAddress, sendInfo.invoice, sendInfo.pendingLnSend])
 
   // deal with fees deduction from amount
   useEffect(() => {
@@ -1093,7 +1136,7 @@ export default function SendForm() {
       operatorInfo.unreachable ||
       Boolean(error) ||
       processing
-    : !((address || arkAddress || lnUrl || invoice) && satoshis && satoshis > 0) ||
+    : !((address || arkAddress || lnUrl || invoice || isCash) && satoshis && satoshis > 0) ||
       // Unresolved conditions would strand Continue on a locked recipient field.
       (lnUrl && !arkAddress && !address && !invoice && !lnUrlResponse) ||
       (lnUrlArkMethodAvailable && !receivingAddresses?.offchainAddr) ||
@@ -1218,6 +1261,9 @@ export default function SendForm() {
                 }}
                 value={recipient}
               />
+              <Text smaller color='neutral-500'>
+                {isCash ? t('send.voucherDestination') : t('send.recipientOrVoucher')}
+              </Text>
               <ContactPicker disabled={processing} onSelect={handleSelectContact} />
               {canSaveRecipient ? (
                 <Checkbox checked={savingAsContact} onChange={toggleSaveAsContact} text={t('contacts.saveAsContact')} />
@@ -1371,7 +1417,7 @@ export default function SendForm() {
           </Padded>
         </Content>
         <ButtonsOnBottom>
-          <Button onClick={handleContinue} label={label} disabled={buttonDisabled} />
+          <Button onClick={handleContinue} label={label} disabled={buttonDisabled} loading={processing} />
         </ButtonsOnBottom>
       </div>
       <SheetModal isOpen={showReserveModal} onClose={() => setShowReserveModal(false)}>
