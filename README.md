@@ -16,6 +16,29 @@ Arkade Wallet is the entry-point to the Arkade ecosystem—a self-custodial Bitc
   </tr>
 </table>
 
+## Chained swap routes
+
+In **Swap**, pick a source and destination and enter the source amount. When a direct quote is unavailable, choose
+**Find a route**. The wallet can combine directed quotes from enabled providers and shows each leg, the intermediate
+amounts, the carriers, and the exact final payout before confirmation. A route can start with a held asset or with
+an externally paid Lightning invoice. The Lightning invoice is available after the first leg is saved for recovery.
+
+The wallet funds each next leg from the previous swap's verified wallet output. A composed swap can settle one leg
+and then stop if a later quote expires. The intermediate proceeds remain spendable in the wallet. If you leave and
+return to the route, continuing requires a new action. Wallet activity shows the progress of each individual swap.
+
+### Paying a Lightning invoice with an Arkade asset
+
+Open **Send**, enter an amount-bearing Lightning invoice, and continue to review. Choose **Pay with an asset**
+to check whether a held asset can cover the payment. Review the asset amount, BTC deposit carrier, intermediate
+BTC payout, and exact invoice amount before confirming.
+
+The asset swap credits your wallet with the exact BTC needed for the reviewed Lightning swap. Keep the review
+open while it converts so the wallet can fund the invoice from that payout while the reviewed quote is live.
+If you close the review or the quote expires before Lightning funding starts, any converted BTC stays in your
+wallet. Review the invoice again to pay from BTC if it is still valid. Wallet activity shows the asset swap and
+the Lightning payment as they settle. Asset-funded payments use a secure browser context with Web Locks support.
+
 ## Operator outages
 
 A wallet that has previously loaded on this browser can unlock and show its last synced balance and activity during a temporary Arkade operator outage. Settings and local backup controls remain accessible. The wallet checks for reconnection and resumes operator-dependent actions when the service returns. First-time setup requires a reachable operator.
@@ -38,25 +61,25 @@ Recovery records are stored in this browser, not in the Nostr backup; use the sa
 
 ## Environment Variables
 
-| Variable                      | Description                                                         | Example Value                                                                        |
-| ----------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `VITE_OPERATOR_URL`           | Override the default operator URL (`VITE_ARK_SERVER` still works)   | `VITE_OPERATOR_URL=http://localhost:7070`                                            |
-| `VITE_APP_VERSION`            | App version string shown in support diagnostics                     | `VITE_APP_VERSION=1.2.3`                                                             |
-| `VITE_CHATWOOT_WEBSITE_TOKEN` | ChatWoot website token for customer support integration             | `VITE_CHATWOOT_WEBSITE_TOKEN=your-token`                                             |
-| `VITE_CHATWOOT_BASE_URL`      | ChatWoot server base URL for customer support integration           | `VITE_CHATWOOT_BASE_URL=https://app.chatwoot.com`                                    |
-| `VITE_EXECUTOR_ENABLED`       | Set to `false` to turn the Executor off (no in-app setting)         | `VITE_EXECUTOR_ENABLED=false`                                                        |
-| `VITE_EXECUTOR_URL`           | Override the network's Executor, which boards and renews offline    | `VITE_EXECUTOR_URL=http://localhost:7280`                                            |
-| `VITE_EXECUTOR_RENEWAL_WINDOW`| Regtest only: the Executor's renewal window in seconds              | `VITE_EXECUTOR_RENEWAL_WINDOW=85800`                                                 |
-| `VITE_MAX_PERCENTAGE`         | Override the max fee percentage (default 10)                        | `VITE_MAX_PERCENTAGE=5`                                                              |
-| `VITE_NOSTR_RELAY_URL`        | Override the default Nostr relay URLs for backup                    | `VITE_NOSTR_RELAY_URL=wss://relay.example.com`                                       |
-| `VITE_SENTRY_DSN`             | Enable Sentry error tracking (only in production, not on localhost) | `VITE_SENTRY_DSN=your-sentry-dsn`                                                    |
-| `VITE_UTXO_MAX_AMOUNT`        | Override the server's utxoMaxAmount                                 | `VITE_UTXO_MAX_AMOUNT=-1`                                                            |
-| `VITE_UTXO_MIN_AMOUNT`        | Override the server's utxoMinAmount                                 | `VITE_UTXO_MIN_AMOUNT=330`                                                           |
-| `VITE_VERIFIED_ASSETS_URL`    | URL to fetch the verified assets list                               | `VITE_VERIFIED_ASSETS_URL=https://arklabshq.github.io/asset-registry/mutinynet.json` |
-| `VITE_VTXO_MAX_AMOUNT`        | Override the server's vtxoMaxAmount                                 | `VITE_VTXO_MAX_AMOUNT=-1`                                                            |
-| `VITE_VTXO_MIN_AMOUNT`        | Override the server's vtxoMinAmount                                 | `VITE_VTXO_MIN_AMOUNT=330`                                                           |
-| `CI`                          | Set to `true` for Continuous Integration environments               | `CI=true`                                                                            |
-| `GENERATE_SOURCEMAP`          | Disable source map generation during build                          | `GENERATE_SOURCEMAP=false`                                                           |
+| Variable                       | Description                                                         | Example Value                                                                        |
+| ------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `VITE_OPERATOR_URL`            | Override the default operator URL (`VITE_ARK_SERVER` still works)   | `VITE_OPERATOR_URL=http://localhost:7070`                                            |
+| `VITE_APP_VERSION`             | App version string shown in support diagnostics                     | `VITE_APP_VERSION=1.2.3`                                                             |
+| `VITE_CHATWOOT_WEBSITE_TOKEN`  | ChatWoot website token for customer support integration             | `VITE_CHATWOOT_WEBSITE_TOKEN=your-token`                                             |
+| `VITE_CHATWOOT_BASE_URL`       | ChatWoot server base URL for customer support integration           | `VITE_CHATWOOT_BASE_URL=https://app.chatwoot.com`                                    |
+| `VITE_EXECUTOR_ENABLED`        | Set to `false` to turn the Executor off (no in-app setting)         | `VITE_EXECUTOR_ENABLED=false`                                                        |
+| `VITE_EXECUTOR_URL`            | Override the network's Executor, which boards and renews offline    | `VITE_EXECUTOR_URL=http://localhost:7280`                                            |
+| `VITE_EXECUTOR_RENEWAL_WINDOW` | Regtest only: the Executor's renewal window in seconds              | `VITE_EXECUTOR_RENEWAL_WINDOW=85800`                                                 |
+| `VITE_MAX_PERCENTAGE`          | Override the max fee percentage (default 10)                        | `VITE_MAX_PERCENTAGE=5`                                                              |
+| `VITE_NOSTR_RELAY_URL`         | Override the default Nostr relay URLs for backup                    | `VITE_NOSTR_RELAY_URL=wss://relay.example.com`                                       |
+| `VITE_SENTRY_DSN`              | Enable Sentry error tracking (only in production, not on localhost) | `VITE_SENTRY_DSN=your-sentry-dsn`                                                    |
+| `VITE_UTXO_MAX_AMOUNT`         | Override the server's utxoMaxAmount                                 | `VITE_UTXO_MAX_AMOUNT=-1`                                                            |
+| `VITE_UTXO_MIN_AMOUNT`         | Override the server's utxoMinAmount                                 | `VITE_UTXO_MIN_AMOUNT=330`                                                           |
+| `VITE_VERIFIED_ASSETS_URL`     | URL to fetch the verified assets list                               | `VITE_VERIFIED_ASSETS_URL=https://arklabshq.github.io/asset-registry/mutinynet.json` |
+| `VITE_VTXO_MAX_AMOUNT`         | Override the server's vtxoMaxAmount                                 | `VITE_VTXO_MAX_AMOUNT=-1`                                                            |
+| `VITE_VTXO_MIN_AMOUNT`         | Override the server's vtxoMinAmount                                 | `VITE_VTXO_MIN_AMOUNT=330`                                                           |
+| `CI`                           | Set to `true` for Continuous Integration environments               | `CI=true`                                                                            |
+| `GENERATE_SOURCEMAP`           | Disable source map generation during build                          | `GENERATE_SOURCEMAP=false`                                                           |
 
 ## Docker
 
