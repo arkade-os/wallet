@@ -65,7 +65,7 @@ export enum SettingsOptions {
   Contacts = 'contacts',
   About = 'about',
   Advanced = 'advanced',
-  ArkadeMint = 'Arkade Mint',
+  Assets = 'Assets',
   Backup = 'backup',
   BitcoinUnit = 'bitcoin unit',
   Contracts = 'contracts',
