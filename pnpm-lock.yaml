@@ -245,7 +245,7 @@ packages:
         optional: true
 
   '@arkade-os/sdk@file:vendor/arkade-os-sdk-0.5.17.tgz':
-    resolution: {integrity: sha512-hm8yaIM/S91S4894C56AnQGOllooI86KUvdq+f9fdaG6nS8Vp9dj2gE/9sUq1MCG7dCQFtlOBUxoSogxlW8TMA==, tarball: file:vendor/arkade-os-sdk-0.5.17.tgz}
+    resolution: {integrity: sha512-ox8uSmWOJfgTl3W+u+JEAjyaUCAKDDWfRmvj2bh0bgbCRAnnxMESGzeyXJ188XEOaJXIB/ubxZ+ERkvbXSGasQ==, tarball: file:vendor/arkade-os-sdk-0.5.17.tgz}
     version: 0.5.17
     engines: {node: '>=22.13.0 <27'}
     peerDependencies:
@@ -274,7 +274,7 @@ packages:
     engines: {node: '>=20.19'}
 
   '@arkade-os/swap@file:vendor/arkade-os-swap-0.1.19.tgz':
-    resolution: {integrity: sha512-oRQg7ElvOx4QvCUuPwkhojCAVSLkcFs4tWZgN5llBg8rOa2WghufwpgXtyVoYaSlEWj45G4JPekT+yjztbCbGQ==, tarball: file:vendor/arkade-os-swap-0.1.19.tgz}
+    resolution: {integrity: sha512-LeuiO5Hju9nM1ZbwW14+QZC6rXD5MTkkbVvyUWcY7MwTPnE9fc71kDn48ensdQRmvQWMhgNZRzeTnz9DrRyK7Q==, tarball: file:vendor/arkade-os-swap-0.1.19.tgz}
     version: 0.1.19
     engines: {node: '>=22.13.0'}
 

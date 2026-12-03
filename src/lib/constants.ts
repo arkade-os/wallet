@@ -92,10 +92,10 @@ const EMULATOR_PUBKEY: Record<NetworkName, string | null> = {
 }
 
 /** The configured co-signer key as configured — compressed hex for every pin
- * above, which is the shape `@arkade-os/swap` takes as its override. Since
- * 0.0.3 the package resolves the key from its own per-network pin, so this is
- * only passed where the wallet has a value of its own: a deployment with no
- * package pin (regtest) has nowhere else to get one. */
+ * above, which is the shape `@arkade-os/swap` and the Executor take as their
+ * override. Without one, swap derives covenants under the operator's signer
+ * key and the Executor under the SDK's per-network pin, so passing it keeps
+ * both on the standalone emulator this table names. */
 export const getEmulatorPubkeyHexForNetwork = (network: NetworkName): string | undefined =>
   serviceUrlForNetwork(import.meta.env.VITE_EMULATOR_PUBKEY, EMULATOR_PUBKEY, network)
 
@@ -123,7 +123,7 @@ const COMPRESSED_PUBKEY_HEX = /^0[23][0-9a-f]{64}$/
 /**
  * The compressed (33-byte) hex `@arkade-os/swap` takes as its `emulatorPubkey`
  * override, or undefined when the configured key is absent, x-only, or
- * malformed — in which case the package falls back to its own per-network pin.
+ * malformed — in which case the package falls back to the operator's signer key.
  *
  * Same env/table source as {@link getEmulatorPubkeyForNetwork}, different shape
  * gate: that one feeds the covenant derivation, which wants the x-only form and
@@ -134,9 +134,10 @@ const COMPRESSED_PUBKEY_HEX = /^0[23][0-9a-f]{64}$/
  *
  * The trap that leaves: a deployment whose `VITE_EMULATOR_PUBKEY` is x-only
  * keeps the QR corridor's rendezvous working (it compares against the card's own
- * x-only key) while the RFQ override goes absent, so the covenant derives from
- * the package's placeholder and `verifyLockupAddress` refuses at quote time. A
- * deployment that wants regtest RFQ must configure the compressed form.
+ * x-only key) while the RFQ override goes absent, so RFQ requests name the
+ * operator's signer key instead of the configured emulator, and a solver that
+ * cannot co-sign under it refuses the quote. A deployment that wants regtest RFQ
+ * on its own emulator must configure the compressed form.
  */
 export const getEmulatorPubkeyOverrideForNetwork = (network: NetworkName): string | undefined => {
   const configured = getEmulatorPubkeyHexForNetwork(network)
@@ -165,22 +166,3 @@ export const getExecutorParams = (network: NetworkName): DelegationOptions => ({
     (network === 'regtest' ? regtestRenewalWindowOverride() : undefined) ?? EXECUTOR_RENEWAL_WINDOW[network] ?? 30 * 60,
   maxFee: 1_000,
 })
-
-// covclaimd — the service that could claim a Lightning-receive lockup for an OFFLINE wallet
-
-const COVCLAIMD_PUBKEY: Record<NetworkName, string | null> = {
-  bitcoin: null,
-  // comes from GET https://covclaimd.mutinynet.arkade.sh/v1/preimage/covclaimd-pubkey
-  mutinynet: '034eb1f33220c697a5eab424e9f3b053760fa635f7bd9cc39c15bcecd30b5bf59d',
-  // comes from GET http://localhost:7271/v1/preimage/covclaimd-pubkey
-  regtest: '037af11787d87ee1d23ff47b61456d0159572abf1ae6f43ec816a9d605199b0b49',
-  signet: null,
-  testnet: null,
-}
-
-// Undefined where no covclaimd is configured, so nothing is sealed and no
-// claim_packet is sent. A stand-in key seals a packet nobody can ever open.
-export const getCovclaimdPubkeyForNetwork = (network: NetworkName): string | undefined => {
-  const pubkey = fromRuntimeEnv(import.meta.env.VITE_COVCLAIMD_PUBKEY) ?? COVCLAIMD_PUBKEY[network]
-  return pubkey && COMPRESSED_PUBKEY_HEX.test(pubkey) ? pubkey : undefined
-}

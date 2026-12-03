@@ -892,7 +892,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       // lockup is spent. Needs no client lock, so a passive tab still groups.
       svcWallet.activity.use(
         swapRecordResolver(undefined, async (script) => {
-          const reader = await svcWallet.getArkadeReader()
+          const reader = await svcWallet.getOutputIndexer()
           const { vtxos } = await reader.getVtxos({ scripts: [script] })
           return vtxos
         }),

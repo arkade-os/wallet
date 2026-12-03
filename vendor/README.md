@@ -4,7 +4,7 @@ Unreleased builds of `@arkade-os/sdk` and `@arkade-os/swap`.
 `pnpm-workspace.yaml` overrides both packages with these tarballs.
 
 Packed from [arkade-os/ts-sdk](https://github.com/arkade-os/ts-sdk) at
-`a344bcc4` (branch `master`). The version numbers match the published releases,
+`f5a2f293` (branch `master`). The version numbers match the published releases,
 but the contents are ahead of them:
 
 | File                        | Package                  |
