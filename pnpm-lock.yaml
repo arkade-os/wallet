@@ -26,8 +26,8 @@ importers:
         specifier: 0.4.0
         version: 0.4.0
       '@arkade-os/swap':
-        specifier: file:vendor/arkade-os-swap-0.1.20.tgz
-        version: file:vendor/arkade-os-swap-0.1.20.tgz(typescript@5.9.3)
+        specifier: 0.1.20
+        version: 0.1.20(typescript@5.9.3)
       '@base-ui/react':
         specifier: ^1.4.1
         version: 1.4.1(@date-fns/tz@1.4.1)(@types/react@18.3.26)(date-fns@4.1.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -272,9 +272,8 @@ packages:
     resolution: {integrity: sha512-oIKsS4lt8yXbUDKzo2uLd4cbZZLEN6/iGQlaOaW72mA7dvtLCznylVEpUTvpdIggQIIRd6DpvFzN/DlJXecBRg==}
     engines: {node: '>=20.19'}
 
-  '@arkade-os/swap@file:vendor/arkade-os-swap-0.1.20.tgz':
-    resolution: {integrity: sha512-PcSMUD6gie5tz61c66LATOucP30DlkBnD8g1j3ATOE/oyiNLrQ5T+phsvrXNkj3DzRwfJ8KwD3vfZxsq/8UsCw==, tarball: file:vendor/arkade-os-swap-0.1.20.tgz}
-    version: 0.1.20
+  '@arkade-os/swap@0.1.20':
+    resolution: {integrity: sha512-YNo+x1XCLGVnY4saCWag1vrOaLpuIGp+rI0jIbPDTaBLuqFj4P/eVVXrpSeEL2rcYZZoO9X5/Q1RenIL12GIUg==}
     engines: {node: '>=22.13.0'}
 
   '@asamuzakjp/css-color@3.2.0':
@@ -3342,7 +3341,7 @@ snapshots:
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
 
-  '@arkade-os/swap@file:vendor/arkade-os-swap-0.1.20.tgz(typescript@5.9.3)':
+  '@arkade-os/swap@0.1.20(typescript@5.9.3)':
     dependencies:
       '@arkade-os/sdk': file:vendor/arkade-os-sdk-0.5.18.tgz
       '@arkade-os/solver-discovery': 0.4.0
