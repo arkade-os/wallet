@@ -7,6 +7,7 @@ import SwapComingSoonSheet from '../../components/SwapComingSoonSheet'
 import { SwapsContext } from '../../providers/swaps'
 import { emptyRecvInfo, emptySendInfo, FlowContext } from '../../providers/flow'
 import { NavigationContext, Pages } from '../../providers/navigation'
+import { WalletContext } from '../../providers/wallet'
 import { hapticLight } from '../../lib/haptics'
 import { useTranslation } from '../../providers/language'
 
@@ -18,8 +19,11 @@ interface HomeAction {
   disabled?: boolean
 }
 
-export default function HomeQuickActions() {
+export default function HomeQuickActions({ operatorUnavailable }: { operatorUnavailable: boolean }) {
   const { navigate } = useContext(NavigationContext)
+  const { booting, dataReady } = useContext(WalletContext)
+  const homeBusy = Boolean(booting) && !dataReady
+  const paymentsUnavailable = homeBusy || operatorUnavailable
   const { setRecvInfo, setSendInfo } = useContext(FlowContext)
   const { swapAvailable } = useContext(SwapsContext)
   const [swapSheetOpen, setSwapSheetOpen] = useState(false)
@@ -34,6 +38,7 @@ export default function HomeQuickActions() {
         navigate(Pages.ReceiveQRCode)
       },
       testId: 'home-action-receive',
+      disabled: paymentsUnavailable,
     },
     {
       icon: <SendIcon />,
@@ -43,6 +48,7 @@ export default function HomeQuickActions() {
         navigate(Pages.SendForm)
       },
       testId: 'home-action-send',
+      disabled: paymentsUnavailable,
     },
     {
       icon: <SwapIcon />,
@@ -52,6 +58,7 @@ export default function HomeQuickActions() {
         else setSwapSheetOpen(true)
       },
       testId: 'home-action-swap',
+      disabled: paymentsUnavailable,
     },
     {
       icon: <ScanIcon />,
@@ -60,6 +67,7 @@ export default function HomeQuickActions() {
         navigate(Pages.WalletScan)
       },
       testId: 'home-action-scan',
+      disabled: homeBusy,
     },
   ]
 

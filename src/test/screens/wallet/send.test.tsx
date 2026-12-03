@@ -18,12 +18,18 @@ vi.mock('@branta-ops/branta', async () => {
     },
   }
 })
+
+vi.mock('../../../components/SheetModal', () => ({
+  default: ({ isOpen, children }: { isOpen: boolean; children?: React.ReactNode }) =>
+    isOpen ? <div data-testid='sheet-modal'>{children}</div> : null,
+}))
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import createFetchMock from 'vitest-fetch-mock'
 import { emptySendInfo, FlowContext, type SendInfo } from '../../../providers/flow'
 import { LimitsContext } from '../../../providers/limits'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -33,7 +39,7 @@ import {
   mockSvcWallet,
   mockWalletContextValue,
 } from '../mocks'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { redirectToCallback } from '../../../lib/appIntent'
@@ -47,6 +53,8 @@ import { createSendRouter, LNURL_ARKADE_RAIL, LNURL_LIGHTNING_RAIL } from '../..
 import { Currencies, Unit } from '../../../lib/types'
 import fixtures from '../../fixtures.json'
 import { CashContext } from '../../../providers/cash'
+import { saveContact, sendDestination } from '../../../lib/contacts'
+import { fromSatoshis, prettyNumber } from '@/lib/format'
 
 type TreeOptions = {
   configContext?: unknown
@@ -75,7 +83,7 @@ const sendFormTree = ({
   cashContext = { setVoucher: vi.fn(), clearVoucher: vi.fn(), pendingToken: {}, voucherId: '' },
 }: TreeOptions = {}) => (
   <NavigationContext.Provider value={navigationContext}>
-    <AspContext.Provider value={mockAspContextValue}>
+    <OperatorContext.Provider value={mockOperatorContextValue}>
       <ConfigContext.Provider value={configContext as any}>
         <FiatContext.Provider value={fiatContext as any}>
           <OptionsContext.Provider value={mockOptionsContextValue as any}>
@@ -95,13 +103,23 @@ const sendFormTree = ({
           </OptionsContext.Provider>
         </FiatContext.Provider>
       </ConfigContext.Provider>
-    </AspContext.Provider>
+    </OperatorContext.Provider>
   </NavigationContext.Provider>
 )
 
 describe('Send screen', () => {
   const renderSendForm = (options: TreeOptions = {}) => render(sendFormTree(options))
 
+  it('fills the recipient from a saved contact picker', async () => {
+    const address = 'alice@pay.example'
+    saveContact(address, 'Alice')
+    renderSendForm()
+    fireEvent.click(screen.getByRole('button', { name: 'Contacts' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Alice/ }))
+    await waitFor(() =>
+      expect(document.querySelector<HTMLInputElement>('input[name="send-address"]')?.value).toBe(address),
+    )
+  })
   it('fills the amount field when an LNURL resolves to a fixed amount', async () => {
     // regression: a fixed-amount LNURL (minSendable === maxSendable) must
     // populate the read-only amount input instead of leaving it blank
@@ -137,6 +155,7 @@ describe('Send screen', () => {
     expect(amountInput).toHaveAttribute('readonly')
     fetchMocker.disableMocks()
   })
+
   it('refuses an LNURL invoice whose amount differs from the one requested', async () => {
     const requested = fixtures.lib.bolt11.amountSats + 100
     const fetchMocker = createFetchMock(vi)
@@ -460,6 +479,88 @@ describe('Send screen', () => {
     await waitFor(() => expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ satoshis: 10000 })))
   })
 
+  it('avoid mixed amounts in invoice and satoshis field', async () => {
+    // a 2100 sats lightning invoice
+    const INVOICE = fixtures.lib.bolt11.invoice
+    const INVOICE_SATS = fixtures.lib.bolt11.amountSats
+    const BTC_ADDRESS = fixtures.lib.address.btc[5]
+
+    const sats2btc = (sats: number) => prettyNumber(fromSatoshis(sats), 8, false)
+
+    let currentSendInfo: SendInfo = emptySendInfo
+    const walletValue = {
+      ...mockWalletContextValue,
+      svcWallet: {
+        ...mockSvcWallet,
+        getAddress: () => 'tark1mockoffchain',
+        getBoardingAddress: () => Promise.resolve('bcrt1mockboarding'),
+        getBalance: () => Promise.resolve({ available: 1_000_000 }),
+      } as any,
+    }
+    const configValue = {
+      ...mockConfigContextValue,
+      useFiat: false,
+      config: { ...mockConfigContextValue.config, currency: Currencies.BTC, unit: Unit.BTC },
+    }
+
+    const StatefulForm = () => {
+      const [sendInfo, setSendInfo] = useState<SendInfo>(emptySendInfo)
+      currentSendInfo = sendInfo
+      return sendFormTree({
+        configContext: configValue,
+        flowContext: { ...mockFlowContextValue, sendInfo, setSendInfo },
+        walletContext: walletValue,
+      })
+    }
+
+    render(<StatefulForm />)
+
+    const addressInput = document.querySelector('input[name="send-address"]') as HTMLInputElement
+    const amountInput = document.querySelector('input[name="send-amount"]') as HTMLInputElement
+
+    // lightning= carries a malformed invoice alongside a valid address=
+    fireEvent.change(addressInput, { target: { value: `bitcoin:${BTC_ADDRESS}?lightning=malformedinvoice` } })
+    await waitFor(() => {
+      expect(currentSendInfo.recipient).toBe(`bitcoin:${BTC_ADDRESS}?lightning=malformedinvoice`)
+      expect(currentSendInfo.invoice).toBeUndefined()
+      expect(currentSendInfo.satoshis).toBe(0)
+      expect(amountInput.value).toBe('')
+    })
+
+    // URI with both lightning and amount: amount is ignored, invoice takes precedence
+    fireEvent.change(addressInput, { target: { value: `bitcoin:${BTC_ADDRESS}?lightning=${INVOICE}&amount=0.0001` } })
+    await waitFor(() => {
+      expect(amountInput.value).toBe(sats2btc(INVOICE_SATS))
+      expect(currentSendInfo.satoshis).toBe(INVOICE_SATS)
+      expect(currentSendInfo.invoice).toBe(INVOICE)
+    })
+
+    // Amount-only URI (no invoice): should clear invoice and update satoshis
+    fireEvent.change(addressInput, { target: { value: `bitcoin:${BTC_ADDRESS}?amount=0.0001` } })
+    await waitFor(() => {
+      expect(amountInput.value).toBe('0.0001')
+      expect(currentSendInfo.invoice).toBeUndefined()
+      expect(currentSendInfo.satoshis).toBe(10000)
+    })
+
+    // Invoice-only URI starts with a different displayed and stored amount.
+    fireEvent.change(addressInput, { target: { value: `bitcoin:${BTC_ADDRESS}?lightning=${INVOICE}` } })
+    await waitFor(() => {
+      expect(amountInput.value).toBe(sats2btc(INVOICE_SATS))
+      expect(currentSendInfo.satoshis).toBe(INVOICE_SATS)
+      expect(currentSendInfo.invoice).toBe(INVOICE)
+    })
+
+    // The same invoice with a conflicting BIP21 amount must be revalidated.
+    fireEvent.change(addressInput, { target: { value: `bitcoin:${BTC_ADDRESS}?lightning=${INVOICE}&amount=0.0001` } })
+    await waitFor(() => {
+      expect(currentSendInfo.recipient).toBe(`bitcoin:${BTC_ADDRESS}?lightning=${INVOICE}&amount=0.0001`)
+      expect(amountInput.value).toBe(sats2btc(INVOICE_SATS))
+      expect(currentSendInfo.satoshis).toBe(INVOICE_SATS)
+      expect(currentSendInfo.invoice).toBe(INVOICE)
+    })
+  })
+
   it('converts a USD account amount into its designated asset units', async () => {
     const setSendInfo = vi.fn()
     const account = {
@@ -716,13 +817,17 @@ describe('a changed recipient', () => {
       { id: 'ark', type: 'arkade' },
     ],
   }
-  const lnurlServer = (held?: Promise<void>, over: { callbackHeld?: Promise<void>; body?: object } = {}) => {
+  const lnurlServer = (
+    held?: Promise<void>,
+    over: { callbackHeld?: Promise<void>; body?: object; arkAddress?: string } = {},
+  ) => {
     const fetchMocker = createFetchMock(vi)
     fetchMocker.enableMocks()
     fetchMocker.mockResponse(async (req) => {
       if (req.url.includes('paymentOption=') || req.url.includes('method=ark')) {
         await over.callbackHeld
-        return JSON.stringify({ paymentOption: 'ark', paymentDestination: ARK, address: ARK, expiryDate: '', hint: '' })
+        const address = over.arkAddress ?? ARK
+        return JSON.stringify({ paymentOption: 'ark', paymentDestination: address, address, expiryDate: '', hint: '' })
       }
       await held
       return JSON.stringify(over.body ?? payRequest)
@@ -730,12 +835,12 @@ describe('a changed recipient', () => {
     return fetchMocker
   }
 
-  const renderStateful = () => {
+  const renderStateful = (walletValue = walletContext) => {
     const sendRouter = vi.fn(async () => createSendRouter({ wallet: svcWallet }))
     const navigate = vi.fn()
     const { container } = render(
       <StatefulForm
-        walletContext={walletContext}
+        walletContext={walletValue}
         swapsContext={{ sendRouter }}
         navigationContext={{ ...mockNavigationContextValue, navigate }}
       />,
@@ -901,6 +1006,33 @@ describe('a changed recipient', () => {
     fetchMocker.disableMocks()
   })
 
+  it('keeps the Ark route selected until the receiving address is available', async () => {
+    let releaseAddress: (address: string) => void = () => {}
+    const receivingAddress = new Promise<string>((resolve) => (releaseAddress = resolve))
+    const body = { ...payRequest, paymentOptions: undefined, transferAmounts: [{ method: 'Ark', available: true }] }
+    const fetchMocker = lnurlServer(undefined, { body })
+    const walletValue = {
+      ...walletContext,
+      svcWallet: { ...svcWallet, getAddress: () => receivingAddress },
+    }
+    try {
+      const { sendRouter, type } = renderStateful(walletValue)
+      type(LNURL)
+      await waitFor(() => screen.getByDisplayValue(String(SATS)), settle)
+
+      expect(continueButton()).toBeDisabled()
+      expect(sendRouter).not.toHaveBeenCalled()
+
+      releaseAddress(ARK)
+      await waitFor(() => expect(continueButton()).toBeEnabled(), settle)
+      await clickContinue()
+      await waitFor(() => expect(fetchMocker.requests().some((r) => r.url.includes('method=ark'))).toBe(true), settle)
+      expect(sendRouter).not.toHaveBeenCalled()
+    } finally {
+      fetchMocker.disableMocks()
+    }
+  })
+
   it('ignores an LNURL that resolves after the recipient changed', async () => {
     let release = () => {}
     const fetchMocker = lnurlServer(new Promise<void>((resolve) => (release = resolve)))
@@ -1034,6 +1166,23 @@ describe('a changed recipient', () => {
     expect(navigate).not.toHaveBeenCalledWith(Pages.SendDetails)
     fetchMocker.disableMocks()
   })
+
+  it('clears a mismatched LNURL Ark address error when the recipient changes', async () => {
+    const body = { ...payRequest, paymentOptions: undefined, transferAmounts: [{ method: 'Ark', available: true }] }
+    const fetchMocker = lnurlServer(undefined, { body, arkAddress: fixtures.lib.address.ark[1].address })
+    const { type } = renderStateful()
+    type(LNURL)
+    await waitFor(() => screen.getByDisplayValue(String(SATS)), settle)
+    await clickContinue()
+    await waitFor(() => screen.getByText('Operator key mismatch'), settle)
+    expect(continueButton()).toBeDisabled()
+
+    type(ARK)
+    await waitFor(() => expect(current.arkAddress).toBe(ARK), settle)
+    await waitFor(() => expect(continueButton()).toBeEnabled(), settle)
+    fetchMocker.disableMocks()
+  })
+
   it.each([500, 200_000])(
     'quotes a valid %i sat Arkade amount outside the default Lightning bounds',
     async (amount) => {
@@ -1088,6 +1237,7 @@ describe('a changed recipient', () => {
       fetchMocker.disableMocks()
     }
   })
+
   it('keeps a gap between supported LNURL ranges disabled and accepts a corrected amount', async () => {
     const body = {
       ...payRequest,
@@ -1173,6 +1323,73 @@ describe('a changed recipient', () => {
     } finally {
       fetchMocker.disableMocks()
     }
+  })
+
+  it('asks for a contact name when the save tick is set, for that payee only', async () => {
+    localStorage.clear()
+    const user = userEvent.setup()
+    const { type } = renderStateful()
+    type(ARK)
+    await waitFor(() => expect(current.arkAddress).toBe(ARK), settle)
+
+    const tick = () => screen.getByRole('checkbox', { name: 'Save this payee as a contact' })
+    await user.click(screen.getByText('Save this payee as a contact'))
+    const name = screen.getByLabelText('Name (optional)')
+    await user.type(name, 'Alice')
+    expect(screen.getByLabelText('Name (optional)')).toBe(name)
+    expect(document.activeElement).toBe(name)
+    expect(tick()).not.toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save contact' }))
+    expect(screen.queryByTestId('sheet-modal')).not.toBeInTheDocument()
+    expect(current.saveAsContact).toEqual({ address: ARK, name: 'Alice' })
+    expect(tick()).toBeChecked()
+
+    type(BTC)
+    expect(screen.queryByText('Save this payee as a contact')).not.toBeInTheDocument()
+    await waitFor(() => expect(current.address).toBe(BTC), settle)
+    await waitFor(() => expect(current.saveAsContact).toBeUndefined())
+    expect(tick()).not.toBeChecked()
+
+    type(ARK)
+    await waitFor(() => expect(current.arkAddress).toBe(ARK), settle)
+    expect(tick()).not.toBeChecked()
+  })
+
+  it('leaves the save tick off when the name sheet is cancelled', async () => {
+    localStorage.clear()
+    const { type } = renderStateful()
+    type(ARK)
+    await waitFor(() => expect(current.arkAddress).toBe(ARK), settle)
+
+    await userEvent.setup().click(screen.getByText('Save this payee as a contact'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByTestId('sheet-modal')).not.toBeInTheDocument()
+    expect(current.saveAsContact).toBeUndefined()
+    expect(screen.getByRole('checkbox', { name: 'Save this payee as a contact' })).not.toBeChecked()
+  })
+
+  it('saves the address typed after a payment URI, not the URI payee', async () => {
+    localStorage.clear()
+    const { type } = renderStateful()
+    type(`bitcoin:${BTC}?ark=${ARK}`)
+    await waitFor(() => expect(sendDestination(current)).toBe(ARK), settle)
+
+    type(BTC)
+    await waitFor(() => expect(current.arkAddress).toBeUndefined(), settle)
+    expect(sendDestination(current)).toBe(BTC)
+  })
+
+  it('offers no save tick for an invoice pasted after a payment URI', async () => {
+    localStorage.clear()
+    const { type } = renderStateful()
+    type(`bitcoin:${BTC}?ark=${ARK}`)
+    await waitFor(() => expect(screen.getByText('Save this payee as a contact')).toBeInTheDocument(), settle)
+
+    type(fixtures.lib.bolt11.invoice)
+    await waitFor(() => expect(current.invoice).toBe(fixtures.lib.bolt11.invoice.toLowerCase()), settle)
+    expect(sendDestination(current)).toBeUndefined()
+    expect(screen.queryByText('Save this payee as a contact')).not.toBeInTheDocument()
   })
 })
 

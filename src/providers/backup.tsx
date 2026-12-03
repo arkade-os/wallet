@@ -1,7 +1,9 @@
-import { Config } from '../lib/types'
+import { Config } from '@/lib/types'
+import { Contact, readContacts, restoreContacts } from '@/lib/contacts'
 import { ConfigContext } from './config'
 import { consoleError } from '@/lib/logs'
-import { NostrStorage } from '@/lib/nostr'
+import { isExecutorEnabled } from '@/lib/constants'
+import { BackupEvent, NostrStorage } from '@/lib/nostr'
 import { readSolverCards, saveSolverCards } from '@/lib/solverCards'
 import { LocalCardInput } from '@arkade-os/solver-discovery'
 import { createContext, useContext, useRef, type ReactNode } from 'react'
@@ -9,23 +11,38 @@ import { mergeCash, type CashRecord } from '../lib/arkadeCashTransfer'
 import { mergeBackupSnapshots } from '../lib/cashBackup'
 import { hex } from '@scure/base'
 
-interface BackupContextProps {
+type CashSnapshot = {
+  records: CashRecord[]
+  updatedAt: number
+}
+
+type NostrStorageData = {
+  config?: Config
+  contacts?: Contact[]
+  contactsSplitVersion?: 1
+  solverCards?: LocalCardInput[]
+  cash?: CashSnapshot
+}
+
+type BackupContextProps = {
   backupAndUpdateConfig: (config: Config) => void
   backupConfig: (config: Config, force?: boolean) => Promise<void>
-  backupSolverCards: (cards: LocalCardInput[], config?: Config) => Promise<void>
+  backupContacts: (contacts: Contact[], configOverride?: Config) => Promise<void>
+  backupSolverCards: (solverCards: LocalCardInput[], configOverride?: Config) => Promise<void>
   fullBackup: (config: Config) => Promise<void>
   initialiseNostrBackup: (key: Uint8Array) => void
   restore: (key: Uint8Array) => Promise<void>
-  getCashRecords: () => CashRecord[]
-  backupCashRecords: (records: CashRecord[], config?: Config) => Promise<void>
+  getCashRecords?: () => CashRecord[]
+  backupCashRecords?: (records: CashRecord[], config?: Config) => Promise<void>
 }
 
 export const BackupContext = createContext<BackupContextProps>({
-  backupConfig: async () => {},
   backupAndUpdateConfig: () => {},
+  backupConfig: async () => {},
+  backupContacts: async () => {},
   backupSolverCards: async () => {},
-  initialiseNostrBackup: () => {},
   fullBackup: async () => {},
+  initialiseNostrBackup: () => {},
   restore: async () => {},
   getCashRecords: () => [],
   backupCashRecords: async () => {},
@@ -52,7 +69,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
 
   const backupConfig = async (next: Config, force = false) => {
     if (!next.nostrBackup && !force) return
-    await storage.current?.save(JSON.stringify({ config: next }))
+    await storage.current?.save(JSON.stringify({ config: next } satisfies NostrStorageData))
   }
 
   const backupAndUpdateConfig = (next: Config) => {
@@ -60,76 +77,90 @@ export function BackupProvider({ children }: { children: ReactNode }) {
     updateConfig(next)
   }
 
-  const backupSolverCards = async (cards: LocalCardInput[], override?: Config) => {
-    if (!(override ?? configRef.current).nostrBackup) return
-    await storage.current?.save(JSON.stringify({ solverCards: cards }))
+  const backupContacts = async (contacts: Contact[], configOverride?: Config) => {
+    if (!(configOverride ?? configRef.current).nostrBackup) return
+    await storage.current?.save(JSON.stringify({ contacts, contactsSplitVersion: 1 } satisfies NostrStorageData))
   }
 
-  const fullBackup = async (next: Config) => {
-    await backupConfig(next)
-    const cards = readSolverCards()
-    await backupCashRecords(cashRecords.current, next)
-    if (cards.length) {
-      await backupSolverCards(cards, next)
-    }
+  const backupSolverCards = async (solverCards: LocalCardInput[], configOverride?: Config) => {
+    if (!(configOverride ?? configRef.current).nostrBackup) return
+    await storage.current?.save(JSON.stringify({ solverCards } satisfies NostrStorageData))
   }
 
   const backupCashRecords = async (records: CashRecord[], override?: Config) => {
     cashRecords.current = records
-    const current = override ?? configRef.current
-    const key = storage.current
-    if (!current.nostrBackup || !key) return
+    if (!(override ?? configRef.current).nostrBackup) return
     const snapshot = { records, updatedAt: Math.floor(Date.now() / 1000) }
-    await key.save(JSON.stringify({ cash: snapshot }))
+    await storage.current?.save(JSON.stringify({ cash: snapshot } satisfies NostrStorageData))
   }
 
-  const restore = async (key: Uint8Array) => {
-    const incoming = new NostrStorage(key)
-    const events = await incoming.load()
-    const snapshots: { records: CashRecord[]; updatedAt: number }[] = []
-    const loaded: { config?: Config; solverCards?: LocalCardInput[] } = {}
-    const sorted = events.sort(
-      (a, b) => Math.min(a.created_at, a.receivedAt) - Math.min(b.created_at, b.receivedAt) || a.id.localeCompare(b.id),
-    )
+  const fullBackup = async (next: Config) => {
+    await backupConfig(next)
+    await backupContacts(readContacts(), next)
+    await backupCashRecords(cashRecords.current, next)
+    await backupSolverCards(readSolverCards(), next)
+  }
+
+  const loadData = async (provider: NostrStorage): Promise<NostrStorageData> => {
+    const loaded: NostrStorageData = {}
+    const snapshots: CashSnapshot[] = []
+    const events = await provider.load()
+    const sortKey = (event: BackupEvent) => Math.min(event.created_at, event.receivedAt)
+    const sorted = events.sort((a, b) => sortKey(a) - sortKey(b) || a.id.localeCompare(b.id))
+
     for (const event of sorted) {
       if (!event.content) continue
-      let data: any
+
+      let data: NostrStorageData | null = null
       try {
-        data = JSON.parse(event.content)
+        data = JSON.parse(event.content) as NostrStorageData
       } catch (err) {
         consoleError(err, 'Failed to parse Nostr backup event')
         continue
       }
-      if (data.config) {
-        loaded.config = data.config
+      if (!data) continue
+
+      if (data.config) loaded.config = data.config
+      if (data.contacts) {
+        loaded.contacts = data.contacts
+        loaded.contactsSplitVersion = data.contactsSplitVersion
       }
+      if (data.solverCards) loaded.solverCards = data.solverCards
       if (data.cash?.records) {
-        try {
-          snapshots.push({
-            records: data.cash.records,
-            updatedAt: data.cash.updatedAt ?? event.created_at,
-          })
-        } catch (err) {
-          consoleError(err, 'Could not recover a Cash backup')
-        }
-      }
-      if (data.solverCards) {
-        try {
-          loaded.solverCards = data.solverCards
-        } catch (err) {
-          consoleError(err, 'Failed to restore solver cards')
-        }
+        snapshots.push({
+          records: data.cash.records,
+          updatedAt: data.cash.updatedAt ?? event.created_at,
+        })
       }
     }
-    if (loaded.config) updateConfig({ ...loaded.config, aspUrl: configRef.current.aspUrl, delegate: true })
-    if (loaded.solverCards) {
+
+    if (snapshots.length) {
+      loaded.cash = { records: mergeBackupSnapshots(snapshots.map((cash) => ({ cash }))), updatedAt: 0 }
+    }
+    return loaded
+  }
+
+  const restore = async (key: Uint8Array) => {
+    const incoming = new NostrStorage(key)
+    const data = await loadData(incoming)
+
+    if (data.config) {
+      updateConfig({ ...data.config, operatorUrl: configRef.current.operatorUrl, executor: isExecutorEnabled() })
+    }
+    if (data.contacts && !restoreContacts(data.contacts, data.contactsSplitVersion === 1)) {
+      consoleError(new Error('Failed to save contacts'), 'failed to restore contacts')
+    }
+    if (data.solverCards) {
       try {
-        saveSolverCards(loaded.solverCards)
+        saveSolverCards(data.solverCards)
       } catch (err) {
-        consoleError(err, 'Failed to restore solver cards')
+        consoleError(err, 'failed to restore solver cards')
       }
     }
-    cashRecords.current = mergeCash(cashRecords.current, mergeBackupSnapshots(snapshots.map((cash) => ({ cash }))))
+    if (data.cash?.records) {
+      cashRecords.current = mergeCash(cashRecords.current, data.cash.records)
+    }
+
     storage.current = incoming
   }
 
@@ -137,8 +168,9 @@ export function BackupProvider({ children }: { children: ReactNode }) {
     <BackupContext.Provider
       value={{
         backupConfig,
-        backupAndUpdateConfig,
+        backupContacts,
         backupSolverCards,
+        backupAndUpdateConfig,
         fullBackup,
         initialiseNostrBackup,
         restore,

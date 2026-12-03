@@ -23,6 +23,7 @@ import { lnurlTokenRails, type LnurlTokenRail } from '../../lib/receive/lnurlTok
 import { prettyNumber } from '../../lib/format'
 import { consoleError } from '../../lib/logs'
 import { extractError } from '../../lib/error'
+import { ownAddress } from '../../lib/operator'
 import ErrorMessage from '../../components/Error'
 import { NameForm } from '../Wallet/Receive/LnurlRail'
 import type { AddressListEntry } from '@arkade-os/lnurl-client'
@@ -37,7 +38,8 @@ export default function Lnurl() {
   const { svcWallet } = useContext(WalletContext)
   const { t } = useTranslation()
   const server = configuredLnurlServer()
-  const [addresses, setAddresses] = useState<{ arkade: string; boarding?: string }>()
+  const [addresses, setAddresses] = useState<{ wallet: typeof svcWallet; arkade: string; boarding?: string }>()
+  const ownAddresses = addresses?.wallet === svcWallet ? addresses : undefined
   const [limits, setLimits] = useState<ReturnType<typeof lnurlRailLimits>>([])
   const [limitsError, setLimitsError] = useState('')
   const [tokens, setTokens] = useState<LnurlTokenRail[]>([])
@@ -49,19 +51,26 @@ export default function Lnurl() {
   useEffect(() => {
     if (!svcWallet) return
     setAddressesError('')
-    Promise.all([svcWallet.getAddress(), svcWallet.getBoardingAddress().catch(() => undefined)])
-      .then(([arkade, boarding]) => setAddresses({ arkade, boarding }))
+    let stale = false
+    Promise.all([ownAddress(svcWallet), svcWallet.getBoardingAddress().catch(() => undefined)])
+      .then(([arkade, boarding]) => {
+        if (!stale) setAddresses({ wallet: svcWallet, arkade, boarding })
+      })
       .catch((err) => {
+        if (stale) return
         consoleError(err)
         setAddressesError(extractError(err))
       })
+    return () => {
+      stale = true
+    }
   }, [svcWallet])
 
   const rail = useLnurlRail({
     enabled: Boolean(server),
     identity: svcWallet?.identity,
-    arkadeAddress: addresses?.arkade,
-    boardingAddress: addresses?.boarding,
+    arkadeAddress: ownAddresses?.arkade,
+    boardingAddress: ownAddresses?.boarding,
     primary: config.lnurlPrimary,
   })
 

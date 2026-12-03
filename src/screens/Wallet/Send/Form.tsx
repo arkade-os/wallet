@@ -6,8 +6,13 @@ import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { FlowContext } from '../../../providers/flow'
 import Padded from '../../../components/Padded'
-import { isBTCAddress, decodeArkAddress, isLightningInvoice, isURLWithLightningQueryString } from '../../../lib/address'
-import { AspContext } from '../../../providers/asp'
+import {
+  isBTCAddress,
+  isLightningInvoice,
+  isURLWithLightningQueryString,
+  haveSameServerPubKey,
+} from '../../../lib/address'
+import { OperatorContext } from '../../../providers/operator'
 import { isArkNote } from '../../../lib/arknote'
 import InputAmount, { type InputAmountMode } from '../../../components/InputAmount'
 import InputAddress from '../../../components/InputAddress'
@@ -33,7 +38,7 @@ import Scanner from '../../../components/Scanner'
 import LoadingLogo from '../../../components/LoadingLogo'
 import { consoleError } from '../../../lib/logs'
 import { Addresses, AssetOption, Themes, Unit } from '../../../lib/types'
-import { aspErrorText, getReceivingAddresses } from '../../../lib/asp'
+import { operatorErrorText, getReceivingAddresses } from '../../../lib/operator'
 import { isMobileBrowser } from '../../../lib/browser'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
@@ -45,6 +50,8 @@ import { fetchArkAddress } from '../../../lib/lnurl'
 import { extractError } from '../../../lib/error'
 import { decodeInvoice } from '../../../lib/bolt11'
 import { appSendNeedsDriver, LIGHTNING_RAIL, lnSendRefusal, lnSendRequest, quoteLnurl } from '../../../lib/sendRouter'
+import { marketCorridor } from '@arkade-os/solver-discovery'
+import { isSolverEnabled } from '../../../lib/solverRouting'
 import { SwapsContext } from '../../../providers/swaps'
 import { discoverMarkets } from '../../../lib/swapMarkets'
 import { appIntentHandoff, redirectToCallback } from '../../../lib/appIntent'
@@ -52,7 +59,6 @@ import OpenInApp from '../../AppIntent/OpenInApp'
 import { decodeBip21, isBip21 } from '../../../lib/bip21'
 import { InfoLine } from '../../../components/Info'
 import { atomicToUnits, prettyAssetAmount, unitsToAtomic } from '../../../lib/assets'
-import { FeesContext } from '../../../providers/fees'
 import SheetModal from '../../../components/SheetModal'
 import { AnimatePresence, motion } from 'framer-motion'
 import { overlaySlideUp, overlayStyle } from '../../../lib/animations'
@@ -75,6 +81,10 @@ import { testDomains } from '../../../lib/constants'
 import UnverifiedBadge from '../../../components/UnverifiedBadge'
 import { useTranslation } from '../../../providers/language'
 import { CashContext } from '../../../providers/cash'
+import ContactPicker from '../../../components/ContactPicker'
+import Checkbox from '../../../components/Checkbox'
+import InputContainer from '../../../components/InputContainer'
+import { contactForAddress, isReusableContact, sendDestination } from '../../../lib/contacts'
 
 const isProductionEnv = !testDomains.some((d) => window.location.hostname.includes(d))
 
@@ -144,12 +154,12 @@ export const brantaCard = (result: VerifyResult): { payment: Payment; verifyUrl?
 }
 
 function AssetIcon({ asset }: { asset: AssetOption | null }) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { isVerifiedAsset } = useContext(WalletContext)
   // official token logos are pinned to verified asset IDs, not self-reported
   // tickers; designated assets wear their currency account's flag
   const verified = Boolean(asset) && isVerifiedAsset(asset!.assetId)
-  const currency = verified ? designatedAccountCurrency(aspInfo.network, asset!.assetId) : undefined
+  const currency = verified ? designatedAccountCurrency(operatorInfo.network, asset!.assetId) : undefined
   const tokenTicker = !asset
     ? 'BTC'
     : currency
@@ -177,13 +187,9 @@ function AssetIcon({ asset }: { asset: AssetOption | null }) {
   )
 }
 
-const PARTIAL_SEND_ERROR =
-  "You don't have enough bitcoin to do a partial send. Please send all or acquire some bitcoin."
-
 export default function SendForm() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { config, effectiveTheme, useFiat } = useContext(ConfigContext)
-  const { calcOnchainOutputFee } = useContext(FeesContext)
   const { toFiat, fromFiat, fiatDecimals } = useContext(FiatContext)
   const { appIntent, sendInfo, resetFlow, setNoteInfo, setSendInfo } = useContext(FlowContext)
   const { amountIsAboveMaxLimit, amountIsBelowMinLimit, utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
@@ -228,6 +234,8 @@ export default function SendForm() {
   const [selectedAsset, setSelectedAsset] = useState<AssetOption | null>(null)
   const [showAssetSelector, setShowAssetSelector] = useState(false)
   const [showReserveModal, setShowReserveModal] = useState(false)
+  const [contactSheetFor, setContactSheetFor] = useState<string>()
+  const [contactName, setContactName] = useState('')
   const [valueSats, setValueSats] = useState<number | undefined>(undefined)
   const [sendAll, setSendAll] = useState(false)
 
@@ -282,11 +290,14 @@ export default function SendForm() {
   // needs, so a BTC spend may take all of it.
   const liquidBalance = availableBalance
 
-  const smartSetError = (str: string) => {
+  // Also used directly as a promise rejection handler, so it can receive an
+  // Error; the banner renders its text as a child and cannot take the object.
+  const smartSetError = (input: string | Error | unknown) => {
+    const str = typeof input === 'string' ? input : extractError(input)
     setError(
       str === ''
-        ? aspInfo.unreachable
-          ? aspErrorText(aspInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))
+        ? operatorInfo.unreachable
+          ? operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
           : ''
         : str,
     )
@@ -398,6 +409,8 @@ export default function SendForm() {
   // parse recipient data
   // repeat when asset changes to re-validate addresses (e.g. if user
   // selects an asset and the address is not compatible with it)
+  // every branch stores `recipient`: sendDestination trusts a payment URI there,
+  // so one left over from an earlier parse would name the wrong payee
   useEffect(() => {
     if (!readyToParse) return
     setRecipientError('')
@@ -465,7 +478,7 @@ export default function SendForm() {
         return
       }
       if (isValidArkAddress(lowerCaseData)) {
-        return setSendInfo((prev) => ({ ...prev, ...noTarget, arkAddress: lowerCaseData }))
+        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, arkAddress: lowerCaseData }))
       }
       if (isLightningInvoice(lowerCaseData)) {
         if (isAssetSend) {
@@ -483,6 +496,7 @@ export default function SendForm() {
         setSendInfo((prev) => ({
           ...prev,
           ...noTarget,
+          recipient,
           invoice: lowerCaseData,
           satoshis,
           pendingLnSend: lowerCaseData === prev.invoice ? prev.pendingLnSend : undefined,
@@ -498,7 +512,7 @@ export default function SendForm() {
         if (isAssetSend) {
           return setRecipientError(t('send.assetsOnlyToArkade'))
         }
-        return setSendInfo((prev) => ({ ...prev, ...noTarget, address: recipient }))
+        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, address: recipient }))
       }
       if (isArkNote(lowerCaseData)) {
         try {
@@ -510,7 +524,7 @@ export default function SendForm() {
         }
       }
       if (isValidLnUrl(lowerCaseData)) {
-        return setSendInfo((prev) => ({ ...prev, ...noTarget, lnUrl: lowerCaseData }))
+        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, lnUrl: lowerCaseData }))
       }
       setRecipientError(t('send.invalidRecipient'))
       setReadyToParse(false)
@@ -532,6 +546,11 @@ export default function SendForm() {
     setBrantaVerifyUrl(undefined)
 
     if (!rawScanData && isPlainOnchainTypedRecipient(typed)) {
+      setBrantaLoading(false)
+      return
+    }
+
+    if (isArkNote(rawScanData || typed)) {
       setBrantaLoading(false)
       return
     }
@@ -642,7 +661,7 @@ export default function SendForm() {
   useEffect(() => {
     if (!receivingAddresses) return
     const { offchainAddr } = receivingAddresses
-    const { address, arkAddress, invoice, lnUrl } = sendInfo
+    const { address, arkAddress, invoice, lnUrl, satoshis } = sendInfo
     // check server limits for onchain transactions
     if (address && !arkAddress && !invoice && !lnUrl && !utxoTxsAllowed()) {
       return setRecipientError(t('send.sendingOnchainNotAllowed'))
@@ -653,19 +672,35 @@ export default function SendForm() {
     }
     // check if server key is valid
     if (arkAddress && arkAddress.length > 0) {
-      const { serverPubKey } = decodeArkAddress(arkAddress)
-      const { serverPubKey: expectedServerPubKey } = decodeArkAddress(offchainAddr)
-      if (serverPubKey !== expectedServerPubKey) {
+      if (!haveSameServerPubKey(arkAddress, offchainAddr)) {
         // if there's no other way to pay, show error
-        if (!address && !invoice) return setRecipientError(t('send.arkadeServerKeyMismatch'))
+        if (!address && !invoice) return setRecipientError(t('send.operatorKeyMismatch'))
         // remove ark address from possibilities to send and continue
         // we will try to pay to lightning or mainnet instead
-        setSendInfo({ ...sendInfo, arkAddress: '' })
+        setSendInfo((prev) => ({ ...prev, arkAddress: '' }))
       }
+    }
+    // avoid mixed amounts between invoice amount and bip21 amount field
+    if (!arkAddress && invoice) {
+      let sats: number | undefined = satoshis
+      let invo: string | undefined = invoice
+      try {
+        const { amountSats } = decodeInvoice(invoice)
+        if (amountSats > 0) {
+          sats = amountSats
+          setAmountTextValue(getTextValue(amountSats))
+          setValueSats(amountSats)
+          setAmountIsReadOnly(true)
+        }
+      } catch {
+        invo = undefined
+        if (!address && !lnUrl) return setRecipientError(t('send.unableToDecodeInvoice'))
+      }
+      setSendInfo((prev) => ({ ...prev, satoshis: sats, invoice: invo }))
     }
     // everything is ok, clean error
     setRecipientError('')
-  }, [receivingAddresses, sendInfo.address, sendInfo.arkAddress, sendInfo.invoice, sendInfo.lnUrl])
+  }, [receivingAddresses, sendInfo.address, sendInfo.arkAddress, sendInfo.invoice, sendInfo.lnUrl, sendInfo.recipient])
 
   const lnurlAmountUnavailable = Boolean(
     lnUrlResponse &&
@@ -721,20 +756,20 @@ export default function SendForm() {
     isCash,
   ])
 
-  // manage server unreachable error
+  // manage operator unreachable error
   useEffect(() => {
-    const errTxt = aspErrorText(aspInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))
-    if (!aspInfo.unreachable) {
-      // Server reachable again: clear either unavailable variant we may have
+    const errTxt = operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
+    if (!operatorInfo.unreachable) {
+      // Operator reachable again: clear either unavailable variant we may have
       // shown (generic unreachable or the outdated-client message) without
       // clobbering unrelated errors.
-      const outdatedTxt = aspErrorText({ ...aspInfo, outdated: true }, errTxt, t('errors.outdatedWallet'))
+      const outdatedTxt = operatorErrorText({ ...operatorInfo, outdated: true }, errTxt, t('errors.outdatedWallet'))
       setError((prev) => (prev === errTxt || prev === outdatedTxt ? '' : prev))
       return
     }
     setError(errTxt)
-    setLabel(t('send.serverUnreachable'))
-  }, [aspInfo.unreachable, aspInfo.outdated, t])
+    setLabel(t('init.operatorUnreachable'))
+  }, [operatorInfo.unreachable, operatorInfo.outdated, t])
 
   // proceed to next step
   useEffect(() => {
@@ -763,26 +798,36 @@ export default function SendForm() {
     // address, an on-chain address, and an invoice whose quote is already in
     // hand all have all they need to be signed on the next screen.
     if (!sendInfo.invoice || sendInfo.pendingLnSend || sendInfo.arkAddress) return navigate(Pages.SendDetails)
-    {
-      // RFQ Lightning send: negotiate a quote over Nostr, derive the covenant
-      // locally, verify, and carry the address+amount to the pay screen. The
-      // negotiation is the only interactive step — funding IS acceptance.
-      const negotiate = async () => {
-        if (!svcWallet) return handleError('Wallet not ready')
-        // For the refusal message only — the rail ranks off the client's own
-        // snapshot; a second read let a cold cache throw on the error path.
-        const markets = await discoverMarkets(aspInfo.network as NetworkName)
-        const router = await sendRouter()
-        const options = await router.options(lnSendRequest(sendInfo.invoice!, sendInfo.satoshis))
-        const route = options.find((option) => option.railId === LIGHTNING_RAIL)
-        if (!route) return handleError(lnSendRefusal(markets, sendInfo.satoshis))
-        // Unguarded: a quote that throws names an unpayable invoice or a
-        // covenant that did not match, and neither reads as "no route".
-        const pendingLnSend = await route.quote()
-        setSendInfo((prev) => ({ ...prev, pendingLnSend }))
-      }
-      negotiate().catch(handleError)
+    // RFQ Lightning send: negotiate a quote over Nostr, derive the covenant
+    // locally, verify, and carry the address+amount to the pay screen. The
+    // negotiation is the only interactive step — funding IS acceptance.
+    const negotiate = async () => {
+      if (!svcWallet) return handleError('Wallet not ready')
+      // For the refusal message only — the rail ranks off the client's own
+      // snapshot; a second read let a cold cache throw on the error path.
+      const markets = await discoverMarkets(operatorInfo.network as NetworkName)
+      const router = await sendRouter()
+      const options = await router.options(lnSendRequest(sendInfo.invoice!, sendInfo.satoshis))
+      const route = options.find((option) => option.railId === LIGHTNING_RAIL)
+      if (!route)
+        return handleError(
+          lnSendRefusal(
+            markets.filter((market) =>
+              isSolverEnabled(
+                market,
+                marketCorridor(market, 'base') === 'arkade' ? 'base' : 'quote',
+                operatorInfo.network,
+              ),
+            ),
+            sendInfo.satoshis,
+          ),
+        )
+      // Unguarded: a quote that throws names an unpayable invoice or a
+      // covenant that did not match, and neither reads as "no route".
+      const pendingLnSend = await route.quote()
+      setSendInfo((prev) => ({ ...prev, pendingLnSend }))
     }
+    negotiate().catch(handleError)
   }, [proceed, isCash, sendInfo.address, sendInfo.arkAddress, sendInfo.invoice, sendInfo.pendingLnSend])
 
   // deal with fees deduction from amount
@@ -792,12 +837,22 @@ export default function SendForm() {
     if (sendInfo.arkAddress) {
       setDeductFromAmount(false)
     } else if (onlyBtcAddress) {
-      const fees = calcOnchainOutputFee()
-      setDeductFromAmount(satoshis + fees > liquidBalance)
+      // Only send-max pays its fees out of the amount; any other amount arrives in full.
+      setDeductFromAmount(satoshis > 0 && satoshis === liquidBalance)
     } else {
       setDeductFromAmount(false)
     }
   }, [liquidBalance, sendInfo.satoshis, sendInfo.address, sendInfo.arkAddress, sendInfo.invoice, sendInfo.lnUrl])
+
+  // The same destination rememberSentDestination will save, so the tick can be checked against it.
+  const destination = sendDestination(sendInfo)
+
+  // Another payee drops the tick, so coming back to the first one asks again.
+  useEffect(() => {
+    if (sendInfo.saveAsContact && sendInfo.saveAsContact.address !== destination) {
+      setSendInfo((prev) => ({ ...prev, saveAsContact: undefined }))
+    }
+  }, [destination])
 
   if (!svcWallet) return <LoadingLogo text={t('common.loading')} />
 
@@ -890,6 +945,40 @@ export default function SendForm() {
     timeoutRef.current = setTimeout(() => setReadyToParse(true), RECIPIENT_DEBOUNCE_MS)
   }
 
+  const handleSelectContact = (address: string) => {
+    if (timeoutRef.current) clearTimeout(timeoutRef.current)
+    setRecipient(address)
+    setValueSats(undefined)
+    setAmountIsReadOnly(false)
+    setRawScanData('')
+    setReadyToParse(true)
+  }
+
+  // Until the field's text is parsed, sendInfo still describes the previous recipient.
+  const canSaveRecipient = Boolean(
+    sendInfo.recipient === recipient &&
+      destination &&
+      isReusableContact(destination) &&
+      !contactForAddress(destination),
+  )
+  const savingAsContact = canSaveRecipient && sendInfo.saveAsContact?.address === destination
+
+  const toggleSaveAsContact = () => {
+    if (!canSaveRecipient) return
+    if (savingAsContact) return setSendInfo((prev) => ({ ...prev, saveAsContact: undefined }))
+    setContactName('')
+    setContactSheetFor(destination)
+  }
+
+  const confirmSaveAsContact = () => {
+    if (!contactSheetFor) return
+    setSendInfo((prev) => ({ ...prev, saveAsContact: { address: contactSheetFor, name: contactName } }))
+    setContactSheetFor(undefined)
+  }
+  const lnUrlArkMethodAvailable = Boolean(
+    lnUrlResponse?.transferAmounts?.some((method) => method.method === 'Ark' && method.available),
+  )
+
   const handleContinue = async () => {
     setProcessing(true)
     const satoshis = sendInfo.satoshis ?? 0
@@ -899,19 +988,23 @@ export default function SendForm() {
     try {
       if (sendInfo.lnUrl && lnUrlResponse) {
         // ?method=ark wins over the router's rails; it pays a plain Arkade send, so no receiver confirmation.
-        const arkMethod = lnUrlResponse.transferAmounts?.find((method) => method.method === 'Ark' && method.available)
-
-        if (arkMethod) {
+        if (lnUrlArkMethodAvailable) {
+          if (!receivingAddresses?.offchainAddr) return setProcessing(false)
           // Fetch Ark address instead of Lightning invoice
-          const arkResponse = await fetchArkAddress(sendInfo.lnUrl)
+          const { address: arkAddress } = await fetchArkAddress(sendInfo.lnUrl)
           if (stale()) return setProcessing(false)
-          if (!isValidArkAddress(arkResponse.address)) {
+          if (!isValidArkAddress(arkAddress)) {
             handleError(t('send.invalidArkadeAddressFromLnurl'))
+            return
+          }
+          if (!haveSameServerPubKey(arkAddress, receivingAddresses.offchainAddr)) {
+            setRecipientError(t('send.operatorKeyMismatch'))
+            setProcessing(false)
             return
           }
           setSendInfo((prev) => ({
             ...prev,
-            arkAddress: arkResponse.address,
+            arkAddress,
             invoice: undefined,
             pendingLnSend: undefined,
           }))
@@ -1031,8 +1124,8 @@ export default function SendForm() {
     activeAsset &&
     assetAmt > BigInt(0) &&
     assetAmt < activeAsset.balance &&
-    availableBalance < 2 * Number(aspInfo.dust)
-      ? PARTIAL_SEND_ERROR
+    availableBalance < 2 * Number(operatorInfo.dust)
+      ? t('send.partialSendError')
       : ''
 
   const buttonDisabled = isAssetSend
@@ -1040,18 +1133,19 @@ export default function SendForm() {
       (activeAsset ? assetAmt > activeAsset.balance : true) ||
       Boolean(recipientError) ||
       Boolean(carrierError) ||
-      aspInfo.unreachable ||
+      operatorInfo.unreachable ||
       Boolean(error) ||
       processing
     : !((address || arkAddress || lnUrl || invoice || isCash) && satoshis && satoshis > 0) ||
       // Unresolved conditions would strand Continue on a locked recipient field.
       (lnUrl && !arkAddress && !address && !invoice && !lnUrlResponse) ||
+      (lnUrlArkMethodAvailable && !receivingAddresses?.offchainAddr) ||
       Boolean(recipientError) ||
       lnurlAmountUnavailable ||
       amountIsAboveMaxLimit(satoshis) ||
       amountIsBelowMinLimit(satoshis) ||
       satoshis > liquidBalance ||
-      aspInfo.unreachable ||
+      operatorInfo.unreachable ||
       Boolean(error) ||
       satoshis < 1 ||
       processing
@@ -1064,7 +1158,7 @@ export default function SendForm() {
   // with the amounts on the right, and long asset names collide with the
   // balance column on narrow screens
   const assetLabelFor = (asset: AssetOption) =>
-    verifiedDesignatedCurrency(aspInfo.network, asset.assetId, isVerifiedAsset) ?? asset.ticker
+    verifiedDesignatedCurrency(operatorInfo.network, asset.assetId, isVerifiedAsset) ?? asset.ticker
   const selectedAssetLabel = activeAsset ? assetLabelFor(activeAsset) : t('send.bitcoin')
   const selectedAssetBalance = activeAsset
     ? t('send.available', {
@@ -1170,6 +1264,10 @@ export default function SendForm() {
               <Text smaller color='neutral-500'>
                 {isCash ? t('send.voucherDestination') : t('send.recipientOrVoucher')}
               </Text>
+              <ContactPicker disabled={processing} onSelect={handleSelectContact} />
+              {canSaveRecipient ? (
+                <Checkbox checked={savingAsContact} onChange={toggleSaveAsContact} text={t('contacts.saveAsContact')} />
+              ) : null}
               {brantaLoading ? (
                 <Text color='neutral-500' smaller>
                   {t('send.verifyingAddress')}
@@ -1326,13 +1424,33 @@ export default function SendForm() {
         <FlexCol gap='1rem'>
           <Text bold>{t('send.balanceReserve')}</Text>
           <Text color='neutral-500' small wrap>
-            {t('send.balanceReserveText', { dust: aspInfo.dust.toString(), max: prettyNumber(liquidBalance) })}
+            {t('send.balanceReserveText', { dust: operatorInfo.dust.toString(), max: prettyNumber(liquidBalance) })}
           </Text>
           <FlexCol gap='0.5rem'>
             <Button onClick={confirmSendAll} label={t('send.sendMax')} />
             <Button onClick={() => setShowReserveModal(false)} label={t('common.cancel')} secondary />
           </FlexCol>
         </FlexCol>
+      </SheetModal>
+      <SheetModal
+        ariaLabel={t('contacts.save')}
+        isOpen={Boolean(contactSheetFor)}
+        onClose={() => setContactSheetFor(undefined)}
+      >
+        <div className='contact-form'>
+          <p className='settings-section-label'>{t('contacts.save')}</p>
+          <InputContainer label={t('contacts.name')}>
+            <input
+              id='send-contact-name'
+              className='input'
+              aria-label={t('contacts.name')}
+              value={contactName}
+              onChange={(e) => setContactName(e.target.value)}
+            />
+          </InputContainer>
+          <Button label={t('contacts.save')} onClick={confirmSaveAsContact} />
+          <Button label={t('common.cancel')} secondary onClick={() => setContactSheetFor(undefined)} />
+        </div>
       </SheetModal>
     </>
   )

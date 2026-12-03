@@ -7,9 +7,8 @@ import Text, { TextSecondary } from '../../components/Text'
 import Button from '../../components/Button'
 import { WalletContext } from '../../providers/wallet'
 import { ConfigContext } from '../../providers/config'
-import { AspContext } from '../../providers/asp'
-import { getReceivingAddresses } from '../../lib/asp'
-import { Addresses } from '../../lib/types'
+import { OperatorContext } from '../../providers/operator'
+import { DisplayAddresses, getDisplayAddresses } from '../../lib/operator'
 import { getWebExplorerURL } from '../../lib/explorers'
 import { buildVersion, sdkVersion, NetworkName } from '@arkade-os/sdk'
 import ChatwootWidget from '../../components/ChatWoot'
@@ -21,23 +20,29 @@ import { gitCommit } from '../../_gitCommit'
 import { useTranslation } from '../../providers/language'
 
 export default function Support() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { config } = useContext(ConfigContext)
-  const { wallet, svcWallet } = useContext(WalletContext)
+  const { wallet, svcWallet, executorSettled, executorSettledCount } = useContext(WalletContext)
   const { language, t } = useTranslation()
 
   const [error, setError] = useState('')
-  const [addresses, setAddresses] = useState<Addresses>()
+  const [addresses, setAddresses] = useState<DisplayAddresses>()
   const [supportChatLoaded, setSupportChatLoaded] = useState(false)
 
   // Fetch wallet addresses
   useEffect(() => {
-    if (svcWallet) {
-      getReceivingAddresses(svcWallet)
-        .then(setAddresses)
-        .catch((err) => console.error('Failed to get addresses:', err))
+    if (!svcWallet) return
+    // A superseded read could otherwise overwrite the renewal address with the own-address fallback
+    let stale = false
+    getDisplayAddresses(svcWallet, { settled: executorSettled })
+      .then((addrs) => {
+        if (!stale) setAddresses(addrs)
+      })
+      .catch((err) => console.error('Failed to get addresses:', err))
+    return () => {
+      stale = true
     }
-  }, [svcWallet])
+  }, [svcWallet, executorSettled, executorSettledCount])
 
   // Wait for Chatwoot to load, show error after 5 seconds if not loaded
   useEffect(() => {
@@ -88,7 +93,7 @@ export default function Support() {
     const userIdentifier = wallet.pubkey.substring(0, 16)
     window.$chatwoot.setUser(userIdentifier, { name: `User ${userIdentifier}` })
 
-    const defaultAddress = getDefaultAddress(wallet.pubkey, aspInfo)
+    const defaultAddress = getDefaultAddress(wallet.pubkey, operatorInfo)
 
     // Set custom attributes including addresses and service URLs
     window.$chatwoot.setCustomAttributes({
@@ -96,10 +101,12 @@ export default function Support() {
       network: wallet.network || 'not available',
       location_origin: window.location.origin,
       default_address: defaultAddress,
-      ark_address: addresses.offchainAddr || 'not available',
-      indexer_url: aspInfo.url || config.aspUrl || 'not available',
+      ark_address: addresses.displayOffchainAddr || 'not available',
+      wallet_ark_address: addresses.ownAddr || 'not available',
+      indexer_url: operatorInfo.url || config.operatorUrl || 'not available',
       btc_boarding_address: addresses.boardingAddr || 'not available',
-      ark_server_url: aspInfo.url || config.aspUrl || 'not available',
+      // Chatwoot's existing attribute name, kept on the wire only
+      ark_server_url: operatorInfo.url || config.operatorUrl || 'not available',
       app_version: import.meta.env.VITE_APP_VERSION || 'not available',
       explorer_url: wallet.network ? getWebExplorerURL(wallet.network as NetworkName) : 'not available',
       build_version: buildVersion,

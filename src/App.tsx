@@ -6,7 +6,7 @@ import { isInAppBrowser } from './lib/browser'
 import { detectJSCapabilities } from './lib/jsCapabilities'
 import { WalletContext } from './providers/wallet'
 import { emptySendInfo, FlowContext } from './providers/flow'
-import { AspContext } from './providers/asp'
+import { OperatorContext } from './providers/operator'
 import { setBootAnimActive as syncBootAnimFlag } from './lib/logoAnchor'
 import { PageTransition } from './components/PageTransition'
 import BootError from './components/BootError'
@@ -21,6 +21,7 @@ import { consoleError } from './lib/logs'
 import DesktopWalletShell from './components/DesktopWalletShell'
 import { OptionsContext } from './providers/options'
 import { SettingsOptions } from './lib/types'
+import { canOpenWithCachedOperator } from './lib/operator'
 
 const PASSWORDLESS_AUTO_RELOAD_KEY = 'passwordless-auto-reload-attempted'
 const DESKTOP_WALLET_PAGES = new Set([
@@ -76,13 +77,22 @@ function PageAnimWrapper({
 }
 
 export default function App() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { configLoaded } = useContext(ConfigContext)
   const { direction, navigate, screen } = useContext(NavigationContext)
   const { appIntent, initInfo, resetFlow, sendInfo, setAppIntent, setSendInfo } = useContext(FlowContext)
   const { option } = useContext(OptionsContext)
-  const { authState, unlockWallet, walletLoaded, initialized, wallet, dataReady, loadError, devAutoInitFailed } =
-    useContext(WalletContext)
+  const {
+    authState,
+    unlockWallet,
+    walletLoaded,
+    initialized,
+    wallet,
+    dataReady,
+    loadError,
+    devAutoInitFailed,
+    revalidatingOperator,
+  } = useContext(WalletContext)
 
   const { outcomeOf } = useContext(SwapsContext)
   const loadingStatus = useLoadingStatus()
@@ -98,7 +108,9 @@ export default function App() {
   }, [])
   const [bootAnimDone, setBootAnimDone] = useState(false)
   const [bootExitMode, setBootExitMode] = useState<'fly-to-target' | 'fly-up'>('fly-up')
+  const [offlineBootFailed, setOfflineBootFailed] = useState(false)
 
+  const operatorUnreachable = useRef(operatorInfo.unreachable)
   const passwordlessBootAttempted = useRef(false)
   const passwordlessReloadTimer = useRef<ReturnType<typeof setTimeout>>()
   const devAutoInitHomeRedirected = useRef(false)
@@ -149,12 +161,13 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleGlobalDown)
   }, [navigate, appIntent, screen, sendInfo, outcomeOf])
 
+  // A passkey wallet is set up without a password, so it needs its own mark here: the screen must
+  // stay on Connect until it finishes, both before its pubkey exists and once that pubkey lands.
+  const isSettingUpWallet = !!(initInfo.password || initInfo.privateKey || initInfo.passkeyPrf)
+
   useEffect(() => {
     if (isIAB) return navigate(Pages.InAppBrowser)
-    if (aspInfo.unreachable) return navigate(Pages.Unavailable)
-    if (jsCapabilitiesChecked && !isCapable) return navigate(Pages.Unavailable)
-    // avoid redirect if the user is still setting up the wallet
-    if (initInfo.password || initInfo.privateKey) return
+    if (isSettingUpWallet) return
     if (!walletLoaded) return navigate(Pages.Loading)
     // dev auto-init: stay on loading screen while VITE_DEV_NSEC/MNEMONIC initializes the wallet
     if (import.meta.env.DEV && (import.meta.env.VITE_DEV_NSEC || import.meta.env.VITE_DEV_MNEMONIC) && !initialized)
@@ -163,18 +176,10 @@ export default function App() {
     if (authState === 'locked') return navigate(Pages.Unlock)
     // boot a ready wallet home from Init — do not list `screen` as a dep:
     // that retriggers the no-pubkey → Init redirect and bounces Restore/Create
-    if (screen === Pages.Init && authState === 'authenticated') return navigate(Pages.Wallet)
-  }, [
-    walletLoaded,
-    wallet.pubkey,
-    authState,
-    initInfo,
-    aspInfo.unreachable,
-    jsCapabilitiesChecked,
-    isCapable,
-    hasDevAutoInit,
-    initialized,
-  ])
+    if (screen === Pages.Init && (authState === 'authenticated' || authState === 'passwordless')) {
+      return navigate(Pages.Wallet)
+    }
+  }, [walletLoaded, wallet.pubkey, authState, initInfo, hasDevAutoInit, initialized])
 
   const prefersReduced = useReducedMotion()
   const effectiveDirection = prefersReduced ? 'none' : direction
@@ -182,23 +187,38 @@ export default function App() {
   const isDevAutoInitializing = hasDevAutoInit && !initialized
 
   // New users (no wallet in storage) skip straight to Init — the logo morph animation
-  // serves as the intro visual while ASP and JS capability checks resolve in the background.
-  // Init doesn't need ASP or crypto until "Create wallet" is clicked.
-  const aspReady = aspInfo.signerPubkey || aspInfo.unreachable
+  // serves as the intro visual while the operator and JS capability checks resolve in the background.
+  // Init doesn't need the operator or crypto until "Create wallet" is clicked.
+  const operatorReady = operatorInfo.signerPubkey || operatorInfo.unreachable
   const isNewUser = walletLoaded && !wallet.pubkey && !isDevAutoInitializing
-  const allChecksReady = jsCapabilitiesChecked && configLoaded && aspReady
+  const allChecksReady = jsCapabilitiesChecked && configLoaded && operatorReady
   const hasStoredWallet = walletLoaded && !!wallet.pubkey
-  const shouldShowUnlock = hasStoredWallet && authState === 'locked' && !aspInfo.unreachable
+  const operatorBlocksBoot =
+    operatorInfo.unreachable && (!canOpenWithCachedOperator(wallet, operatorInfo) || offlineBootFailed)
+  const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
+  const receiveUnavailable = initialized && operatorUnavailable && screen === Pages.ReceiveQRCode
+  const shouldShowUnlock = hasStoredWallet && authState === 'locked'
+  const bootReady = jsCapabilitiesChecked && configLoaded && (operatorReady || hasStoredWallet)
 
   // Hold the loading screen until wallet data is ready, except while the connect
   // page is showing so it can run swap recovery before navigating.
   const isConnectIntent = appIntent?.status === 'connect'
-  const isInInitFlow = !!(initInfo.password || initInfo.privateKey)
+  const isInInitFlow = !!(initInfo.password || initInfo.privateKey || initInfo.passkeyPrf)
+  const showReturningHome =
+    hasStoredWallet &&
+    isCapable &&
+    !dataReady &&
+    !loadError &&
+    !appIntent &&
+    !isInInitFlow &&
+    !isIAB &&
+    (authState === 'passwordless' || authState === 'authenticated')
   const shouldHoldOnLoading =
     hasStoredWallet &&
-    (!initialized || (!dataReady && !(isConnectIntent && screen === Pages.AppIntent))) &&
+    (!initialized ||
+      (!dataReady && !(isConnectIntent && screen === Pages.AppIntent) && screen !== Pages.InitConnect)) &&
     authState !== 'locked' &&
-    !isInInitFlow
+    !isSettingUpWallet
 
   useEffect(() => {
     passwordlessBootAttempted.current = false
@@ -211,8 +231,20 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (!aspInfo.url) return
+    operatorUnreachable.current = operatorInfo.unreachable
+    if (operatorInfo.unreachable) return
+    setOfflineBootFailed(false)
+    passwordlessBootAttempted.current = false
+  }, [operatorInfo.unreachable])
+
+  useEffect(() => {
+    if (receiveUnavailable) navigate(Pages.Wallet)
+  }, [navigate, receiveUnavailable])
+
+  useEffect(() => {
+    if (!operatorInfo.url) return
     if (!allChecksReady) return
+    if (operatorBlocksBoot || !isCapable || isIAB) return
     if (!wallet.pubkey || initialized) return
     if (authState !== 'passwordless') return
     if (passwordlessBootAttempted.current) return
@@ -220,6 +252,11 @@ export default function App() {
     passwordlessBootAttempted.current = true
     unlockWallet(defaultPassword).catch((err) => {
       consoleError(err, 'error auto-initializing passwordless wallet')
+      if (operatorUnreachable.current) {
+        setOfflineBootFailed(true)
+        return
+      }
+      if (operatorInfo.unreachable) return
       try {
         if (sessionStorage.getItem(PASSWORDLESS_AUTO_RELOAD_KEY)) return
         sessionStorage.setItem(PASSWORDLESS_AUTO_RELOAD_KEY, 'true')
@@ -228,7 +265,18 @@ export default function App() {
         // ignore session storage errors; keep the app on loading instead of retry-looping
       }
     })
-  }, [allChecksReady, wallet.pubkey, initialized, authState, unlockWallet, aspInfo.url])
+  }, [
+    allChecksReady,
+    operatorBlocksBoot,
+    isCapable,
+    isIAB,
+    wallet.pubkey,
+    initialized,
+    authState,
+    unlockWallet,
+    operatorInfo.url,
+    operatorInfo.unreachable,
+  ])
 
   useEffect(() => {
     if (!hasDevAutoInit) devAutoInitHomeRedirected.current = false
@@ -248,10 +296,9 @@ export default function App() {
       authState === 'authenticated' &&
       initialized &&
       (dataReady || isConnectIntent) &&
-      !aspInfo.unreachable &&
+      !operatorUnavailable &&
       !isIAB &&
-      !initInfo.password &&
-      !initInfo.privateKey &&
+      !isSettingUpWallet &&
       jsCapabilitiesChecked &&
       isCapable,
   )
@@ -274,16 +321,23 @@ export default function App() {
   // `screen` starts at `Init` and Init is what bounces an existing wallet on,
   // so onboarding mounted every boot — invisible, but focusable and read aloud.
   const onboardingIsMoot = hasStoredWallet && authState === 'authenticated' && screen === Pages.Init
-  const page =
-    isDevAutoInitializing || !(allChecksReady || isNewUser)
-      ? Pages.Loading
-      : shouldHoldOnLoading
+  const page = isIAB
+    ? Pages.InAppBrowser
+    : operatorBlocksBoot || (jsCapabilitiesChecked && !isCapable)
+      ? Pages.Unavailable
+      : isDevAutoInitializing || !(bootReady || isNewUser)
         ? Pages.Loading
-        : shouldShowUnlock
-          ? Pages.Unlock
-          : onboardingIsMoot
-            ? Pages.Wallet
-            : screen
+        : showReturningHome || receiveUnavailable
+          ? Pages.Wallet
+          : authState === 'locked' && !operatorReady
+            ? Pages.Loading
+            : shouldHoldOnLoading
+              ? Pages.Loading
+              : shouldShowUnlock
+                ? Pages.Unlock
+                : onboardingIsMoot
+                  ? Pages.Wallet
+                  : screen
 
   // Boot animation: persists on Loading, then flies to the LogoIcon position when
   // Wallet is reached. For any other destination (Unlock, Init, etc.), exits with fly-up.

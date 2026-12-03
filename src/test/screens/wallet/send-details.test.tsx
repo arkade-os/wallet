@@ -3,15 +3,18 @@ import { describe, expect, it, vi } from 'vitest'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 import { Currencies } from '../../../lib/types'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { FlowContext, type SendInfo } from '../../../providers/flow'
 import { LimitsContext } from '../../../providers/limits'
 import { NavigationContext } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
+import { BackupContext } from '../../../providers/backup'
+import { readContacts } from '../../../lib/contacts'
+import fixtures from '../../fixtures.json'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -36,10 +39,10 @@ describe('Send details amount hierarchy', () => {
                 currency === Currencies.EUR ? satoshis * 0.000875 : currency === Currencies.USD ? satoshis / 1_000 : 0,
             }}
           >
-            <AspContext.Provider
+            <OperatorContext.Provider
               value={{
-                ...mockAspContextValue,
-                aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' },
+                ...mockOperatorContextValue,
+                operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
               }}
             >
               <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo }}>
@@ -66,7 +69,7 @@ describe('Send details amount hierarchy', () => {
                   </LimitsContext.Provider>
                 </WalletContext.Provider>
               </FlowContext.Provider>
-            </AspContext.Provider>
+            </OperatorContext.Provider>
           </FiatContext.Provider>
         </ConfigContext.Provider>
       </NavigationContext.Provider>,
@@ -96,29 +99,34 @@ describe('Send details amount hierarchy', () => {
 })
 
 describe('Send details refresh', () => {
-  const renderArkSend = (reloadWallet: () => Promise<void>, send: () => Promise<string>) =>
+  const renderArkSend = (
+    reloadWallet: () => Promise<void>,
+    send: () => Promise<string>,
+    sendInfo: SendInfo = { arkAddress: 'tark1destination', satoshis: 1_000 },
+    backupContacts = vi.fn(() => Promise.resolve()),
+  ) =>
     render(
       <NavigationContext.Provider value={mockNavigationContextValue}>
         <ConfigContext.Provider value={mockConfigContextValue}>
           <FiatContext.Provider value={mockFiatContextValue}>
-            <AspContext.Provider value={mockAspContextValue}>
-              <FlowContext.Provider
-                value={{ ...mockFlowContextValue, sendInfo: { arkAddress: 'tark1destination', satoshis: 1_000 } }}
-              >
-                <WalletContext.Provider
-                  value={{
-                    ...mockWalletContextValue,
-                    balance: 10_000,
-                    reloadWallet,
-                    svcWallet: { ...mockSvcWallet, send } as any,
-                  }}
-                >
-                  <LimitsContext.Provider value={mockLimitsContextValue}>
-                    <SendDetails />
-                  </LimitsContext.Provider>
-                </WalletContext.Provider>
-              </FlowContext.Provider>
-            </AspContext.Provider>
+            <OperatorContext.Provider value={mockOperatorContextValue}>
+              <BackupContext.Provider value={{ backupContacts } as any}>
+                <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo }}>
+                  <WalletContext.Provider
+                    value={{
+                      ...mockWalletContextValue,
+                      balance: 10_000,
+                      reloadWallet,
+                      svcWallet: { ...mockSvcWallet, send } as any,
+                    }}
+                  >
+                    <LimitsContext.Provider value={mockLimitsContextValue}>
+                      <SendDetails />
+                    </LimitsContext.Provider>
+                  </WalletContext.Provider>
+                </FlowContext.Provider>
+              </BackupContext.Provider>
+            </OperatorContext.Provider>
           </FiatContext.Provider>
         </ConfigContext.Provider>
       </NavigationContext.Provider>,
@@ -149,5 +157,29 @@ describe('Send details refresh', () => {
 
     await waitFor(() => expect(send).toHaveBeenCalled())
     expect(reloadWallet).not.toHaveBeenCalled()
+  })
+
+  const ark = fixtures.lib.address.ark[0].address
+  const sendWithTick = async (saveAsContact: SendInfo['saveAsContact']) => {
+    localStorage.clear()
+    const reloadWallet = vi.fn(() => Promise.resolve())
+    const backupContacts = vi.fn(() => Promise.resolve())
+    const send = vi.fn(() => Promise.resolve('sent-txid'))
+    renderArkSend(reloadWallet, send, { arkAddress: ark, satoshis: 1_000, saveAsContact }, backupContacts)
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+    await waitFor(() => expect(reloadWallet).toHaveBeenCalled())
+    return backupContacts
+  }
+
+  it('saves the ticked payee under its name and backs the contacts up', async () => {
+    const backupContacts = await sendWithTick({ address: ark, name: 'Alice' })
+    expect(readContacts()).toMatchObject([{ address: ark, name: 'Alice', sendCount: 1 }])
+    expect(backupContacts).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves no contact for a tick left from another payee', async () => {
+    const backupContacts = await sendWithTick({ address: 'alice@pay.example', name: 'Alice' })
+    expect(readContacts()).toEqual([])
+    expect(backupContacts).not.toHaveBeenCalled()
   })
 })

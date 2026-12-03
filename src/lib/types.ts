@@ -12,9 +12,10 @@ export type Config = {
       enabled: boolean
     }
   }
-  aspUrl: string
+  operatorUrl: string
   currency: Currencies
-  delegate: boolean
+  /** Board deposits and renew them through the network's Executor while the wallet is offline. Not exposed in the UI: VITE_EXECUTOR_ENABLED sets it. */
+  executor: boolean
   importedAssets: string[]
   language?: Language
   haptics: boolean
@@ -32,14 +33,6 @@ export type Config = {
   // deprecated
   currencyDisplay?: string
   fiat?: Currencies
-}
-
-export type Delegate = {
-  fee: number
-  url: string
-  name: string
-  pubkey: string
-  address: string
 }
 
 export enum Currencies {
@@ -68,6 +61,7 @@ export enum SettingsSections {
 
 export enum SettingsOptions {
   Menu = 'menu',
+  Contacts = 'contacts',
   About = 'about',
   Advanced = 'advanced',
   ArkadeMint = 'Arkade Mint',
@@ -76,7 +70,6 @@ export enum SettingsOptions {
   BitcoinUnit = 'bitcoin unit',
   Contracts = 'contracts',
   Currency = 'Currency',
-  Delegates = 'delegates',
   Display = 'display',
   General = 'general',
   Haptics = 'haptic feedback',
@@ -88,7 +81,7 @@ export enum SettingsOptions {
   Notes = 'notes',
   Password = 'change password',
   Reset = 'reset wallet',
-  Server = 'server',
+  Operator = 'operator',
   Solvers = 'solvers',
   Support = 'support',
   Theme = 'theme',
@@ -212,8 +205,13 @@ export type Wallet = {
   thresholdMs?: number
   lockedByBiometrics?: boolean
   network?: NetworkName | ''
+  operatorUrl?: string
   nextRollover: number
   passkeyId?: string
+  /** Words derived from the passkey's PRF on each unlock; nothing secret is stored. */
+  passkeyPrf?: boolean
+  /** The site the passkey belongs to; the biometrics screens store none, and unlock falls back to the page's host. */
+  passkeyRpId?: string
   pubkey?: string
 }
 

@@ -2,8 +2,8 @@
  * The send path's `PaymentRouter`. The fallback is not written here: a rail whose
  * `available()` returns false or throws is dropped from `options()` without
  * taking the router with it, replacing a six-case refusal enum. Amounts are
- * receiver-exact; the screen translates from "what leaves" at the boundary,
- * which keeps "send max" working.
+ * receiver-exact, as on the screen; only "send max" takes its fees out of the
+ * amount.
  */
 import {
   PaymentRouter,
@@ -29,7 +29,7 @@ import {
   type Outcome,
   type SwapRailClient,
 } from '@arkade-os/swap'
-import { marketCorridor, sideLimits, type DiscoveredMarket } from '@arkade-os/solver-discovery'
+import { assetIdOf, marketCorridor, sideLimits, type DiscoveredMarket } from '@arkade-os/solver-discovery'
 import { createLnurlClient, type LnurlClient } from '@arkade-os/lnurl-client'
 import {
   firstQuote,
@@ -38,13 +38,15 @@ import {
   LNURL_LIGHTNING_RAIL,
   lnurlRails,
 } from '@arkade-os/lnurl-client/arkade'
-import { collaborativeExitWithFees, planCollaborativeExit, sendAssets } from './asp'
+import { collaborativeExitWithFees, planCollaborativeExit, sendAssets } from './operator'
 import { decodeInvoice } from './bolt11'
 import { consoleError } from './logs'
 import { prettyNumber } from './format'
 import type { AppIntentState } from './appIntent'
 import type { SendInfo } from '../providers/flow'
 import { defaultFee } from './constants'
+import { getActiveLanguage } from './language'
+import { translations } from './i18n'
 
 export const WALLET_EXIT_RAIL = 'onchain'
 
@@ -185,30 +187,38 @@ export const lnSendRequest = (invoice: string, satoshis?: number): PaymentReques
   return { raw: invoice, ...(satoshis === undefined ? {} : { amount: satoshis }) }
 }
 
-/**
- * A market whose quote leg is Lightning.
- *
- * The rail is the asset id's chain namespace (`bolt11:…`). `quote_corridor:
- * "lightning"` is the legacy field, which {@link marketCorridor} still reads.
- */
-export const isLightningMarket = (market: DiscoveredMarket): boolean => marketCorridor(market, 'quote') === 'bolt11'
+export const isLightningMarket = (market: DiscoveredMarket): boolean => {
+  const baseRail = marketCorridor(market, 'base')
+  const quoteRail = marketCorridor(market, 'quote')
+  if (!((baseRail === 'arkade' && quoteRail === 'bolt11') || (baseRail === 'bolt11' && quoteRail === 'arkade')))
+    return false
+  const base = assetIdOf(market.base_asset) ?? ''
+  const quote = assetIdOf(market.quote_asset) ?? ''
+  const isBtc = (id: string) => id === 'btc' || /\/slip44:[01]$/.test(id)
+  return (
+    isBtc(base) &&
+    isBtc(quote) &&
+    (base === 'btc' || quote === 'btc' || base.slice(base.indexOf(':') + 1) === quote.slice(quote.indexOf(':') + 1))
+  )
+}
 
 /** Why the Lightning rail dropped itself. `options()` logs the rail's error and
  *  returns only survivors, so bounds are named only where checked and missed. */
 export const lnSendRefusal = (markets: DiscoveredMarket[], satoshis?: number): string => {
   const bounds = markets
     .filter(isLightningMarket)
-    .map((m) => sideLimits(m, 'quote'))
+    .map((m) => sideLimits(m, marketCorridor(m, 'base') === 'bolt11' ? 'base' : 'quote'))
     .filter((limits): limits is NonNullable<typeof limits> => limits !== null)
   if (bounds.length === 0) return 'No Lightning solver available'
   const min = bounds.reduce((low, b) => (b.min < low ? b.min : low), bounds[0].min)
   const max = bounds.reduce((high, b) => (b.max > high ? b.max : high), bounds[0].max)
   const span = `${prettyNumber(Number(min))}-${prettyNumber(Number(max))} sats`
   const amount = satoshis === undefined ? undefined : BigInt(satoshis)
+  const lang = getActiveLanguage()
   if (amount !== undefined && !bounds.some((b) => amount >= b.min && amount <= b.max)) {
-    return `Amount outside solver bounds (${span})`
+    return translations[lang].solvers.outOfBoundsDetails.replace('{amount}', span)
   }
-  return `No Lightning solver took this payment (solvers take ${span}). The router does not report why a rail dropped; the reason is in the console log.`
+  return translations[lang].solvers.noLightningServer.replace('{amount}', span)
 }
 
 /** The Lightning analogue of {@link quoteIsForThisSend}. By payment hash: the
@@ -230,13 +240,16 @@ export const quoteIsForThisInvoice = (quote: Pick<RouteQuote, 'meta'>, invoice: 
 /** What an on-chain send really costs, asked before the sign screen commits to a
  *  total. `calcOnchainOutputFee()` is the collaborative exit's fee and no other
  *  rail's, so pricing the screen with it leaves {@link quoteIsForThisSend} a
- *  ceiling only the exit can meet. The spend re-quotes against this figure. */
+ *  ceiling only the exit can meet. The spend re-quotes against this figure.
+ *  `railId` prices that rail alone. */
 export const previewOnchainCost = async (
   router: PaymentRouter,
   address: string,
   amount: number,
+  railId?: string,
 ): Promise<Pick<RouteQuote, 'amount' | 'fee' | 'total'> | undefined> => {
   for (const option of await router.options({ raw: address, amount })) {
+    if (railId && option.railId !== railId) continue
     try {
       const quote = await option.quote()
       // A rail paying something else is not the one being priced.

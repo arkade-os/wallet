@@ -7,19 +7,20 @@ import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import Details, { DetailsProps } from '../../../components/Details'
 import ErrorMessage from '../../../components/Error'
 import { WalletContext } from '../../../providers/wallet'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { SwapsContext } from '../../../providers/swaps'
 import Header from '../../../components/Header'
 import { defaultFee } from '../../../lib/constants'
 import { prettyNumber } from '../../../lib/format'
 import Content from '../../../components/Content'
 import FlexCol from '../../../components/FlexCol'
-import { InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/asp'
+import { operatorErrorText, InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/operator'
 import {
   ASSET_RAIL,
   LNURL_ARKADE_RAIL,
   ONCHAIN_ROUTE_LOG,
   ONCHAIN_SWAP_RAIL,
+  WALLET_EXIT_RAIL,
   fundedResult,
   isLnurlRail,
   previewOnchainCost,
@@ -40,6 +41,8 @@ import TransactionAmountSummary from '../../../components/TransactionAmountSumma
 import { saveTransactionActivityMetadata } from '../../../lib/storage'
 import { lnurlSends, recordLnurlSend, watchLnurlConfirmation } from '../../../lib/lnurlSends'
 import { useTranslation } from '../../../providers/language'
+import { readContacts, rememberSentDestination } from '../../../lib/contacts'
+import { BackupContext } from '../../../providers/backup'
 
 export default function SendDetails() {
   const displayContext = useAmountDisplayContext()
@@ -48,10 +51,24 @@ export default function SendDetails() {
   const { calcOnchainOutputFee, intentFee } = useContext(FeesContext)
   const isAssetSend = Boolean(sendInfo.account || sendInfo.assets?.length)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
-  const { assetMetadataCache, availableBalance, balance, reloadWallet, svcWallet } = useContext(WalletContext)
-  const { aspInfo } = useContext(AspContext)
+  const {
+    assetMetadataCache,
+    availableBalance,
+    balance,
+    reloadWallet,
+    svcWallet,
+    revalidatingOperator,
+    operatorRevalidationFailed,
+  } = useContext(WalletContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { sendRouter } = useContext(SwapsContext)
+  const { backupContacts } = useContext(BackupContext)
   const { t } = useTranslation()
+  const operatorError = operatorInfo.unreachable
+    ? operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
+    : revalidatingOperator
+      ? t(operatorRevalidationFailed ? 'wallet.operatorSignerUnverified' : 'wallet.syncing')
+      : ''
 
   const assetId = sendInfo.account?.assetId ?? sendInfo.assets?.[0]?.assetId
   const assetMeta = assetId ? assetMetadataCache.get(assetId) : undefined
@@ -144,8 +161,12 @@ export default function SendDetails() {
 
     // The RFQ lockup carries exactly the invoice amount (exact-out, fee_bps
     // from the card; 0 today), so total == satoshis on the Lightning path.
-    const total = pendingLnSend ? pendingLnSend.total : satoshis
-    const amount = destinationType === 'mainnet' ? satoshis - calcOnchainOutputFee() : satoshis
+    // Onchain, the amount typed arrives and the output fee goes on top; send-max pays it out of the amount.
+    // Both are provisional until the router prices the send below.
+    const outputFee = destinationType === 'mainnet' ? calcOnchainOutputFee() : 0
+    const sendMax = satoshis === availableBalance
+    const total = pendingLnSend ? pendingLnSend.total : satoshis + (sendMax ? 0 : outputFee)
+    const amount = sendMax ? satoshis - outputFee : satoshis
     const fees = total - amount > 0 ? total - amount : 0
     setDetails({
       destination,
@@ -180,11 +201,17 @@ export default function SendDetails() {
     }
     const priced = sendRouter({ outputFee: calcOnchainOutputFee, intentFee })
       .then(async (router): Promise<Priced | undefined> => {
-        const cost = await previewOnchainCost(router, details.destination!, asked)
+        // Send-max is priced on the exit alone: a solver charging more than the balance must not block it.
+        const rail = satoshis === availableBalance ? WALLET_EXIT_RAIL : undefined
+        const cost = await previewOnchainCost(router, details.destination!, asked, rail)
         if (cost || !svcWallet) return cost && { cost }
-        const most = (await maxCollaborativeExit(svcWallet, intentFee(), Number(aspInfo.dust))) - calcOnchainOutputFee()
+        const most =
+          (await maxCollaborativeExit(svcWallet, intentFee(), Number(operatorInfo.dust))) - calcOnchainOutputFee()
+        // `most` is what the exit can deliver, so the exit prices it.
         const atMost =
-          most > 0 && most < asked ? await previewOnchainCost(router, details.destination!, most) : undefined
+          most > 0 && most < asked
+            ? await previewOnchainCost(router, details.destination!, most, WALLET_EXIT_RAIL)
+            : undefined
         if (!atMost) return undefined
         // Max asks for the whole balance, so the fees can only come out of the amount, as the exit fee does.
         if (satoshis === availableBalance) return { cost: atMost }
@@ -206,6 +233,7 @@ export default function SendDetails() {
 
   const handleTxid = (txid: string) => {
     if (!txid) return handleError(t('send.errorSendingTransaction'))
+    rememberDestination()
     saveTransactionActivityMetadata(txid, {
       destination: details?.destination,
       networkFee: details?.fees,
@@ -222,6 +250,13 @@ export default function SendDetails() {
     setSendDone(true)
   }
 
+  /** Every reusable destination becomes a recent; only the opt-in tick makes
+   *  it a contact, so the list stays a choice rather than a side effect. */
+  const rememberDestination = () => {
+    if (!rememberSentDestination(sendInfo)) return
+    backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
+  }
+
   /** Unlike {@link handleTxid} a missing txid is not an error: the solver rail
    *  commits by funding. The fee comes off the QUOTE, not the screen — a rail
    *  may charge less than was displayed.
@@ -230,6 +265,7 @@ export default function SendDetails() {
    *  txid, so anything else would never be looked up. What made this miss was
    *  WHEN it ran — on the terminal outcome, minutes after the user had gone. */
   const handleSent = (txid: string | undefined, total: number, fee: number, railId: string, swapId?: string) => {
+    rememberDestination()
     if (txid) {
       saveTransactionActivityMetadata(txid, { destination: details?.destination, networkFee: fee })
     }
@@ -307,7 +343,7 @@ export default function SendDetails() {
    *  quote exists to go stale. A rail that cannot quote is skipped. */
   const payOnchain = async (address: string, shown: DetailsProps): Promise<void> => {
     const router = await sendRouter({ outputFee: calcOnchainOutputFee, intentFee })
-    // Receiver-exact: "what leaves" was subtracted when `details` was built.
+    // Receiver-exact: `details` shows what arrives.
     const options = await router.options({ raw: address, amount: shown.satoshis! })
     let repriced: RouteQuote | undefined
     let insufficient = false
@@ -354,7 +390,7 @@ export default function SendDetails() {
   }
 
   const handleContinue = async () => {
-    if (!details || !svcWallet || pricing) return
+    if (!details || !svcWallet || pricing || operatorError) return
     if (!isAssetSend && (!details.total || !details.satoshis)) return
     if (isAssetSend && !arkAddress) {
       setError(t('send.assetsOnlyToArkade'))
@@ -412,7 +448,12 @@ export default function SendDetails() {
         ) : (
           <Padded>
             <FlexCol>
-              <ErrorMessage error={Boolean(error || notice)} text={error || notice} />
+              <div role='status'>
+                <ErrorMessage
+                  error={Boolean(operatorError || error || notice)}
+                  text={operatorError || error || notice}
+                />
+              </div>
               {details && amountDisplay ? (
                 <TransactionAmountSummary amount={amountDisplay} label={t('send.amountToSend')} />
               ) : null}
@@ -426,7 +467,9 @@ export default function SendDetails() {
         )}
       </Content>
       <ButtonsOnBottom>
-        {sending ? null : <Button onClick={handleContinue} label={buttonLabel} disabled={Boolean(error) || pricing} />}
+        {sending ? null : (
+          <Button onClick={handleContinue} label={buttonLabel} disabled={Boolean(operatorError || error) || pricing} />
+        )}
       </ButtonsOnBottom>
     </>
   )

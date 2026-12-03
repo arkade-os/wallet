@@ -4,12 +4,12 @@ const { captureException } = vi.hoisted(() => ({ captureException: vi.fn() }))
 vi.mock('@sentry/react', () => ({ captureException }))
 
 // Keep the real SDK (so ArkError stays a real class for the instanceof check in
-// getAspInfo) and only override RestArkProvider to control what getInfo throws.
+// getOperatorInfo) and only override RestOperatorProvider to control what getInfo throws.
 vi.mock('@arkade-os/sdk', async (importOriginal) => {
   const actual = (await importOriginal()) as any
   return {
     ...actual,
-    RestArkProvider: class {
+    RestOperatorProvider: class {
       constructor(public url: string) {}
       async getInfo() {
         // arkd's real guard error reaches us WITHOUT metadata (empty details[]),
@@ -22,7 +22,8 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => {
             min_version: '0.9.10',
           })
         }
-        throw new Error('network down')
+        if (this.url.includes('down')) throw new actual.ProviderUnavailableError('network down')
+        throw new Error('Invalid operator response')
       }
     },
   }
@@ -30,12 +31,16 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => {
 
 import { ArkNote } from '@arkade-os/sdk'
 import {
-  getAspInfo,
-  aspErrorText,
-  emptyAspInfo,
+  EXECUTOR_SETTLE_TIMEOUT_MS,
+  getOperatorInfo,
+  getDisplayAddresses,
+  ownAddress,
+  getReceivingAddresses,
+  canOpenWithCachedOperator,
+  operatorErrorText,
+  emptyOperatorInfo,
   byExpiryAsc,
   collaborativeExitWithFees,
-  delegateVtxos,
   getTxHistory,
   getUnrolledVtxos,
   InsufficientFundsError,
@@ -43,7 +48,7 @@ import {
   planCollaborativeExit,
   redeemNotes,
   settleVtxos,
-} from '../../lib/asp'
+} from '../../lib/operator'
 import { saveTransactionActivityMetadata } from '../../lib/storage'
 import { walletFingerprint } from '../../lib/sentry'
 import fixtures from '../fixtures.json'
@@ -92,38 +97,63 @@ describe('byExpiryAsc', () => {
   })
 })
 
-describe('aspErrorText', () => {
+describe('operatorErrorText', () => {
   it('returns the update-required message when outdated', () => {
-    expect(aspErrorText({ ...emptyAspInfo, outdated: true, minBuildVersion: '0.9.10' }, 'x')).toBe(
+    expect(operatorErrorText({ ...emptyOperatorInfo, outdated: true, minBuildVersion: '0.9.10' }, 'x')).toBe(
       'Your wallet is outdated and needs to be updated to be compatible with the latest Arkade version.',
     )
   })
 })
 
-describe('getAspInfo', () => {
+describe('getOperatorInfo', () => {
   it('flags outdated (not just unreachable) on BUILD_VERSION_TOO_OLD', async () => {
-    const info = await getAspInfo('too-old.example.com')
+    const info = await getOperatorInfo('too-old.example.com')
     expect(info.unreachable).toBe(true)
     expect(info.outdated).toBe(true)
+    expect(info.retryable).toBeFalsy()
     expect(info.minBuildVersion).toBe('0.9.10')
   })
 
   it('extracts the min version from the message when metadata is absent', async () => {
-    const info = await getAspInfo('nometa.example.com')
+    const info = await getOperatorInfo('nometa.example.com')
     expect(info.outdated).toBe(true)
     expect(info.minBuildVersion).toBe('0.9.10')
   })
 
-  it('flags unreachable but not outdated on a generic failure', async () => {
-    const info = await getAspInfo('down.example.com')
+  it('allows a cached boot on a retryable provider failure', async () => {
+    const info = await getOperatorInfo('down.example.com')
     expect(info.unreachable).toBe(true)
+    expect(info.retryable).toBe(true)
     expect(info.outdated).toBeFalsy()
+  })
+
+  it('keeps an invalid operator response terminal', async () => {
+    const info = await getOperatorInfo('invalid.example.com')
+    expect(info.unreachable).toBe(true)
+    expect(info.retryable).toBe(false)
   })
 })
 
+it('allows legacy local wallets but rejects cached startup for a different operator or network', () => {
+  const wallet = { nextRollover: 0, pubkey: 'stored-wallet', network: 'regtest' as const }
+  const outage = {
+    ...emptyOperatorInfo,
+    unreachable: true,
+    retryable: true,
+    network: 'regtest',
+    url: 'https://operator',
+  }
+
+  expect(canOpenWithCachedOperator(wallet, outage)).toBe(true)
+  expect(canOpenWithCachedOperator({ ...wallet, operatorUrl: 'https://another-operator' }, outage)).toBe(false)
+  expect(canOpenWithCachedOperator(wallet, { ...outage, network: 'bitcoin' })).toBe(false)
+})
+
 describe('settle failure reporting', () => {
+  const identityKey = new Uint8Array(32).fill(5)
   const failingWallet = {
     getAddress: async () => fixtures.lib.address.ark[0].address,
+    identity: { xOnlyPublicKey: async () => identityKey },
     getBoardingAddress: async () => fixtures.lib.address.btc[0],
     settle: async () => {
       throw new Error('settle failed')
@@ -141,7 +171,7 @@ describe('settle failure reporting', () => {
     expect(settle).toEqual({
       count: 1,
       totalValue: 1000,
-      wallet: walletFingerprint(fixtures.lib.address.ark[0].address),
+      wallet: walletFingerprint(identityKey),
     })
     expect(JSON.stringify(settle)).not.toMatch(/[0-9a-f]{20,}/i)
   })
@@ -344,32 +374,6 @@ describe('settleVtxos', () => {
   })
 })
 
-describe('delegateVtxos', () => {
-  it('delegates only unspent coins, even from a worker that ignores unspentOnly', async () => {
-    const delegatePubKey = 'f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9'
-    const params = {
-      pubKey: '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
-      serverPubKey: 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
-      delegatePubKey,
-      csvTimelock: '144',
-    }
-    const live = { txid: 'live', vout: 0, value: 1_000 }
-    const spent = { txid: 'spent', vout: 0, value: 1_000, isSpent: true, spentBy: 'next' }
-    const getContractsWithVtxos = vi.fn().mockResolvedValue([{ contract: { params }, vtxos: [live, spent] }])
-    const delegate = vi.fn().mockResolvedValue({ delegated: [], failed: [] })
-    const wallet = {
-      getContractManager: async () => ({ getContractsWithVtxos }),
-      getDelegateManager: async () => ({ getDelegateInfo: async () => ({ pubkey: delegatePubKey }), delegate }),
-      getAddress: async () => fixtures.lib.address.ark[0].address,
-    }
-
-    await delegateVtxos(wallet as any)
-
-    expect(getContractsWithVtxos).toHaveBeenCalledWith({ type: 'delegate' }, undefined, { unspentOnly: true })
-    expect(delegate.mock.calls[0][0].map((vtxo: { txid: string }) => vtxo.txid)).toEqual(['live'])
-  })
-})
-
 describe('getTxHistory', () => {
   it('reads the flat history without local metadata — the activity list grafts that', async () => {
     saveTransactionActivityMetadata('ark-txid', { destination: 'tark1destination', networkFee: 0 })
@@ -440,5 +444,82 @@ describe('getUnrolledVtxos', () => {
     const getVtxos = vi.fn().mockRejectedValue(new Error('worker unreachable'))
 
     await expect(getUnrolledVtxos({ getVtxos } as any)).rejects.toThrow('worker unreachable')
+  })
+})
+
+describe('receive addresses', () => {
+  // `getAddress()` answers the Executor twin once renewal is registered; `getOwnAddress()` the wallet's own address
+  const wallet = (boarding = 'bc1-boarding') =>
+    ({
+      getAddress: vi.fn(async () => 'ark1twin'),
+      getOwnAddress: vi.fn(async () => 'ark1own'),
+      getBoardingAddress: vi.fn(async () => boarding),
+    }) as any
+  const settled = () => vi.fn(async () => ({ status: 'success' as const }))
+
+  it('keeps getAddress() in getReceivingAddresses, where change, settle and notes land', async () => {
+    await expect(getReceivingAddresses(wallet())).resolves.toEqual({
+      boardingAddr: 'bc1-boarding',
+      offchainAddr: 'ark1twin',
+    })
+  })
+
+  it('reads the addresses only after the registration settled', async () => {
+    const w = wallet()
+    let settle!: () => void
+    const gate = new Promise<{ status: 'success' }>((r) => (settle = () => r({ status: 'success' })))
+    const pending = getDisplayAddresses(w, { settled: () => gate })
+
+    await Promise.resolve()
+    expect(w.getBoardingAddress).not.toHaveBeenCalled()
+    settle()
+    await pending
+    expect(w.getBoardingAddress).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns getOwnAddress() as the own address and getAddress() for display', async () => {
+    const expected = { boardingAddr: 'bc1-boarding', ownAddr: 'ark1own', displayOffchainAddr: 'ark1twin' }
+    await expect(getDisplayAddresses(wallet(), { settled: settled() })).resolves.toEqual(expected)
+    await expect(getDisplayAddresses(wallet())).resolves.toEqual(expected)
+  })
+
+  it('falls back to getAddress() when the wallet has no getOwnAddress', async () => {
+    const w = { getAddress: vi.fn(async () => 'ark1only'), getBoardingAddress: vi.fn(async () => 'bc1-boarding') }
+    await expect(getDisplayAddresses(w as any, { settled: settled() })).resolves.toEqual({
+      boardingAddr: 'bc1-boarding',
+      ownAddr: 'ark1only',
+      displayOffchainAddr: 'ark1only',
+    })
+    await expect(ownAddress(w as any)).resolves.toBe('ark1only')
+  })
+
+  it('does not throw on a rejected registration wait', async () => {
+    const settledFails = vi.fn().mockRejectedValue(new Error('boom'))
+    await expect(getDisplayAddresses(wallet(), { settled: settledFails })).resolves.toMatchObject({
+      ownAddr: 'ark1own',
+      displayOffchainAddr: 'ark1twin',
+    })
+  })
+
+  it('stops waiting after the timeout', async () => {
+    vi.useFakeTimers()
+    try {
+      const w = wallet()
+      const pending = getDisplayAddresses(w, { settled: () => new Promise(() => {}) })
+      await vi.advanceTimersByTimeAsync(EXECUTOR_SETTLE_TIMEOUT_MS - 1)
+      expect(w.getBoardingAddress).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(pending).resolves.toMatchObject({ ownAddr: 'ark1own', displayOffchainAddr: 'ark1twin' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still rejects when the wallet cannot answer', async () => {
+    const w = {
+      getAddress: vi.fn(async () => 'ark1own'),
+      getBoardingAddress: vi.fn().mockRejectedValue(new Error('down')),
+    }
+    await expect(getDisplayAddresses(w as any, { settled: settled() })).rejects.toThrow('down')
   })
 })
