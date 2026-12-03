@@ -70,7 +70,6 @@ import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { ConfigContext } from './config'
 import {
   defaultPassword,
-  getEmulatorPubkeyOverrideForNetwork,
   getExecutorParams,
   getExecutorUrlForNetwork,
   isMainnet,
@@ -981,13 +980,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           if (!isCurrent()) return
           if (!executor) return settle(noExecutorSettlement)
           const params = getExecutorParams(network)
-          // the emulator key swaps already trust; undefined keeps the SDK's pinned one
-          const options = { emulatorPubkey: getEmulatorPubkeyOverrideForNetwork(network) }
           let failed = false
           // Boarding first: renewal also covers every key that holds a live boarding watch. Each failure
           // is its own, so a refused renewal neither hides a registered boarding nor skips its reload.
           try {
-            await executor.registerBoarding(params, options)
+            await executor.registerBoarding(params)
             if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
           } catch (err) {
             failed = true
@@ -996,13 +993,22 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           // Boarding cannot be cancelled: a lock, reset or newer init may have ended this session while it ran.
           if (!isCurrent()) return
           try {
-            await executor.registerRenewal(params, options)
+            await executor.registerRenewal(params)
             if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
           } catch (err) {
             failed = true
             consoleError(err, 'Executor renewal registration failed')
           }
           settle({ status: failed ? 'failure' : 'success' })
+          // restore() finds the contracts an earlier version registered only beside the watches stored above
+          if (restoring && isCurrent()) {
+            try {
+              await svcWallet.restore()
+              if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
+            } catch (err) {
+              consoleError(err, 'Error scanning for earlier Executor contracts on restore')
+            }
+          }
         })().catch((err) => {
           consoleError(err, 'Executor registration failed')
           settle({ status: 'failure' })

@@ -29,14 +29,9 @@
  */
 import type { NetworkName } from '@arkade-os/sdk'
 import { createSwapClient, type SwapClient, type SwapClientConfig } from '@arkade-os/swap'
-// `./advanced` is not a compatibility promise — see the note in `swapRecords.ts`.
-import { corridorRecordStore, type OnchainClaim } from '@arkade-os/swap/advanced'
-import { chainSourceFrom, claimOnchainFill, preimageForSwapRecord, rfqClaimSecretOf } from '@arkade-os/swap/protocol'
-import { claimFeeRate } from './claimFee'
 import { getCovclaimdPubkeyForNetwork, getEmulatorPubkeyOverrideForNetwork } from './constants'
 import { electrumProvider } from './electrum'
 import { toInvoiceFacts } from './lnSwap'
-import { l1NetworkOf, onchainClaimEndpoint } from './onchainPayout'
 import { discoveryOptions } from './swapMarkets'
 import { candidateUsage } from './swapRecords'
 import { assetSwapRepository } from './swapRepository'
@@ -50,42 +45,6 @@ export class SwapsHeldElsewhere extends Error {
     const lang = getActiveLanguage()
     super(translations[lang].swap.heldElsewhere)
     this.name = 'SwapsHeldElsewhere'
-  }
-}
-
-/**
- * The trader's own L1 claim of an `arkade -> onchain` fill. Leaving it unwired
- * is not neutral: the drive reports the L1 half blocked and the send funds an
- * HTLC this wallet never claims. `payoutPkScript` is read off the swap, never
- * derived — the only script derivable here is our own, and paying there lands
- * the sats back while the screen says the recipient was paid.
- */
-const onchainClaim = (wallet: SwapClientConfig['wallet'], network: NetworkName): OnchainClaim => {
-  const chain = chainSourceFrom(electrumProvider(network), l1NetworkOf(network))
-  // The package's own reader, NOT `repository.getRfqSwap`: that is the v1 store
-  // the v2 client never writes, so the claim would fail after the HTLC is funded.
-  const records = corridorRecordStore(assetSwapRepository)
-  return async (swap, utxo) => {
-    const record = await records.getRfqSwap(swap.rfqId)
-    if (!record) throw new Error(`no stored record for rfq ${swap.rfqId}`)
-    const secrets = rfqClaimSecretOf(record)
-    if (!secrets) throw new Error(`swap ${swap.rfqId} was stored without its hashlock`)
-    const { payoutPkScript } = swap
-    if (!payoutPkScript) {
-      throw new Error(`swap ${swap.rfqId} carries no payout script — refusing to claim to anywhere else`)
-    }
-    const feeRateSatVb = await claimFeeRate(onchainClaimEndpoint(network))
-    if (feeRateSatVb === undefined) throw new Error('no fee estimate — not revealing the preimage this pass')
-    const preimage = await preimageForSwapRecord(wallet, secrets)
-    return claimOnchainFill(chain, {
-      htlc: swap.htlc,
-      utxo,
-      preimage,
-      payoutPkScript,
-      feeRateSatVb,
-      // A BIP-341 sighash the package builds, never caller-supplied.
-      sign: (sighash: Uint8Array) => wallet.identity.signMessage(sighash, 'schnorr'),
-    })
   }
 }
 
@@ -114,8 +73,8 @@ export const makeSwapClient = (wallet: SwapClientConfig['wallet'], network: Netw
     },
     corridors: {
       onchain: {
+        // No `claim`: the client's own L1 claim handles both the legacy and the covenant HTLC.
         chain: { provider: electrumProvider(network) },
-        claim: onchainClaim(wallet, network),
       },
       lightning: {
         // The wallet's own decoder, applied by the corridor to the SOLVER's hold

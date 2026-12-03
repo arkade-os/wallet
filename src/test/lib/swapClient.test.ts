@@ -12,10 +12,6 @@ vi.mock('@arkade-os/swap', async (importOriginal) => ({
 }))
 vi.mock('../../lib/electrum', () => ({ electrumProvider: () => ({}) }))
 vi.mock('../../lib/swapMarkets', () => ({ discoveryOptions: () => ({ network: 'regtest' }) }))
-vi.mock('@arkade-os/swap/protocol', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@arkade-os/swap/protocol')>()),
-  chainSourceFrom: () => ({}),
-}))
 
 const give = btcOn('arkade', 'regtest')
 const take = btcOn('bolt11', 'regtest')
@@ -53,6 +49,15 @@ const preferencesCallback = (candidates: SolverRoutingContext['candidates'] = []
   if (!preferences) throw new Error('missing solver routing preferences callback')
   return () => preferences({ network: 'regtest', direction: candidates[0]?.direction ?? direction, candidates })
 }
+
+describe('the corridors the wallet configures', () => {
+  it('supplies the L1 chain source and leaves the claim to the client', () => {
+    makeSwapClient({} as SwapClientConfig['wallet'], 'regtest')
+    const corridors = vi.mocked(createSwapClient).mock.calls.at(-1)?.[0].corridors
+    expect(corridors?.onchain).toEqual({ chain: { provider: {} } })
+    expect(typeof corridors?.lightning?.decode).toBe('function')
+  })
+})
 
 describe('wallet solver routing policy', () => {
   beforeEach(() => {
