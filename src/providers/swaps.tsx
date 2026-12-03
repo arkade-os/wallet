@@ -357,7 +357,9 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     availableBalance,
     assetMetadataCache,
     setCacheEntry,
+    revalidatingOperator,
   } = useContext(WalletContext)
+  const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
 
   const [markets, setMarkets] = useState<DiscoveredMarket[]>([])
   const cardsVersion = useSyncExternalStore(subscribeSolverCards, getSolverCardsVersion, getSolverCardsVersion)
@@ -796,6 +798,9 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
    * does not. Everything else runs from `args` either way.
    */
   const runOnDriver = async <T,>(op: DriverOp, args: unknown[], here?: () => Promise<T>): Promise<T> => {
+    if (operatorUnavailable && op !== 'cancelOpenSwapQuotes' && op !== 'cancelSwap' && op !== 'recoverSwap') {
+      throw new Error('Operator unreachable')
+    }
     const locally = () => (here ? here() : (runHere(op, args) as Promise<T>))
     if (!navigator.locks) return locally()
     if (!held.current && granted.current) {
@@ -1762,6 +1767,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     ({ assetId, amount }) => /^[0-9a-f]{68}$/.test(assetId) && BigInt(amount) > 0n,
   )
   const swapAvailable =
+    !operatorUnavailable &&
     (markets.length > 0 || hasOnchainPayout || Boolean(hasAssetToDiscover) || availableBalance > 0) &&
     Boolean(emulatorPubkey)
   const value = useMemo(
@@ -1811,6 +1817,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       svcWallet,
       wallet.pubkey,
       emulatorPubkey,
+      operatorUnavailable,
       operatorInfo.url,
       operatorInfo.network,
       operatorInfo.dust,

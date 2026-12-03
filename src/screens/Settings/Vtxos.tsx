@@ -42,7 +42,9 @@ export default function Vtxos() {
   const { operatorInfo, calcBestMarketHour } = useContext(OperatorContext)
   const { config } = useContext(ConfigContext)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
-  const { assetMetadataCache, reloadWallet, vtxos, vtxoManager, wallet, svcWallet } = useContext(WalletContext)
+  const { assetMetadataCache, reloadWallet, vtxos, vtxoManager, wallet, svcWallet, revalidatingOperator } =
+    useContext(WalletContext)
+  const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
   const { language, t } = useTranslation()
 
   const defaultLabel = t('vtxos.renewVirtualCoins')
@@ -163,6 +165,7 @@ export default function Vtxos() {
   const listableVtxos = allVtxos.filter((vtxo) => vtxo.isSpent === false)
 
   const handleRollover = async () => {
+    if (operatorUnavailable) return
     try {
       setRollingover(true)
       await settleVtxos(svcWallet, vtxoManager, operatorInfo.dust, wallet.thresholdMs, operatorInfo.fees?.intentFee)
@@ -423,7 +426,11 @@ export default function Vtxos() {
         <>
           <ButtonsOnBottom>
             {hasInputsToSettle && !hideUtxos ? (
-              <Button onClick={handleRollover} label={label} disabled={rollingover || !aboveDust} />
+              <Button
+                onClick={handleRollover}
+                label={label}
+                disabled={rollingover || !aboveDust || operatorUnavailable}
+              />
             ) : null}
             {wallet.nextRollover ? (
               <Button onClick={() => setReminderIsOpen(true)} label={t('transaction.addReminder')} secondary />
