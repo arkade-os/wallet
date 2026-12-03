@@ -94,8 +94,8 @@ const EMULATOR_PUBKEY: Record<NetworkName, string | null> = {
 /** The configured co-signer key as configured — compressed hex for every pin
  * above, which is the shape `@arkade-os/swap` and the Executor take as their
  * override. Without one, swap derives covenants under the operator's signer
- * key and the Executor under the SDK's per-network pin, so passing it keeps
- * both on the standalone emulator this table names. */
+ * key and the Executor registers the contract the operator's key alone signs,
+ * so passing it keeps both on the standalone emulator this table names. */
 export const getEmulatorPubkeyHexForNetwork = (network: NetworkName): string | undefined =>
   serviceUrlForNetwork(import.meta.env.VITE_EMULATOR_PUBKEY, EMULATOR_PUBKEY, network)
 
