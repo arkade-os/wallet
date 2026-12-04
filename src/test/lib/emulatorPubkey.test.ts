@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { hex } from '@scure/base'
-import { getEmulatorPubkeyForNetwork, getEmulatorPubkeyOverrideForNetwork } from '../../lib/constants'
+import {
+  getEmulatorPubkeyForNetwork,
+  getEmulatorPubkeyOverrideForNetwork,
+  getExecutorEmulatorPubkeyOverrideForNetwork,
+} from '../../lib/constants'
 
 /**
  * The covenant co-signer's key is caller-supplied config, never fetched
@@ -78,16 +82,11 @@ describe('getEmulatorPubkeyOverrideForNetwork', () => {
     )
   })
 
-  it('passes no override on mutinynet, whose operator co-signs with its own signer key', () => {
-    // The pin there is a deprecated signer: passing it keeps swaps and the Executor on the old contracts.
-    expect(getEmulatorPubkeyOverrideForNetwork('mutinynet')).toBeUndefined()
-    // ...but it still gates swaps on
-    expect(getEmulatorPubkeyForNetwork('mutinynet')).toBeDefined()
-  })
-
-  it('still honours an explicit compressed override on mutinynet', () => {
-    vi.stubEnv('VITE_EMULATOR_PUBKEY', `02${'ab'.repeat(32)}`)
-    expect(getEmulatorPubkeyOverrideForNetwork('mutinynet')).toBe(`02${'ab'.repeat(32)}`)
+  it('keeps the pinned mutinynet key for swaps', () => {
+    // The mutinynet solver refuses any other co-signer: unsupported_emulator_pubkey.
+    expect(getEmulatorPubkeyOverrideForNetwork('mutinynet')).toBe(
+      '03f823b9b2febc81f4af967e77aed2f541cbd3397c6d8f5a72e32eb7b471af889a',
+    )
   })
 
   it('reads an x-only value as NO override rather than re-adding a prefix', () => {
@@ -120,5 +119,24 @@ describe('getEmulatorPubkeyOverrideForNetwork', () => {
 
   it('reports none for a network with nothing configured', () => {
     expect(getEmulatorPubkeyOverrideForNetwork('signet')).toBeUndefined()
+  })
+})
+
+describe('getExecutorEmulatorPubkeyOverrideForNetwork', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('passes no override on mutinynet, so the Executor registers the operator-only templates', () => {
+    // The pin there is a deprecated signer: passing it keeps the Executor on the old contracts.
+    expect(getExecutorEmulatorPubkeyOverrideForNetwork('mutinynet')).toBeUndefined()
+  })
+
+  it('still honours an explicit compressed override on mutinynet', () => {
+    vi.stubEnv('VITE_EMULATOR_PUBKEY', `02${'ab'.repeat(32)}`)
+    expect(getExecutorEmulatorPubkeyOverrideForNetwork('mutinynet')).toBe(`02${'ab'.repeat(32)}`)
+  })
+
+  it('matches the swap override elsewhere', () => {
+    expect(getExecutorEmulatorPubkeyOverrideForNetwork('bitcoin')).toBe(getEmulatorPubkeyOverrideForNetwork('bitcoin'))
+    expect(getExecutorEmulatorPubkeyOverrideForNetwork('regtest')).toBe(getEmulatorPubkeyOverrideForNetwork('regtest'))
   })
 })

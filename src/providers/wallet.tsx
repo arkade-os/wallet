@@ -70,7 +70,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { ConfigContext } from './config'
 import {
   defaultPassword,
-  getEmulatorPubkeyOverrideForNetwork,
+  getExecutorEmulatorPubkeyOverrideForNetwork,
   getExecutorParams,
   getExecutorUrlForNetwork,
   isMainnet,
@@ -981,9 +981,9 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           if (!isCurrent()) return
           if (!executor) return settle(noExecutorSettlement)
           const params = getExecutorParams(network)
-          // The emulator key swaps already trust: registers the contract that standalone emulator co-signs.
-          // Left out, the SDK registers the operator-only templates, which need executor 0.0.7 and arkd 0.9.27.
-          const options = { emulatorPubkey: getEmulatorPubkeyOverrideForNetwork(network) }
+          // With an emulator key, registers the contract that standalone emulator co-signs. Without one
+          // (mutinynet), the SDK registers the operator-only templates, which need executor 0.0.7 and arkd 0.9.27.
+          const options = { emulatorPubkey: getExecutorEmulatorPubkeyOverrideForNetwork(network) }
           let failed = false
           let registered = false
           // Boarding first: renewal also covers every key that holds a live boarding watch. Each failure
