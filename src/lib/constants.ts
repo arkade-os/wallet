@@ -91,6 +91,13 @@ const EMULATOR_PUBKEY: Record<NetworkName, string | null> = {
   testnet: null,
 }
 
+/** Networks whose operator co-signs covenants with its own signer key, so no override is passed there
+ * unless VITE_EMULATOR_PUBKEY names one: swap derives under the operator's key and the Executor
+ * registers the operator-only templates (arkd ≥ 0.9.27, executor ≥ 0.0.7). Mutinynet rotated its
+ * signer off the pin above, which `/v1/info` now lists among `deprecatedSigners`; the pin stays
+ * only as the "this network has a co-signer" gate that `getEmulatorPubkeyForNetwork` feeds. */
+const OPERATOR_COSIGNED: ReadonlySet<NetworkName> = new Set<NetworkName>(['mutinynet'])
+
 /** The configured co-signer key as configured — compressed hex for every pin
  * above, which is the shape `@arkade-os/swap` and the Executor take as their
  * override. Without one, swap derives covenants under the operator's signer
@@ -123,7 +130,8 @@ const COMPRESSED_PUBKEY_HEX = /^0[23][0-9a-f]{64}$/
 /**
  * The compressed (33-byte) hex `@arkade-os/swap` takes as its `emulatorPubkey`
  * override, or undefined when the configured key is absent, x-only, or
- * malformed — in which case the package falls back to the operator's signer key.
+ * malformed, or when the network's operator co-signs ({@link OPERATOR_COSIGNED})
+ * — in which case the package falls back to the operator's signer key.
  *
  * Same env/table source as {@link getEmulatorPubkeyForNetwork}, different shape
  * gate: that one feeds the covenant derivation, which wants the x-only form and
@@ -140,6 +148,7 @@ const COMPRESSED_PUBKEY_HEX = /^0[23][0-9a-f]{64}$/
  * on its own emulator must configure the compressed form.
  */
 export const getEmulatorPubkeyOverrideForNetwork = (network: NetworkName): string | undefined => {
+  if (OPERATOR_COSIGNED.has(network) && !fromRuntimeEnv(import.meta.env.VITE_EMULATOR_PUBKEY)) return undefined
   const configured = getEmulatorPubkeyHexForNetwork(network)
   return configured && COMPRESSED_PUBKEY_HEX.test(configured) ? configured : undefined
 }
