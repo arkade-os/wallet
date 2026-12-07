@@ -342,21 +342,6 @@ button {
   scrollbar-width: none; /* Firefox */
 }
 
-.grid {
-  padding: 10px;
-  width: 100%;
-  & > div {
-    display: flex;
-    width: 100%;
-    & > div {
-      flex: 1;
-      &:last-child {
-        justify-content: flex-end;
-      }
-    }
-  }
-}
-
 .wallet-home-content {
   --padding-bottom: calc(11rem + env(safe-area-inset-bottom, 0px));
 }

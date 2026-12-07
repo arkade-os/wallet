@@ -252,39 +252,39 @@ export default function Vtxos() {
       backgroundColor: 'var(--neutral-100)',
       border: '1px solid var(--neutral-200)',
       borderRadius: '0.25rem',
-      padding: '0',
+      padding: '10px',
       width: '100%',
     }
     const txUrl = onchain ? getTxIdURL(txid, wallet) : getOffchainTxURL(txid, wallet)
     return (
       <div style={style}>
-        <Grid>
-          <div>
-            <div>
-              <FlexCol gap='0.25rem'>
-                <FlexRow gap='0.25rem'>
-                  <Text>{amount}</Text>
-                  {txUrl ? <ExplorerLinkIcon url={txUrl} /> : null}
-                </FlexRow>
-                {assets?.map((a) => {
-                  const url = getAssetURL(a.assetId, wallet)
-                  return (
-                    <FlexRow key={a.assetId} gap='0.25rem'>
-                      <Text color='neutral-500' smaller>
-                        {a.text}
-                      </Text>
-                      {url ? <ExplorerLinkIcon url={url} /> : null}
-                    </FlexRow>
-                  )
-                })}
-              </FlexCol>
-            </div>
+        <FlexCol gap='0.5rem'>
+          <Grid>
+            <FlexRow gap='0.25rem'>
+              <Text>{amount}</Text>
+              {txUrl ? <ExplorerLinkIcon url={txUrl} /> : null}
+            </FlexRow>
             <div>{tags}</div>
             <div>
               <Text right>{expiry}</Text>
             </div>
-          </div>
-        </Grid>
+          </Grid>
+          {assets && assets.length > 0 ? (
+            <FlexCol gap='0.5rem'>
+              {assets?.map((a) => {
+                const url = getAssetURL(a.assetId, wallet)
+                return (
+                  <FlexRow key={a.assetId} gap='0.25rem'>
+                    <Text color='neutral-500' smaller>
+                      {a.text}
+                    </Text>
+                    {url ? <ExplorerLinkIcon url={url} /> : null}
+                  </FlexRow>
+                )
+              })}
+            </FlexCol>
+          ) : null}
+        </FlexCol>
       </div>
     )
   }
