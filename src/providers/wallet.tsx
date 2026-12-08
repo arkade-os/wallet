@@ -32,14 +32,7 @@ import {
   type TransactionActivityMetadata,
 } from '../lib/storage'
 import { NavigationContext, Pages } from './navigation'
-import {
-  canOpenWithCachedOperator,
-  getBalance,
-  getUnrolledVtxos,
-  getVtxos,
-  ownAddress,
-  settleVtxos,
-} from '../lib/operator'
+import { canOpenWithCachedOperator, getBalance, getUnrolledVtxos, getVtxos, settleVtxos } from '../lib/operator'
 import { decodeArkAddress } from '../lib/address'
 import { resolveExits, subtractExitedAssets, type ExitRecord } from '../lib/exitHistory'
 import { OperatorContext } from './operator'
@@ -962,6 +955,39 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
       // Safe on every unlock: watches are keyed by txid and the confirmation queue ignores a key it already holds.
       resumeLnurlConfirmations()
+      // Receives that completed while the wallet was closed are the ones it can
+      // never witness first-hand, so pull them once the wallet is usable.
+      // Deliberately not awaited: an unreachable lnurl-server must cost the
+      // activity view its attribution, never the wallet its startup.
+      let lnurlSyncTail = Promise.resolve(0)
+      const syncLnurl = (isCurrentSession: () => boolean = () => !signal.aborted) => {
+        const next = lnurlSyncTail
+          .catch(() => 0)
+          .then(async () => {
+            if (!isCurrentSession()) return 0
+            const arkadeAddress = await svcWallet.getAddress()
+            if (!isCurrentSession()) return 0
+            const boardingAddress = await svcWallet.getBoardingAddress().catch(() => undefined)
+            if (!isCurrentSession()) return 0
+            const { synced, failures } = await syncLnurlActivity(identity, arkadeAddress, { boardingAddress, signal })
+            if (failures.length) consoleError(failures, 'lnurl activity sync failed')
+            return synced
+          })
+        lnurlSyncTail = next
+        return next
+      }
+      const reloadAfterSync = () => {
+        if (!signal.aborted) reloadWallet(svcWallet).catch(consoleError)
+      }
+      const refreshLnurlActivity = (isCurrentSession?: () => boolean) => {
+        syncLnurl(isCurrentSession)
+          .then((synced) => {
+            if (synced > 0) reloadAfterSync()
+          })
+          .catch((error) => {
+            consoleError(error, 'lnurl activity sync failed')
+          })
+      }
       // Idempotent on the Executor. Not awaited: an unreachable Executor leaves the wallet's own boarding address,
       // and the wallet renews its coins itself. The session lets Receive wait (bounded) for the outcome, because the
       // SDK answers `getBoardingAddress()` with the wallet's own address until the watch is registered.
@@ -1001,7 +1027,10 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           try {
             await executor.registerRenewal(params, options)
             registered = true
-            if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
+            if (isCurrent()) {
+              reloadWallet(svcWallet).catch(consoleError)
+              refreshLnurlActivity(isCurrent)
+            }
           } catch (err) {
             failed = true
             consoleError(err, 'Executor renewal registration failed')
@@ -1023,37 +1052,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           settle({ status: 'failure' })
         })
       }
-      // Receives that completed while the wallet was closed are the ones it can
-      // never witness first-hand, so pull them once the wallet is usable.
-      // Deliberately not awaited: an unreachable lnurl-server must cost the
-      // activity view its attribution, never the wallet its startup.
-      let lnurlSyncTail = Promise.resolve(0)
-      const syncLnurl = () => {
-        const next = lnurlSyncTail
-          .catch(() => 0)
-          .then(async () => {
-            if (signal.aborted) return 0
-            const arkadeAddress = await ownAddress(svcWallet)
-            if (signal.aborted) return 0
-            const boardingAddress = await svcWallet.getBoardingAddress().catch(() => undefined)
-            if (signal.aborted) return 0
-            const { synced, failures } = await syncLnurlActivity(identity, arkadeAddress, { boardingAddress, signal })
-            if (failures.length) consoleError(failures, 'lnurl activity sync failed')
-            return synced
-          })
-        lnurlSyncTail = next
-        return next
-      }
-      const reloadAfterSync = () => {
-        if (!signal.aborted) reloadWallet(svcWallet).catch(consoleError)
-      }
-      syncLnurl()
-        .then((synced) => {
-          if (synced > 0) reloadAfterSync()
-        })
-        .catch((error) => {
-          consoleError(error, 'lnurl activity sync failed')
-        })
+      refreshLnurlActivity()
 
       // Cancel any pending reload from a previous wallet instance
       clearTimeout(reloadTimerRef.current)

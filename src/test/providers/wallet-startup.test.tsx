@@ -23,6 +23,7 @@ const makeService = () => {
     getStatus: vi.fn().mockResolvedValue({ walletInitialized: true }),
     getVtxos: vi.fn().mockResolvedValue([]),
     getAddress: vi.fn<() => Promise<string>>(),
+    getBoardingAddress: vi.fn().mockResolvedValue('bc1wallet'),
     getContractManager: vi.fn(async () => ({ getSyncState: () => sync.state })),
     restore: vi.fn(async () => {}),
   }
@@ -30,7 +31,11 @@ const makeService = () => {
 
 const mocks = vi.hoisted(() => {
   const current = { service: undefined as unknown as ReturnType<typeof makeService> }
-  return { current, setup: vi.fn(async () => current.service) }
+  return {
+    current,
+    setup: vi.fn(async () => current.service),
+    syncLnurl: vi.fn(),
+  }
 })
 
 vi.mock('@arkade-os/sdk', async (importOriginal) => ({
@@ -42,6 +47,10 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => ({
     }
   },
   IndexedDBContractRepository: class {},
+}))
+vi.mock('../../lib/lnurlActivitySync', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/lnurlActivitySync')>()),
+  syncLnurlActivity: (...args: unknown[]) => mocks.syncLnurl(...args),
 }))
 
 let wallet: React.ContextType<typeof WalletContext>
@@ -76,6 +85,7 @@ beforeEach(() => {
   mocks.current.service = makeService()
   // blank, not unset: a developer's .env.local may set one
   vi.stubEnv('VITE_EXECUTOR_RENEWAL_WINDOW', '')
+  mocks.syncLnurl.mockReset().mockResolvedValue({ synced: 0, failures: [] })
   vi.stubGlobal('navigator', {
     serviceWorker: { getRegistration: async () => undefined, addEventListener: vi.fn(), removeEventListener: vi.fn() },
   })
@@ -175,6 +185,53 @@ it('registers the renewal watch after boarding, with the same params', async () 
   await vi.waitFor(() =>
     expect(executor.registerRenewal).toHaveBeenCalledWith(...executor.registerBoarding.mock.calls[0]),
   )
+})
+
+it('serializes an LNURL refresh after renewal registration with the renewed address', async () => {
+  vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+  const { executor, getAddress } = mocks.current.service
+  let renewalRegistered = false
+  let renewed!: (registration: unknown) => void
+  let finishInitialSync!: () => void
+  getAddress.mockImplementation(async () => (renewalRegistered ? 'ark1renewed' : 'ark1wallet'))
+  executor.registerRenewal.mockReturnValue(new Promise((resolve) => (renewed = resolve)))
+  mocks.syncLnurl.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishInitialSync = () => resolve({ synced: 0, failures: [] })
+      }),
+  )
+  await startWallet()
+
+  await vi.waitFor(() => expect(mocks.syncLnurl).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => expect(executor.registerRenewal).toHaveBeenCalledTimes(1))
+  expect(mocks.syncLnurl.mock.calls[0][1]).toBe('ark1wallet')
+
+  renewalRegistered = true
+  await act(async () => renewed({ address: 'ark1renewed' }))
+  expect(getAddress).toHaveBeenCalledTimes(1)
+  expect(mocks.syncLnurl).toHaveBeenCalledTimes(1)
+
+  await act(async () => finishInitialSync())
+  await vi.waitFor(() => expect(mocks.syncLnurl).toHaveBeenCalledTimes(2))
+  expect(mocks.syncLnurl.mock.calls.map(([, address]) => address)).toEqual(['ark1wallet', 'ark1renewed'])
+})
+
+it('does not enqueue the renewal LNURL refresh after the session locks', async () => {
+  vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+  const { executor } = mocks.current.service
+  let renewed!: (registration: unknown) => void
+  executor.registerRenewal.mockReturnValue(new Promise((resolve) => (renewed = resolve)))
+  Object.assign(mocks.current.service, { clear: vi.fn(async () => {}) })
+  await startWallet()
+
+  await vi.waitFor(() => expect(mocks.syncLnurl).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => expect(executor.registerRenewal).toHaveBeenCalledTimes(1))
+  await act(() => wallet.lockWallet())
+  await act(async () => renewed({ address: 'ark1late' }))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+
+  expect(mocks.syncLnurl).toHaveBeenCalledTimes(1)
 })
 
 it('reloads after boarding when the Executor refuses the renewal', async () => {

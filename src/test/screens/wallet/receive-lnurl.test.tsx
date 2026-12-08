@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { SingleKey } from '@arkade-os/sdk'
+import { ArkAddress, SingleKey } from '@arkade-os/sdk'
 import { useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { encodeLnurl } from '@arkade-os/lnurl-client/arkade'
 import { FlowContext, type RecvInfo } from '../../../providers/flow'
@@ -90,7 +90,6 @@ const svcWallet = {
   ...mockSvcWallet,
   identity: SingleKey.fromHex('03'.repeat(32)),
   getAddress: async () => DECODABLE_ARK,
-  getOwnAddress: async () => DECODABLE_ARK,
   getBoardingAddress: async () => WALLET_BOARDING_ADDRESS,
 }
 const atMarket = (sats: number) => (sats * BTC_USD) / 1e8
@@ -249,16 +248,16 @@ describe('Receive screen, rail composition', () => {
   it('refreshes cached receive addresses before rebinding the LNURL and preserves its amount', async () => {
     serve({ modes: ['self'], addresses: [namedAddress('alice')] })
     let release!: () => void
-    const getOwnAddress = vi.spyOn(svcWallet, 'getOwnAddress').mockImplementation(
+    const getAddress = vi.spyOn(svcWallet, 'getAddress').mockImplementation(
       () =>
         new Promise<string>((resolve) => {
           release = () => resolve(DECODABLE_ARK)
         }),
     )
-    onTestFinished(() => getOwnAddress.mockRestore())
+    onTestFinished(() => getAddress.mockRestore())
     renderReceive(20_000, {}, { offchainAddr: LNURL_DESTINATIONS.arkade }, true)
 
-    await waitFor(() => expect(getOwnAddress).toHaveBeenCalledOnce())
+    await waitFor(() => expect(getAddress).toHaveBeenCalledOnce())
     expect(server.calls('POST', '/lnurl/address/alice/arkade')).toHaveLength(0)
     await act(async () => release())
 
@@ -287,7 +286,7 @@ describe('Receive screen, rail composition', () => {
     const replacement = {
       ...svcWallet,
       identity: SingleKey.fromHex('04'.repeat(32)),
-      getOwnAddress: () => new Promise<string>((resolve) => (release = () => resolve(DECODABLE_ARK))),
+      getAddress: () => new Promise<string>((resolve) => (release = () => resolve(DECODABLE_ARK))),
     }
     const before = qrValues.length
 
@@ -556,9 +555,11 @@ describe('Receive screen, lnurl onboarding', () => {
     expect(await qrLightning()).toMatch(/^lnurl1/i)
   })
 
-  it('binds the wallet own Ark address, not the Executor twin getAddress() answers', async () => {
+  it('binds the Executor twin getAddress() answers, the address Receive shows', async () => {
     serve({ modes: ['self', 'session'] })
-    const getAddress = vi.spyOn(svcWallet, 'getAddress').mockResolvedValue('tark1renewalcontract')
+    const own = ArkAddress.decode(DECODABLE_ARK)
+    const twin = new ArkAddress(own.serverPubKey, new Uint8Array(32).fill(5), own.hrp).encode()
+    const getAddress = vi.spyOn(svcWallet, 'getAddress').mockResolvedValue(twin)
     onTestFinished(() => getAddress.mockRestore())
     const executorSettled = async () => ({ status: 'success' as const })
     // the screen reads the addresses from the wallet, as it does at runtime
@@ -566,12 +567,12 @@ describe('Receive screen, lnurl onboarding', () => {
 
     await screen.findByRole('button', { name: 'Add a name' })
     await pickMethod('Arkade address')
-    expect(await copiedQr()).toBe('tark1renewalcontract')
+    expect(await copiedQr()).toBe(twin)
     const binds = server
       .calls('POST', '/lnurl/address/sess1/arkade')
       .map(([, init]) => JSON.parse(init!.body as string))
     expect(binds.length).toBeGreaterThan(0)
-    for (const bind of binds) expect(bind.arkadeAddress).toBe(DECODABLE_ARK)
+    for (const bind of binds) expect(bind.arkadeAddress).toBe(twin)
   })
 
   it('offers a name, never a claim code, when the server has no nameless mode', async () => {
