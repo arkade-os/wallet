@@ -32,14 +32,7 @@ import {
   type TransactionActivityMetadata,
 } from '../lib/storage'
 import { NavigationContext, Pages } from './navigation'
-import {
-  canOpenWithCachedOperator,
-  getBalance,
-  getUnrolledVtxos,
-  getVtxos,
-  ownAddress,
-  settleVtxos,
-} from '../lib/operator'
+import { canOpenWithCachedOperator, getBalance, getUnrolledVtxos, getVtxos, settleVtxos } from '../lib/operator'
 import { decodeArkAddress } from '../lib/address'
 import { resolveExits, subtractExitedAssets, type ExitRecord } from '../lib/exitHistory'
 import { OperatorContext } from './operator'
@@ -1033,7 +1026,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           .catch(() => 0)
           .then(async () => {
             if (signal.aborted) return 0
-            const arkadeAddress = await ownAddress(svcWallet)
+            const arkadeAddress = await svcWallet.getAddress()
             if (signal.aborted) return 0
             const boardingAddress = await svcWallet.getBoardingAddress().catch(() => undefined)
             if (signal.aborted) return 0
