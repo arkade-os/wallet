@@ -39,15 +39,16 @@ const renderPage = (
   opts: Parameters<typeof fakeLnurlServer>[0],
   config: Partial<Config> = {},
   initialWallet = svcWallet,
+  walletOverrides: Partial<React.ContextType<typeof WalletContext>> = {},
 ) => {
   const server = fakeLnurlServer(opts)
   vi.stubGlobal('fetch', server.fetch)
-  const tree = (wallet: typeof svcWallet) => (
+  const tree = (wallet: typeof svcWallet, overrides = walletOverrides) => (
     <BackupContext.Provider value={{ backupAndUpdateConfig } as never}>
       <ConfigContext.Provider
         value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, ...config } } as never}
       >
-        <WalletContext.Provider value={{ ...mockWalletContextValue, svcWallet: wallet } as never}>
+        <WalletContext.Provider value={{ ...mockWalletContextValue, ...overrides, svcWallet: wallet } as never}>
           <Lnurl />
         </WalletContext.Provider>
       </ConfigContext.Provider>
@@ -57,7 +58,8 @@ const renderPage = (
   return {
     ...rendered,
     calls: server.calls,
-    rerenderWallet: (wallet: typeof svcWallet) => rendered.rerender(tree(wallet)),
+    rerenderWallet: (wallet: typeof svcWallet, overrides = walletOverrides) =>
+      rendered.rerender(tree(wallet, overrides)),
   }
 }
 
@@ -125,6 +127,33 @@ describe('Lightning address settings', () => {
 
     expect(signing).toHaveBeenCalledTimes(signedBefore)
     expect(page.calls('POST', '/lnurl/address/alice/arkade')).toHaveLength(1)
+    const [, init] = page.calls('POST', '/lnurl/address/alice/arkade')[0]
+    expect(JSON.parse(init!.body as string)).toMatchObject({
+      arkadeAddress: LNURL_DESTINATIONS.arkade,
+      boardingAddress: 'bc1newwallet',
+    })
+  })
+
+  it('waits for Executor settlement and ignores the earlier address read', async () => {
+    let settle!: (result: { status: 'success' }) => void
+    const settlement = new Promise<{ status: 'success' }>((resolve) => {
+      settle = resolve
+    })
+    const executorSettled = vi.fn(() => settlement)
+    const wallet = {
+      ...svcWallet,
+      getAddress: vi.fn().mockResolvedValueOnce('ark1stale').mockResolvedValueOnce(LNURL_DESTINATIONS.arkade),
+      getBoardingAddress: vi.fn().mockResolvedValueOnce('bc1stale').mockResolvedValueOnce('bc1newwallet'),
+    }
+    const page = renderPage({ modes: ['self'], addresses: [namedAddress('alice')] }, {}, wallet, { executorSettled })
+
+    expect(wallet.getAddress).not.toHaveBeenCalled()
+    page.rerenderWallet(wallet, { executorSettled, executorSettledCount: 1 })
+    expect(wallet.getAddress).not.toHaveBeenCalled()
+
+    await act(async () => settle({ status: 'success' }))
+    await waitFor(() => expect(page.calls('POST', '/lnurl/address/alice/arkade')).toHaveLength(1))
+
     const [, init] = page.calls('POST', '/lnurl/address/alice/arkade')[0]
     expect(JSON.parse(init!.body as string)).toMatchObject({
       arkadeAddress: LNURL_DESTINATIONS.arkade,
