@@ -1001,6 +1001,21 @@ describe('Wallet swap flow', () => {
     }
   })
 
+  it('does not flip onto a receive asset whose market disappeared', () => {
+    const view = renderSwap({ flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() } })
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    fireEvent.click(screen.getByRole('button', { name: /BRL/i }))
+    expect(screen.getByRole('button', { name: 'Switch swap direction' })).toBeEnabled()
+
+    view.rerenderSwap({ markets: [btcUsdt] })
+
+    const flip = screen.getByRole('button', { name: 'Switch swap direction' })
+    expect(flip).toBeDisabled()
+    fireEvent.click(flip)
+    expect(document.querySelector('.swap-input-card__asset-copy')).toHaveTextContent('Bitcoin')
+    expect(screen.getByText(/Receive BRL/)).toBeInTheDocument()
+  })
+
   it('does not offer lightning or onchain corridors as swap assets', () => {
     renderSwap({
       flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },

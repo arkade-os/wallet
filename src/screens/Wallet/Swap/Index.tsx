@@ -257,6 +257,9 @@ export default function WalletSwap() {
     ? (swapAssets.find((asset) => asset.assetId === toAssetId && asset.assetId !== fromAsset.assetId) ??
       retainedSelection(toAssetId))
     : undefined
+  const canSwapSides = Boolean(
+    toAsset && !toAsset.external && swapAssets.some((asset) => asset.assetId === toAsset.assetId),
+  )
   const destinationValid = useMemo(() => {
     if (!toAsset?.external) return true
     try {
@@ -543,7 +546,7 @@ export default function WalletSwap() {
   }
 
   const swapSides = () => {
-    if (!toAsset || toAsset.external) return
+    if (!canSwapSides || !toAsset) return
     hapticLight()
     setPreservedAmountPair(undefined)
     setAmount('0')
@@ -810,6 +813,7 @@ export default function WalletSwap() {
                     onAmountFocus={() => {}}
                     onModeToggle={toggleAmountMode}
                     onOpenReceiveDrawer={() => openDrawer('to')}
+                    canSwapSides={canSwapSides}
                     onSwapSides={swapSides}
                     onUseMaxBalance={useMaxBalance}
                     validationState={validationState}
@@ -1040,6 +1044,7 @@ function SwapComposer({
   onAmountFocus,
   onModeToggle,
   onOpenReceiveDrawer,
+  canSwapSides,
   onSwapSides,
   onUseMaxBalance,
   validationState,
@@ -1060,6 +1065,7 @@ function SwapComposer({
   onAmountFocus: () => void
   onModeToggle: () => void
   onOpenReceiveDrawer: () => void
+  canSwapSides: boolean
   onSwapSides: () => void
   onUseMaxBalance: () => void
   validationState: SwapValidationState
@@ -1214,7 +1220,7 @@ function SwapComposer({
         aria-label={t('swap.switchSwapDirection')}
         animate={{ rotate: swapTurn * 180 }}
         transition={prefersReduced ? { duration: 0 } : { duration: 0.22, ease: EASE_IN_OUT_QUINT_TUPLE }}
-        disabled={!toAsset || toAsset.external}
+        disabled={!canSwapSides}
         onClick={onSwapSides}
       >
         <SwapIcon />
