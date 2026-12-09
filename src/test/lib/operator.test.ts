@@ -34,7 +34,6 @@ import {
   EXECUTOR_SETTLE_TIMEOUT_MS,
   getOperatorInfo,
   getDisplayAddresses,
-  ownAddress,
   getReceivingAddresses,
   canOpenWithCachedOperator,
   operatorErrorText,
@@ -448,11 +447,10 @@ describe('getUnrolledVtxos', () => {
 })
 
 describe('receive addresses', () => {
-  // `getAddress()` answers the Executor twin once renewal is registered; `getOwnAddress()` the wallet's own address
+  // `getAddress()` answers the Executor twin once renewal is registered
   const wallet = (boarding = 'bc1-boarding') =>
     ({
       getAddress: vi.fn(async () => 'ark1twin'),
-      getOwnAddress: vi.fn(async () => 'ark1own'),
       getBoardingAddress: vi.fn(async () => boarding),
     }) as any
   const settled = () => vi.fn(async () => ({ status: 'success' as const }))
@@ -477,26 +475,15 @@ describe('receive addresses', () => {
     expect(w.getBoardingAddress).toHaveBeenCalledTimes(1)
   })
 
-  it('returns getOwnAddress() as the own address and getAddress() for display', async () => {
-    const expected = { boardingAddr: 'bc1-boarding', ownAddr: 'ark1own', displayOffchainAddr: 'ark1twin' }
+  it('returns getAddress() for display', async () => {
+    const expected = { boardingAddr: 'bc1-boarding', displayOffchainAddr: 'ark1twin' }
     await expect(getDisplayAddresses(wallet(), { settled: settled() })).resolves.toEqual(expected)
     await expect(getDisplayAddresses(wallet())).resolves.toEqual(expected)
-  })
-
-  it('falls back to getAddress() when the wallet has no getOwnAddress', async () => {
-    const w = { getAddress: vi.fn(async () => 'ark1only'), getBoardingAddress: vi.fn(async () => 'bc1-boarding') }
-    await expect(getDisplayAddresses(w as any, { settled: settled() })).resolves.toEqual({
-      boardingAddr: 'bc1-boarding',
-      ownAddr: 'ark1only',
-      displayOffchainAddr: 'ark1only',
-    })
-    await expect(ownAddress(w as any)).resolves.toBe('ark1only')
   })
 
   it('does not throw on a rejected registration wait', async () => {
     const settledFails = vi.fn().mockRejectedValue(new Error('boom'))
     await expect(getDisplayAddresses(wallet(), { settled: settledFails })).resolves.toMatchObject({
-      ownAddr: 'ark1own',
       displayOffchainAddr: 'ark1twin',
     })
   })
@@ -509,7 +496,7 @@ describe('receive addresses', () => {
       await vi.advanceTimersByTimeAsync(EXECUTOR_SETTLE_TIMEOUT_MS - 1)
       expect(w.getBoardingAddress).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
-      await expect(pending).resolves.toMatchObject({ ownAddr: 'ark1own', displayOffchainAddr: 'ark1twin' })
+      await expect(pending).resolves.toMatchObject({ displayOffchainAddr: 'ark1twin' })
     } finally {
       vi.useRealTimers()
     }
