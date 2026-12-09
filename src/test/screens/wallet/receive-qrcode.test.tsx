@@ -140,11 +140,11 @@ function buildTree(overrides?: RenderOverrides) {
                   <FlowContext.Provider value={flow as any}>
                     <WalletContext.Provider value={wallet as any}>
                       <AssetsContext.Provider value={{ isRegistered: overrides?.isRegistered ?? (() => false) }}>
-                      <LimitsContext.Provider value={{ ...mockLimitsContextValue, ...overrides?.limits }}>
-                        <BackupContext.Provider value={{ backupAndUpdateConfig, backupConfig } as any}>
-                          <ReceiveQRCode />
-                        </BackupContext.Provider>
-                      </LimitsContext.Provider>
+                        <LimitsContext.Provider value={{ ...mockLimitsContextValue, ...overrides?.limits }}>
+                          <BackupContext.Provider value={{ backupAndUpdateConfig, backupConfig } as any}>
+                            <ReceiveQRCode />
+                          </BackupContext.Provider>
+                        </LimitsContext.Provider>
                       </AssetsContext.Provider>
                     </WalletContext.Provider>
                   </FlowContext.Provider>
