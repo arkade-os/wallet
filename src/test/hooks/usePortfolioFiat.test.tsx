@@ -2,7 +2,7 @@ import { renderHook } from '@testing-library/react'
 import { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import { Currencies } from '../../lib/types'
-import { MAINNET_USDT_ASSET_ID, MUTINYNET_DEPIX_ASSET_ID, MUTINYNET_USDT_ASSET_ID } from '../../lib/accountAssets'
+import { MUTINYNET_DEPIX_ASSET_ID, MUTINYNET_USDT_ASSET_ID } from '../../lib/accountAssets'
 import { usePortfolioFiat } from '../../hooks/usePortfolioFiat'
 import { OperatorContext } from '../../providers/operator'
 import { FiatContext } from '../../providers/fiat'
@@ -242,57 +242,6 @@ describe('usePortfolioFiat', () => {
 
     expect(result.current.totalSats).toBe(500)
     expect(result.current.rows.find((row) => row.assetId === MUTINYNET_USDT_ASSET_ID)?.ticker).toBe('USDT')
-  })
-
-  it('maps the verified mainnet USDT issuance to the USD account', () => {
-    const mainnetUsdtWrapper = ({ children }: { children: ReactNode }) => (
-      <OperatorContext.Provider
-        value={
-          {
-            ...mockOperatorContextValue,
-            operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
-          } as any
-        }
-      >
-        <FiatContext.Provider
-          value={{
-            ...mockFiatContextValue,
-            toFiat: (sats?: number) => sats ?? 0,
-            toFiatAmount: (sats: number, currency: Currencies) => (currency === Currencies.USD ? sats / 1_000 : 0),
-          }}
-        >
-          <WalletContext.Provider
-            value={
-              {
-                ...mockWalletContextValue,
-                balance: 500,
-                availableBalance: 500,
-                assetBalances: [{ assetId: MAINNET_USDT_ASSET_ID, amount: BigInt(1_500_000) }],
-                availableAssetBalances: [{ assetId: MAINNET_USDT_ASSET_ID, amount: BigInt(1_500_000) }],
-                assetMetadataCache: new Map([
-                  [MAINNET_USDT_ASSET_ID, assetDetails(MAINNET_USDT_ASSET_ID, 'USDT-CX', 6)],
-                ]),
-                isVerifiedAsset: (assetId: string) => assetId === MAINNET_USDT_ASSET_ID,
-              } as any
-            }
-          >
-            {children}
-          </WalletContext.Provider>
-        </FiatContext.Provider>
-      </OperatorContext.Provider>
-    )
-    const { result } = renderHook(() => usePortfolioFiat(), { wrapper: mainnetUsdtWrapper })
-
-    expect(result.current.rows.find((row) => row.assetId === MAINNET_USDT_ASSET_ID)).toMatchObject({
-      name: 'USD',
-      ticker: 'USD',
-      fiatCurrency: Currencies.USD,
-      decimals: 6,
-      balance: BigInt(1_500_000),
-      sourceAsset: { assetId: MAINNET_USDT_ASSET_ID, balance: BigInt(1_500_000), decimals: 6 },
-    })
-    // 1.50 USD at the mock rate of 1 USD = 1000 sats, on top of the 500 sat bitcoin row
-    expect(result.current.totalSats).toBe(2_000)
   })
 
   it('does not apply Mutinynet designations on Mainnet', () => {

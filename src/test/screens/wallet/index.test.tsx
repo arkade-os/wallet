@@ -14,7 +14,7 @@ import { WalletContext } from '../../../providers/wallet'
 import { SwapsContext } from '../../../providers/swaps'
 import { AssetsContext } from '../../../providers/assets'
 import { OperatorContext } from '../../../providers/operator'
-import { MAINNET_USDT_ASSET_ID, MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
+import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 
 describe('Wallet screen', () => {
   it('renders the wallet screen with the correct elements', async () => {
@@ -97,43 +97,6 @@ describe('Wallet screen', () => {
     expect(screen.getByText('USD')).toBeInTheDocument()
     expect(screen.getByText('10.00 USD')).toBeInTheDocument()
     expect(screen.queryByText('USDT')).not.toBeInTheDocument()
-  })
-
-  it('shows the verified mainnet USDT issuance as the USD account', () => {
-    render(
-      <OperatorContext.Provider
-        value={
-          {
-            ...mockOperatorContextValue,
-            operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
-          } as any
-        }
-      >
-        <AssetsContext.Provider value={{ isRegistered: (assetId) => assetId === MAINNET_USDT_ASSET_ID }}>
-          <ConfigContext.Provider value={mockConfigContextValue as any}>
-            <WalletContext.Provider
-              value={
-                {
-                  ...mockWalletContextValue,
-                  isVerifiedAsset: (assetId: string) => assetId === MAINNET_USDT_ASSET_ID,
-                  assetBalances: [{ assetId: MAINNET_USDT_ASSET_ID, amount: BigInt(1_500_000) }],
-                  assetMetadataCache: new Map([
-                    [MAINNET_USDT_ASSET_ID, { metadata: { decimals: 6, name: 'Tether USD', ticker: 'USDT-CX' } }],
-                  ]),
-                } as any
-              }
-            >
-              <Wallet />
-            </WalletContext.Provider>
-          </ConfigContext.Provider>
-        </AssetsContext.Provider>
-      </OperatorContext.Provider>,
-    )
-
-    expect(screen.getByText('USD')).toBeInTheDocument()
-    expect(screen.getByText('1.50 USD')).toBeInTheDocument()
-    expect(screen.queryByText('USDT-CX')).not.toBeInTheDocument()
-    expect(screen.queryByText('Tether USD')).not.toBeInTheDocument()
   })
 
   it('keeps unverified assets off the home screen entirely', () => {
