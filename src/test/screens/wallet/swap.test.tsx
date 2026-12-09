@@ -215,7 +215,7 @@ describe('Wallet swap flow', () => {
     expect(screen.queryByText('DEPIX')).not.toBeInTheDocument()
   })
 
-  it.each(['source', 'receive'])('lets users reveal unverified assets in the %s picker', async (picker) => {
+  it.each(['source', 'receive'])('lets users reveal unverified market assets in the %s picker', async (picker) => {
     renderSwap({
       flow: picker === 'receive' ? { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() } : {},
       wallet: {
@@ -244,13 +244,16 @@ describe('Wallet swap flow', () => {
     const search = screen.getByPlaceholderText('Search assets')
     fireEvent.change(search, { target: { value: 'marat' } })
     expect(unverifiedAssets()).toHaveLength(0)
+    fireEvent.change(search, { target: { value: 'cache' } })
+    expect(unverifiedAssets()).toHaveLength(0)
+    fireEvent.change(search, { target: { value: '' } })
     fireEvent.click(show)
     const hide = screen.getByRole('button', { name: 'Hide unverified assets' })
     expect(hide).toHaveAttribute('aria-expanded', 'true')
-    expect(unverifiedAssets()).toEqual([screen.getByRole('button', { name: /JP Marat/i })])
+    // Napoleon is a discovered market leg. A holding or a cached name is not.
+    expect(unverifiedAssets()).toEqual([screen.getByRole('button', { name: /Napoleon/i })])
+    expect(screen.queryByRole('button', { name: /JP Marat|Cached token/i })).not.toBeInTheDocument()
 
-    fireEvent.change(search, { target: { value: '' } })
-    expect(unverifiedAssets()).toHaveLength(picker === 'receive' ? 3 : 2)
     fireEvent.click(hide)
     expect(unverifiedAssets()).toHaveLength(0)
     expect(screen.getByRole('button', { name: 'Show unverified assets' })).toHaveAttribute('aria-expanded', 'false')
@@ -812,7 +815,7 @@ describe('Wallet swap flow', () => {
   })
 
   it.each([false, true])(
-    'waits for settled discovery before deciding whether to search (saved route=%s)',
+    'lists a receive asset only once solver discovery has a market for it (saved route=%s)',
     async (supported) => {
       const openSwapQuotes = vi.fn().mockResolvedValue({ id: 'after-discovery', bids: [] })
       const initial = {
@@ -829,9 +832,7 @@ describe('Wallet swap flow', () => {
         swap: initial,
       })
       fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
-      fireEvent.click(screen.getByRole('button', { name: /USD/i }))
-      for (const key of ['1', '0', '0', '0', '0']) fireEvent.click(screen.getByRole('button', { name: key }))
-      fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
+      expect(screen.queryByRole('button', { name: /USD/i })).not.toBeInTheDocument()
       expect(openSwapQuotes).not.toHaveBeenCalled()
       view.rerenderSwap({
         ...initial,
@@ -839,10 +840,16 @@ describe('Wallet swap flow', () => {
         allMarkets: supported ? [btcUsdt] : [],
         discoveryReady: true,
       })
-      if (supported) {
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Use smart routing' })).toBeEnabled())
+      if (!supported) {
+        expect(screen.queryByRole('button', { name: /USD/i })).not.toBeInTheDocument()
         expect(openSwapQuotes).not.toHaveBeenCalled()
-      } else await waitFor(() => expect(openSwapQuotes).toHaveBeenCalledOnce())
+        return
+      }
+      fireEvent.click(screen.getByRole('button', { name: /USD/i }))
+      for (const key of ['1', '0', '0', '0', '0']) fireEvent.click(screen.getByRole('button', { name: key }))
+      fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Use smart routing' })).toBeEnabled())
+      expect(openSwapQuotes).not.toHaveBeenCalled()
     },
   )
 
@@ -906,28 +913,17 @@ describe('Wallet swap flow', () => {
     }
   })
 
-  it('finds open offers for a held token with no known solver market', async () => {
-    const openSwapQuotes = vi.fn().mockResolvedValue({ id: 'unknown-token-auction', bids: [] })
+  it('does not offer a held token solver discovery has no market for', () => {
     renderSwap({
       flow: { swapFromAssetId: MARAT_ID, setSwapFromAssetId: vi.fn() },
       wallet: {
         assetBalances: [{ assetId: MARAT_ID, amount: 10_000n }],
         assetMetadataCache: new Map([[MARAT_ID, { metadata: { name: 'JP Marat', ticker: 'MARAT', decimals: 2 } }]]),
       },
-      swap: { markets: [], allMarkets: [], swapAvailable: true, openSwapQuotes, cancelOpenSwapQuotes: vi.fn() },
+      swap: { markets: [], allMarkets: [], swapAvailable: true },
     })
-    expect(screen.getByText('JP Marat')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Bitcoin/i }))
-    fireEvent.click(screen.getByRole('button', { name: '1' }))
-    expect(openSwapQuotes).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
-    expect(screen.queryByRole('button', { name: 'Use smart routing' })).not.toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Refresh offers' })).toBeEnabled()
-    await waitFor(() =>
-      expect(openSwapQuotes).toHaveBeenCalledWith(MARAT_ID, 'btc', 100n, expect.any(String), undefined),
-    )
-    expect(quoteExchange).not.toHaveBeenCalled()
+    expect(screen.queryByText('JP Marat')).not.toBeInTheDocument()
+    expect(screen.getByText('Bitcoin')).toBeInTheDocument()
   })
 
   it('previews the next solver when the first card disagrees with authoritative source precision', async () => {
@@ -1005,8 +1001,7 @@ describe('Wallet swap flow', () => {
     }
   })
 
-  it('finds offers to receive a cached unheld token without any known markets', async () => {
-    const openSwapQuotes = vi.fn().mockResolvedValue({ id: 'cached-token-auction', bids: [] })
+  it('does not offer a cached token solver discovery has no market for', () => {
     renderSwap({
       config: { currency: Currencies.BTC, unit: Unit.SATS },
       flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },
@@ -1018,20 +1013,14 @@ describe('Wallet swap flow', () => {
           ['not-an-asset', { metadata: { name: 'Bad identifier', ticker: 'BADID', decimals: 2 } }],
         ]),
       },
-      swap: { markets: [], allMarkets: [], swapAvailable: true, openSwapQuotes, cancelOpenSwapQuotes: vi.fn() },
+      swap: { markets: [], allMarkets: [], swapAvailable: true },
     })
     fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    expect(screen.queryByText('USDT')).not.toBeInTheDocument()
+    expect(screen.queryByText('USD')).not.toBeInTheDocument()
     expect(screen.queryByText('Bad precision')).not.toBeInTheDocument()
     expect(screen.queryByText('Bad identifier')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /USD/i }))
-    expect(screen.getByRole('button', { name: 'Switch swap direction' })).toBeDisabled()
-    for (const key of ['1', '0', '0', '0', '0']) fireEvent.click(screen.getByRole('button', { name: key }))
-    fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
-    expect(screen.queryByRole('button', { name: 'Use smart routing' })).not.toBeInTheDocument()
-    await waitFor(() =>
-      expect(openSwapQuotes).toHaveBeenCalledWith('btc', USDT_ID, 10_000n, expect.any(String), undefined),
-    )
-    expect(quoteExchange).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Bitcoin onchain/i })).toBeInTheDocument()
   })
 
   it('does not list cached unheld tokens as sources without a market or balance', () => {
@@ -1051,13 +1040,18 @@ describe('Wallet swap flow', () => {
       discovery_pubkey: 'cd'.repeat(32),
       solver: 'unsupported asset payout',
     }
+    const spot = {
+      ...btcUsdt,
+      pair: 'BTC/MARAT',
+      quote_asset: { id: MARAT_ID, name: 'JP Marat', ticker: 'MARAT', decimals: 2 },
+    }
     renderSwap({
       flow: { swapFromAssetId: MARAT_ID, setSwapFromAssetId: vi.fn() },
       wallet: {
         assetBalances: [{ assetId: MARAT_ID, amount: 10_000n }],
         assetMetadataCache: new Map([[MARAT_ID, { metadata: { name: 'JP Marat', ticker: 'MARAT', decimals: 2 } }]]),
       },
-      swap: { markets: [], allMarkets: [advertised], swapAvailable: true },
+      swap: { markets: [spot], allMarkets: [advertised], swapAvailable: true },
     })
     fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
     expect(screen.queryByRole('button', { name: /Bitcoin onchain/i })).not.toBeInTheDocument()

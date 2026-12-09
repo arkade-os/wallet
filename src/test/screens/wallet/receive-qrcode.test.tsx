@@ -736,12 +736,17 @@ describe('Receive QR Code screen — asset pill', () => {
     expect((await screen.findByTestId('receive-asset-pill')).tagName).toBe('SPAN')
   })
 
-  it('switches to a held asset, dropping the amount and invoice asked for in bitcoin', async () => {
+  it('switches to a held verified asset, dropping the amount and invoice asked for in bitcoin', async () => {
     const setRecvInfo = vi.fn()
     const fixture = tapFixture()
     renderReceiveQrCode({
       flow: { ...fixture.flow, setRecvInfo },
-      wallet: { svcWallet: mockSvcWallet as any, assetBalances: [{ assetId, amount: 5 }] as any, assetMetadataCache },
+      wallet: {
+        svcWallet: mockSvcWallet as any,
+        assetBalances: [{ assetId, amount: 5 }] as any,
+        assetMetadataCache,
+        isVerifiedAsset: (id: string) => id === assetId,
+      },
     })
     await pickAsset(/^Token/)
 
@@ -769,6 +774,46 @@ describe('Receive QR Code screen — asset pill', () => {
 
     await act(async () => rerender(buildTree({ flow: flowFor(other), wallet })))
     await waitFor(async () => expect(await qr()).toContain(`assetid=${other}`))
+  })
+
+  it('keeps an unverified holding out of the picker', async () => {
+    renderReceiveQrCode({
+      ...tapFixture(),
+      wallet: {
+        svcWallet: mockSvcWallet as any,
+        assetBalances: [{ assetId, amount: 5 }] as any,
+        assetMetadataCache,
+        isVerifiedAsset: () => false,
+      },
+    })
+    const pill = await screen.findByTestId('receive-asset-pill')
+    expect(pill.tagName).toBe('SPAN')
+    expect(pill).toHaveTextContent('Bitcoin')
+    expect(pill).not.toHaveTextContent('Token')
+  })
+
+  it('lists the asset it was opened for and leaves other unverified holdings out', async () => {
+    const other = 'cd'.repeat(32)
+    const cache = new Map([
+      ...assetMetadataCache,
+      [other, { metadata: { decimals: 0, ticker: 'OTH', name: 'Other' } }],
+    ]) as any
+    renderReceiveQrCode({
+      flow: { recvInfo: { ...tapFixture().flow!.recvInfo!, assetId } },
+      wallet: {
+        svcWallet: mockSvcWallet as any,
+        assetBalances: [
+          { assetId, amount: 1 },
+          { assetId: other, amount: 5 },
+        ] as any,
+        assetMetadataCache: cache,
+        isVerifiedAsset: () => false,
+      },
+    })
+    fireEvent.click(await screen.findByTestId('receive-asset-pill'))
+    expect(screen.getByRole('radio', { name: /^Token/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Bitcoin/ })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /^Other/ })).not.toBeInTheDocument()
   })
 
   it('lists the asset it was opened for even with no balance, and switches back to Bitcoin', async () => {
