@@ -792,17 +792,40 @@ describe('Receive QR Code screen — asset pill', () => {
     await waitFor(async () => expect(await qr()).toContain(`assetid=${other}`))
   })
 
-  it('offers a verified account asset before the wallet holds any', async () => {
+  it('offers a verified account asset before the wallet holds any, once its decimals are known', async () => {
     const verified = new Set([MUTINYNET_USDT_ASSET_ID, MUTINYNET_DEPIX_ASSET_ID])
+    const assetMetadataCache = new Map([
+      [MUTINYNET_USDT_ASSET_ID, { metadata: { decimals: 8 } }],
+      [MUTINYNET_DEPIX_ASSET_ID, { metadata: { decimals: 8 } }],
+    ]) as any
     renderReceiveQrCode({
       ...tapFixture(),
       network: 'mutinynet',
       isRegistered: (id) => verified.has(id),
-      wallet: { svcWallet: mockSvcWallet as any, isVerifiedAsset: (id: string) => verified.has(id) },
+      wallet: {
+        svcWallet: mockSvcWallet as any,
+        assetMetadataCache,
+        isVerifiedAsset: (id: string) => verified.has(id),
+      },
     })
     fireEvent.click(await screen.findByTestId('receive-asset-pill'))
     expect(screen.getByRole('radio', { name: /^USD/ })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /^BRL/ })).toBeInTheDocument()
+  })
+
+  it('keeps a zero-balance account out of the picker until its decimals arrive', async () => {
+    const getAssetDetails = vi.fn().mockResolvedValue({ metadata: { decimals: 8, ticker: 'USDT', name: 'USDT' } })
+    renderReceiveQrCode({
+      ...tapFixture(),
+      network: 'mutinynet',
+      isRegistered: (id) => id === MUTINYNET_USDT_ASSET_ID,
+      wallet: {
+        svcWallet: { ...mockSvcWallet, assetManager: { getAssetDetails } } as any,
+        isVerifiedAsset: (id: string) => id === MUTINYNET_USDT_ASSET_ID,
+      },
+    })
+    expect((await screen.findByTestId('receive-asset-pill')).tagName).toBe('SPAN')
+    await waitFor(() => expect(getAssetDetails).toHaveBeenCalledWith(MUTINYNET_USDT_ASSET_ID))
   })
 
   it('lists the asset it was opened for and leaves other unverified holdings out', async () => {

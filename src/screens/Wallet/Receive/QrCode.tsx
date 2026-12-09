@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button'
 import Padded from '../../../components/Padded'
 import QrCode from '../../../components/QrCode'
@@ -113,8 +113,15 @@ export default function ReceiveQRCode() {
   const { navigate } = useContext(NavigationContext)
   const { recvInfo, setRecvInfo } = useContext(FlowContext)
   const { notifyPaymentReceived } = useContext(NotificationsContext)
-  const { assetBalances, assetMetadataCache, isVerifiedAsset, svcWallet, executorSettled, executorSettledCount } =
-    useContext(WalletContext)
+  const {
+    assetBalances,
+    assetMetadataCache,
+    isVerifiedAsset,
+    setCacheEntry,
+    svcWallet,
+    executorSettled,
+    executorSettledCount,
+  } = useContext(WalletContext)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { t } = useTranslation()
 
@@ -161,6 +168,26 @@ export default function ReceiveQRCode() {
   }, [copied])
   const [formatsOpen, setFormatsOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
+  // Zero-balance account assets are not in the wallet prefetch. Ask once so they can join the picker.
+  const accountMetadataAsked = useRef(new Set<string>())
+  useEffect(() => {
+    const assets = svcWallet?.assetManager
+    if (!assets) return
+    let stale = false
+    for (const id of designatedAccountAssetIds(operatorInfo.network)) {
+      if (!isVerifiedAsset(id) || assetMetadataCache.has(id) || accountMetadataAsked.current.has(id)) continue
+      accountMetadataAsked.current.add(id)
+      assets.getAssetDetails(id).then(
+        (details) => {
+          if (!stale && details) setCacheEntry(id, details)
+        },
+        (err: unknown) => consoleError(err, `error fetching metadata for ${id}`),
+      )
+    }
+    return () => {
+      stale = true
+    }
+  }, [assetMetadataCache, isVerifiedAsset, operatorInfo.network, setCacheEntry, svcWallet])
 
   const prefersReducedMotion = useReducedMotion()
 
@@ -662,12 +689,13 @@ export default function ReceiveQRCode() {
       ),
     }
   }
-  // Opened from its detail screen, an asset is listed even with no balance. A held one waits for its metadata.
-  // Only a verified holding joins it, plus the network's account assets (USD, BRL) so they can be received at zero.
+  // Opened from its detail screen, an asset is listed even with no balance. A held one waits for its metadata:
+  // without decimals an amount typed here would be read as sats. Account assets (USD, BRL) wait the same way.
+  const known = (id: string) => typeof assetMetadataCache.get(id)?.metadata?.decimals === 'number'
   const held = assetBalances
-    .filter((a) => a.amount > 0 && assetMetadataCache.has(a.assetId) && isVerifiedAsset(a.assetId))
+    .filter((a) => a.amount > 0 && known(a.assetId) && isVerifiedAsset(a.assetId))
     .map((a) => a.assetId)
-  const accounts = designatedAccountAssetIds(operatorInfo.network).filter(isVerifiedAsset)
+  const accounts = designatedAccountAssetIds(operatorInfo.network).filter((id) => isVerifiedAsset(id) && known(id))
   const assetIds = new Set([assetId ?? '', ...held, ...accounts])
   const assetRows = ['', ...[...assetIds].filter(Boolean)].map(assetRow)
   const current = assetRows.find((r) => r.id === (assetId ?? '')) ?? assetRows[0]
