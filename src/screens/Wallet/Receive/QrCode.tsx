@@ -662,14 +662,10 @@ export default function ReceiveQRCode() {
       ),
     }
   }
-  // An asset opened from its detail screen is listed even when the wallet holds none of it yet. A held one waits
-  // for its metadata: without it this screen would read an amount typed for it as sats. Other holdings have to be
-  // verified — a self-reported ticker is not an asset anyone should be asked to receive.
+  // Opened from its detail screen, an asset is listed even with no balance. A held one waits for its metadata,
+  // and only a verified holding joins the list — a self-reported ticker is not a receive option.
   const held = assetBalances
-    .filter(
-      (a) =>
-        a.amount > 0 && assetMetadataCache.has(a.assetId) && (a.assetId === assetId || isVerifiedAsset(a.assetId)),
-    )
+    .filter((a) => a.amount > 0 && assetMetadataCache.has(a.assetId) && isVerifiedAsset(a.assetId))
     .map((a) => a.assetId)
   const assetIds = new Set([assetId ?? '', ...held])
   const assetRows = ['', ...[...assetIds].filter(Boolean)].map(assetRow)

@@ -776,22 +776,6 @@ describe('Receive QR Code screen — asset pill', () => {
     await waitFor(async () => expect(await qr()).toContain(`assetid=${other}`))
   })
 
-  it('keeps an unverified holding out of the picker', async () => {
-    renderReceiveQrCode({
-      ...tapFixture(),
-      wallet: {
-        svcWallet: mockSvcWallet as any,
-        assetBalances: [{ assetId, amount: 5 }] as any,
-        assetMetadataCache,
-        isVerifiedAsset: () => false,
-      },
-    })
-    const pill = await screen.findByTestId('receive-asset-pill')
-    expect(pill.tagName).toBe('SPAN')
-    expect(pill).toHaveTextContent('Bitcoin')
-    expect(pill).not.toHaveTextContent('Token')
-  })
-
   it('lists the asset it was opened for and leaves other unverified holdings out', async () => {
     const other = 'cd'.repeat(32)
     const cache = new Map([

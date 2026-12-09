@@ -116,9 +116,8 @@ export default function WalletSwap() {
 
   const btcUnit = normalizeBitcoinUnit(config.unit)
   const swapAssets = useMemo<SwapAsset[]>(() => {
-    // Solver discovery is the allow-list. A balance or a cached ticker is not
-    // a market, so those assets never become a row. Bitcoin stays even when
-    // no pair names it yet: it is the native asset, not a self-reported token.
+    // Discovery is the allow-list. A balance or a cached name is not a market.
+    // Bitcoin stays: it is the native asset, not a self-reported token.
     const uniqueAssets = new Map<string, { id: string; name: string; ticker: string; decimals: number }>()
     for (const market of markets) {
       for (const leg of [market.base_asset, market.quote_asset]) {
@@ -255,39 +254,18 @@ export default function WalletSwap() {
           },
         ]
       : []
-  // A pair already on screen keeps its asset when discovery drops the market.
-  // The quote in review was made against that asset; the pickers still refuse it.
-  const retainedSelection = (id: string | undefined): SwapAsset | undefined => {
-    if (!id || id === fromAsset.assetId || swapAssets.some((asset) => asset.assetId === id)) return undefined
+  // shortcut: a quote already in review keeps its asset if discovery drops the market. Not offered in the pickers.
+  const retainedSelection = (id: string): SwapAsset | undefined => {
+    if (id === fromAsset.assetId) return
     const row = rows.find((candidate) => (candidate.sourceAsset?.assetId ?? candidate.assetId) === id)
-    const cached = assetMetadataCache.get(id)?.metadata
-    const cachedName = typeof cached?.name === 'string' && cached.name.trim() ? cached.name.trim() : undefined
-    const cachedTicker = typeof cached?.ticker === 'string' && cached.ticker.trim() ? cached.ticker.trim() : undefined
-    const rowDecimals = row?.sourceAsset?.decimals ?? row?.decimals
-    const cachedDecimals = cached?.decimals
-    const decimals = validAssetDecimals(rowDecimals)
-      ? rowDecimals
-      : validAssetDecimals(cachedDecimals)
-        ? cachedDecimals
-        : undefined
-    const designatedCurrency = verifiedDesignatedCurrency(operatorInfo.network, id, isVerifiedAsset)
-    const name = row?.name ?? designatedCurrency ?? cachedName
-    const ticker = row?.ticker ?? designatedCurrency ?? cachedTicker
-    if (!name || !ticker || decimals === undefined) return undefined
+    const meta = assetMetadataCache.get(id)?.metadata
+    const decimals = row?.sourceAsset?.decimals ?? row?.decimals ?? meta?.decimals
+    if (!validAssetDecimals(decimals)) return
+    const name = row?.name ?? (typeof meta?.name === 'string' ? meta.name.trim() : '')
+    const ticker = row?.ticker ?? (typeof meta?.ticker === 'string' ? meta.ticker.trim() : '')
+    if (!name || !ticker) return
     const spendable = availableAssetBalances.find((balance) => balance.assetId === id)
-    return {
-      assetId: id,
-      name,
-      ticker,
-      currency: designatedCurrency,
-      decimals,
-      balance: BigInt(spendable?.amount ?? 0),
-      fiatText: row?.hasFiatPrice
-        ? prettyFiatAmount(row.fiatAmount, config.currency, { bitcoinUnit: config.unit })
-        : undefined,
-      icon: cached?.icon,
-      usdPrice: row ? estimateRowUsdPrice(row, config.currency, fromFiatAmount, toFiat, toFiatAmount) : 0,
-    }
+    return { assetId: id, name, ticker, decimals, balance: BigInt(spendable?.amount ?? 0) }
   }
   const toAsset = toAssetId
     ? ([...swapAssets, ...onchainTargets].find(
