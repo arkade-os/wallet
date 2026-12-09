@@ -39,7 +39,7 @@ import { isMobileBrowser } from '../../../lib/browser'
 import { useReducedMotion } from '../../../hooks/useReducedMotion'
 import { AssetOption, Currencies, Unit } from '../../../lib/types'
 import { EASE_OUT_QUINT } from '../../../lib/animations'
-import { walletAssetPresentationForId } from '../../../lib/accountAssets'
+import { designatedAccountAssetIds, walletAssetPresentationForId } from '../../../lib/accountAssets'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { OperatorContext } from '../../../providers/operator'
@@ -662,12 +662,13 @@ export default function ReceiveQRCode() {
       ),
     }
   }
-  // Opened from its detail screen, an asset is listed even with no balance. A held one waits for its metadata,
-  // and only a verified holding joins the list — a self-reported ticker is not a receive option.
+  // Opened from its detail screen, an asset is listed even with no balance. A held one waits for its metadata.
+  // Only a verified holding joins it, plus the network's account assets (USD, BRL) so they can be received at zero.
   const held = assetBalances
     .filter((a) => a.amount > 0 && assetMetadataCache.has(a.assetId) && isVerifiedAsset(a.assetId))
     .map((a) => a.assetId)
-  const assetIds = new Set([assetId ?? '', ...held])
+  const accounts = designatedAccountAssetIds(operatorInfo.network).filter(isVerifiedAsset)
+  const assetIds = new Set([assetId ?? '', ...held, ...accounts])
   const assetRows = ['', ...[...assetIds].filter(Boolean)].map(assetRow)
   const current = assetRows.find((r) => r.id === (assetId ?? '')) ?? assetRows[0]
   const pill = (

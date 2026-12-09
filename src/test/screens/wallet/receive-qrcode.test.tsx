@@ -13,6 +13,8 @@ import {
   mockSvcWallet,
   mockWalletContextValue,
 } from '../mocks'
+import { MUTINYNET_DEPIX_ASSET_ID, MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
+import { AssetsContext } from '../../../providers/assets'
 import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { NavigationContext } from '../../../providers/navigation'
@@ -93,6 +95,8 @@ type RenderOverrides = {
   fiat?: Partial<typeof mockFiatContextValue>
   limits?: Partial<typeof mockLimitsContextValue>
   language?: Language
+  network?: string
+  isRegistered?: (assetId: string) => boolean
 }
 
 let receivingAddresses = { offchainAddr: '', boardingAddr: '' }
@@ -119,17 +123,29 @@ function buildTree(overrides?: RenderOverrides) {
     >
       <ToastProvider>
         <NavigationContext.Provider value={mockNavigationContextValue}>
-          <OperatorContext.Provider value={mockOperatorContextValue}>
+          <OperatorContext.Provider
+            value={
+              {
+                ...mockOperatorContextValue,
+                operatorInfo: {
+                  ...mockOperatorContextValue.operatorInfo,
+                  network: overrides?.network ?? mockOperatorContextValue.operatorInfo.network,
+                },
+              } as any
+            }
+          >
             <ConfigContext.Provider value={{ ...config, updateConfig } as any}>
               <FiatContext.Provider value={{ ...mockFiatContextValue, ...overrides?.fiat } as any}>
                 <NotificationsContext.Provider value={mockNotificationsContextValue as any}>
                   <FlowContext.Provider value={flow as any}>
                     <WalletContext.Provider value={wallet as any}>
+                      <AssetsContext.Provider value={{ isRegistered: overrides?.isRegistered ?? (() => false) }}>
                       <LimitsContext.Provider value={{ ...mockLimitsContextValue, ...overrides?.limits }}>
                         <BackupContext.Provider value={{ backupAndUpdateConfig, backupConfig } as any}>
                           <ReceiveQRCode />
                         </BackupContext.Provider>
                       </LimitsContext.Provider>
+                      </AssetsContext.Provider>
                     </WalletContext.Provider>
                   </FlowContext.Provider>
                 </NotificationsContext.Provider>
@@ -774,6 +790,19 @@ describe('Receive QR Code screen — asset pill', () => {
 
     await act(async () => rerender(buildTree({ flow: flowFor(other), wallet })))
     await waitFor(async () => expect(await qr()).toContain(`assetid=${other}`))
+  })
+
+  it('offers a verified account asset before the wallet holds any', async () => {
+    const verified = new Set([MUTINYNET_USDT_ASSET_ID, MUTINYNET_DEPIX_ASSET_ID])
+    renderReceiveQrCode({
+      ...tapFixture(),
+      network: 'mutinynet',
+      isRegistered: (id) => verified.has(id),
+      wallet: { svcWallet: mockSvcWallet as any, isVerifiedAsset: (id: string) => verified.has(id) },
+    })
+    fireEvent.click(await screen.findByTestId('receive-asset-pill'))
+    expect(screen.getByRole('radio', { name: /^USD/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^BRL/ })).toBeInTheDocument()
   })
 
   it('lists the asset it was opened for and leaves other unverified holdings out', async () => {
