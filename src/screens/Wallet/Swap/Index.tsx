@@ -1,8 +1,7 @@
 import Decimal from 'decimal.js'
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
-import { fromAtomic, isNetwork, type OfferPlan } from '@arkade-os/solver-discovery'
-import { btcOn, type OpenRfqOffer, type Quote } from '@arkade-os/swap'
-import type { NetworkName } from '@arkade-os/sdk'
+import { fromAtomic, isNetwork, isRfqMarket, type OfferPlan } from '@arkade-os/solver-discovery'
+import type { OpenRfqOffer, Quote } from '@arkade-os/swap'
 import { useSolverQuote } from '../../../hooks/useSolverQuote'
 import { type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import AssetAvatar from '../../../components/AssetAvatar'
@@ -120,6 +119,8 @@ export default function WalletSwap() {
     // Bitcoin stays: it is the native asset, not a self-reported token.
     const uniqueAssets = new Map<string, { id: string; name: string; ticker: string; decimals: number }>()
     for (const market of markets) {
+      // Lightning and onchain are send/receive corridors, not composable swaps.
+      if (isRfqMarket(market)) continue
       for (const leg of [market.base_asset, market.quote_asset]) {
         const id = marketLegId(leg)
         if (id !== BTC_ASSET_ID && !uniqueAssets.has(id)) uniqueAssets.set(id, { ...leg, id })
@@ -239,21 +240,6 @@ export default function WalletSwap() {
     firstPositiveBalanceAsset(swapAssets) ??
     swapAssets[0] ??
     emptySwapAsset
-  const onchainId = btcOn('bitcoin', operatorInfo.network as NetworkName)
-  const onchainTargets: SwapAsset[] =
-    fromAsset.assetId === BTC_ASSET_ID
-      ? [
-          {
-            assetId: onchainId,
-            name: t('swap.bitcoinOnchain'),
-            ticker: btcUnit === Unit.BTC ? 'BTC' : btcUnit,
-            decimals: btcUnit === Unit.BTC ? 8 : 0,
-            balance: 0n,
-            external: true,
-            networkLabel: operatorInfo.network === 'bitcoin' ? t('swap.bitcoinMainnet') : operatorInfo.network,
-          },
-        ]
-      : []
   // shortcut: a quote already in review keeps its asset if discovery drops the market. Not offered in the pickers.
   const retainedSelection = (id: string): SwapAsset | undefined => {
     if (id === fromAsset.assetId) return
@@ -268,9 +254,8 @@ export default function WalletSwap() {
     return { assetId: id, name, ticker, decimals, balance: BigInt(spendable?.amount ?? 0) }
   }
   const toAsset = toAssetId
-    ? ([...swapAssets, ...onchainTargets].find(
-        (asset) => asset.assetId === toAssetId && asset.assetId !== fromAsset.assetId,
-      ) ?? retainedSelection(toAssetId))
+    ? (swapAssets.find((asset) => asset.assetId === toAssetId && asset.assetId !== fromAsset.assetId) ??
+      retainedSelection(toAssetId))
     : undefined
   const destinationValid = useMemo(() => {
     if (!toAsset?.external) return true
@@ -773,7 +758,7 @@ export default function WalletSwap() {
     }
   }
 
-  const receiveAssets = [...swapAssets.filter((asset) => asset.assetId !== fromAsset.assetId), ...onchainTargets]
+  const receiveAssets = swapAssets.filter((asset) => asset.assetId !== fromAsset.assetId)
 
   return (
     <>
