@@ -919,7 +919,6 @@ describe('Receive QR Code screen — Executor addresses', () => {
     ({
       ...mockSvcWallet,
       getAddress: async () => TWIN,
-      getOwnAddress: async () => OWN,
       getBoardingAddress: boarding,
     }) as any
   const copied = async () => {

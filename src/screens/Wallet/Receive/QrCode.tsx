@@ -147,12 +147,11 @@ export default function ReceiveQRCode() {
 
   const [sharing, setSharing] = useState(false)
   const [addressesLoaded, setAddressesLoaded] = useState(false)
-  // `offchainAddr` is the wallet's own Ark address, which the LNURL receiver binds. `displayAddr` is `getAddress()`, what
-  // Receive shows: the Executor renewal contract on any wallet with renewal registered, else the same address.
+  // `offchainAddr` is `getAddress()`, which Receive shows and the LNURL receiver binds: the Executor renewal contract on
+  // any wallet with renewal registered, else the wallet's own address.
   const [addresses, setAddresses] = useState<{
     wallet: typeof svcWallet
     offchainAddr: string
-    displayAddr: string
     boardingAddr: string
     settledCount: number
   }>()
@@ -191,21 +190,20 @@ export default function ReceiveQRCode() {
   // the wallet's own boarding address, which the Executor does not watch. The read waits (bounded) for it.
   useEffect(() => {
     if (!svcWallet) return
-    const current = ownAddresses?.displayAddr === offchainAddr && ownAddresses?.boardingAddr === boardingAddr
+    const current = ownAddresses?.offchainAddr === offchainAddr && ownAddresses?.boardingAddr === boardingAddr
     // An Executor settle since the last read: read again in place, keeping the QR up.
     const settleOnly = current && ownAddresses?.settledCount !== executorSettledCount
     if (current && !settleOnly) return
     let stale = false
     if (!settleOnly) setAddressesLoaded(false)
     getDisplayAddresses(svcWallet, { settled: executorSettled })
-      .then(({ ownAddr, displayOffchainAddr, boardingAddr }) => {
+      .then(({ displayOffchainAddr, boardingAddr }) => {
         if (stale) return
         if (!displayOffchainAddr) throw 'Unable to get offchain address'
         if (!boardingAddr) throw 'Unable to get boarding address'
         setAddresses({
           wallet: svcWallet,
-          offchainAddr: ownAddr,
-          displayAddr: displayOffchainAddr,
+          offchainAddr: displayOffchainAddr,
           boardingAddr,
           settledCount: executorSettledCount,
         })
@@ -230,7 +228,7 @@ export default function ReceiveQRCode() {
   const lnurlRail = useLnurlRail({
     enabled: lnurlConfigured && !isAssetReceive,
     identity: svcWallet?.identity,
-    // The wallet's own address, never the Executor twin `getAddress()` answers: the bound arkadeAddress must not change
+    // `getAddress()`: when it changes, the rail's refresh rebinds the handle to the new address
     arkadeAddress: ownAddresses?.offchainAddr,
     boardingAddress: ownAddresses?.boardingAddr,
     primary: config.lnurlPrimary,

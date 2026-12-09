@@ -12,7 +12,8 @@ const RELAY = 'ws://localhost:7777'
 const UNREACHABLE_RELAY = 'wss://localhost:65534/'
 /** On-curve and nobody's: an off-curve key fails at decompression, before any relay is dialled. */
 const SOLVER = '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
-const RECIPIENT = 'bcrt1qv9zftxjdep9x3sq85aguvd3d4n7dj4ytnf4ez7'
+/** Taproot: the swap SDK refuses a non-P2TR payout before dialling any relay. */
+const RECIPIENT = 'bcrt1pq6gt72nxevsxk5fwl3h2sx56jeah6qfzh98mksxyakkg5l0q65gsa27khh'
 const FUNDED = 5000
 const SENT = 2000
 const FEE = 200

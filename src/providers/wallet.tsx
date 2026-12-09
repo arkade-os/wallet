@@ -32,14 +32,7 @@ import {
   type TransactionActivityMetadata,
 } from '../lib/storage'
 import { NavigationContext, Pages } from './navigation'
-import {
-  canOpenWithCachedOperator,
-  getBalance,
-  getUnrolledVtxos,
-  getVtxos,
-  ownAddress,
-  settleVtxos,
-} from '../lib/operator'
+import { canOpenWithCachedOperator, getBalance, getUnrolledVtxos, getVtxos, settleVtxos } from '../lib/operator'
 import { decodeArkAddress } from '../lib/address'
 import { resolveExits, subtractExitedAssets, type ExitRecord } from '../lib/exitHistory'
 import { OperatorContext } from './operator'
@@ -71,7 +64,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { ConfigContext } from './config'
 import {
   defaultPassword,
-  getEmulatorPubkeyOverrideForNetwork,
+  getExecutorEmulatorPubkeyOverrideForNetwork,
   getExecutorParams,
   getExecutorUrlForNetwork,
   isMainnet,
@@ -923,7 +916,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       svcWallet.activity.use(
         swapRecordResolver(undefined, async (script) => {
           if (operatorUnreachable.current) return []
-          const reader = await svcWallet.getArkadeReader()
+          const reader = await svcWallet.getOutputIndexer()
           const { vtxos } = await reader.getVtxos({ scripts: [script] })
           return vtxos
         }),
@@ -964,6 +957,39 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
       // Safe on every unlock: watches are keyed by txid and the confirmation queue ignores a key it already holds.
       resumeLnurlConfirmations()
+      // Receives that completed while the wallet was closed are the ones it can
+      // never witness first-hand, so pull them once the wallet is usable.
+      // Deliberately not awaited: an unreachable lnurl-server must cost the
+      // activity view its attribution, never the wallet its startup.
+      let lnurlSyncTail = Promise.resolve(0)
+      const syncLnurl = (isCurrentSession: () => boolean = () => !signal.aborted) => {
+        const next = lnurlSyncTail
+          .catch(() => 0)
+          .then(async () => {
+            if (!isCurrentSession()) return 0
+            const arkadeAddress = await svcWallet.getAddress()
+            if (!isCurrentSession()) return 0
+            const boardingAddress = await svcWallet.getBoardingAddress().catch(() => undefined)
+            if (!isCurrentSession()) return 0
+            const { synced, failures } = await syncLnurlActivity(identity, arkadeAddress, { boardingAddress, signal })
+            if (failures.length) consoleError(failures, 'lnurl activity sync failed')
+            return synced
+          })
+        lnurlSyncTail = next
+        return next
+      }
+      const reloadAfterSync = () => {
+        if (!signal.aborted) reloadWallet(svcWallet).catch(consoleError)
+      }
+      const refreshLnurlActivity = (isCurrentSession?: () => boolean) => {
+        syncLnurl(isCurrentSession)
+          .then((synced) => {
+            if (synced > 0) reloadAfterSync()
+          })
+          .catch((error) => {
+            consoleError(error, 'lnurl activity sync failed')
+          })
+      }
       // Idempotent on the Executor. Not awaited: an unreachable Executor leaves the wallet's own boarding address,
       // and the wallet renews its coins itself. The session lets Receive wait (bounded) for the outcome, because the
       // SDK answers `getBoardingAddress()` with the wallet's own address until the watch is registered.
@@ -983,13 +1009,16 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           if (!isCurrent()) return
           if (!executor) return settle(noExecutorSettlement)
           const params = getExecutorParams(network)
-          // the emulator key swaps already trust; undefined keeps the SDK's pinned one
-          const options = { emulatorPubkey: getEmulatorPubkeyOverrideForNetwork(network) }
+          // With an emulator key, registers the contract that standalone emulator co-signs. Without one
+          // (mutinynet), the SDK registers the operator-only templates, which need executor 0.0.7 and arkd 0.9.27.
+          const options = { emulatorPubkey: getExecutorEmulatorPubkeyOverrideForNetwork(network) }
           let failed = false
+          let registered = false
           // Boarding first: renewal also covers every key that holds a live boarding watch. Each failure
           // is its own, so a refused renewal neither hides a registered boarding nor skips its reload.
           try {
             await executor.registerBoarding(params, options)
+            registered = true
             if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
           } catch (err) {
             failed = true
@@ -999,10 +1028,25 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           if (!isCurrent()) return
           try {
             await executor.registerRenewal(params, options)
-            if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
+            registered = true
+            if (isCurrent()) {
+              reloadWallet(svcWallet).catch(consoleError)
+              refreshLnurlActivity(isCurrent)
+            }
           } catch (err) {
             failed = true
             consoleError(err, 'Executor renewal registration failed')
+          }
+          // The SDK's restore() finds delegated coins only through the watches the wallet holds, and a wallet
+          // restored from its seed had none when it ran above: scan again, for rotated HD keys and the other
+          // contract of the same params. Before settling, so Receive does not show an address this moves past.
+          if (restoring && registered && isCurrent()) {
+            try {
+              await svcWallet.restore()
+              if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
+            } catch (err) {
+              consoleError(err, 'Error scanning for delegated coins on restore')
+            }
           }
           settle({ status: failed ? 'failure' : 'success' })
         })().catch((err) => {
@@ -1010,37 +1054,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           settle({ status: 'failure' })
         })
       }
-      // Receives that completed while the wallet was closed are the ones it can
-      // never witness first-hand, so pull them once the wallet is usable.
-      // Deliberately not awaited: an unreachable lnurl-server must cost the
-      // activity view its attribution, never the wallet its startup.
-      let lnurlSyncTail = Promise.resolve(0)
-      const syncLnurl = () => {
-        const next = lnurlSyncTail
-          .catch(() => 0)
-          .then(async () => {
-            if (signal.aborted) return 0
-            const arkadeAddress = await ownAddress(svcWallet)
-            if (signal.aborted) return 0
-            const boardingAddress = await svcWallet.getBoardingAddress().catch(() => undefined)
-            if (signal.aborted) return 0
-            const { synced, failures } = await syncLnurlActivity(identity, arkadeAddress, { boardingAddress, signal })
-            if (failures.length) consoleError(failures, 'lnurl activity sync failed')
-            return synced
-          })
-        lnurlSyncTail = next
-        return next
-      }
-      const reloadAfterSync = () => {
-        if (!signal.aborted) reloadWallet(svcWallet).catch(consoleError)
-      }
-      syncLnurl()
-        .then((synced) => {
-          if (synced > 0) reloadAfterSync()
-        })
-        .catch((error) => {
-          consoleError(error, 'lnurl activity sync failed')
-        })
+      refreshLnurlActivity()
 
       // Cancel any pending reload from a previous wallet instance
       clearTimeout(reloadTimerRef.current)
