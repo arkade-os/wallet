@@ -3,6 +3,7 @@ import {
   accountChartColorToken,
   designatedAccountCurrency,
   MAINNET_DEPIX_ASSET_ID,
+  MAINNET_USDT_ASSET_ID,
   MUTINYNET_DEPIX_ASSET_ID,
   MUTINYNET_USDT_ASSET_ID,
   walletAccountTicker,
@@ -45,6 +46,11 @@ describe('wallet account asset presentation', () => {
     expect(designatedAccountCurrency('mutinynet', MAINNET_DEPIX_ASSET_ID)).toBeUndefined()
   })
 
+  it('designates the official mainnet USDT as the USD account asset', () => {
+    expect(designatedAccountCurrency('bitcoin', MAINNET_USDT_ASSET_ID)).toBe('USD')
+    expect(designatedAccountCurrency('mutinynet', MAINNET_USDT_ASSET_ID)).toBeUndefined()
+  })
+
   it('keeps issuer metadata when no explicit account designation is supplied', () => {
     expect(
       walletAssetPresentation({
@@ -81,6 +87,20 @@ describe('wallet account asset presentation', () => {
     expect(walletAssetPresentationForId('mutinynet', MUTINYNET_DEPIX_ASSET_ID, () => true, spoofFree)).toEqual({
       name: 'BRL',
       ticker: 'BRL',
+      icon: undefined,
+    })
+  })
+
+  it('shows registered mainnet USDT-CX as the USD account and leaves an unregistered copy alone', () => {
+    const tether = { name: 'Tether USD', ticker: 'USDT-CX' }
+    expect(walletAssetPresentationForId('bitcoin', MAINNET_USDT_ASSET_ID, () => true, tether)).toEqual({
+      name: 'USD',
+      ticker: 'USD',
+      icon: undefined,
+    })
+    expect(walletAssetPresentationForId('bitcoin', MAINNET_USDT_ASSET_ID, () => false, tether)).toEqual({
+      name: 'Tether USD',
+      ticker: 'USDT-CX',
       icon: undefined,
     })
   })
