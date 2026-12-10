@@ -1,5 +1,5 @@
 # build stage
-FROM golang:1.25.5-alpine AS builder
+FROM golang:1.25.5-alpine3.23 AS builder
 
 # Install build dependencies for CGO (required by nak's lmdb dependency)
 RUN apk add --no-cache gcc musl-dev
@@ -13,7 +13,7 @@ RUN for attempt in 1 2 3 4 5; do \
     done; exit 1
 
 # runtime stage
-FROM alpine:latest
+FROM alpine:3.23
 
 # install ca-certificates for https requests (needed for relay connections)
 RUN apk --no-cache add ca-certificates
