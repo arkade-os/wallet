@@ -828,6 +828,56 @@ describe('Receive QR Code screen — asset pill', () => {
     await waitFor(() => expect(getAssetDetails).toHaveBeenCalledWith(MUTINYNET_USDT_ASSET_ID))
   })
 
+  it('shows USD after BRL metadata re-renders the wallet while USD is still in flight', async () => {
+    let resolveBrl: (details: { metadata: { decimals: number } }) => void = () => {}
+    let resolveUsd: (details: { metadata: { decimals: number } }) => void = () => {}
+    const brl = new Promise<{ metadata: { decimals: number } }>((resolve) => {
+      resolveBrl = resolve
+    })
+    const usd = new Promise<{ metadata: { decimals: number } }>((resolve) => {
+      resolveUsd = resolve
+    })
+    const getAssetDetails = vi.fn((id: string) => (id === MUTINYNET_DEPIX_ASSET_ID ? brl : usd))
+    const cache = new Map<string, { metadata: { decimals: number } }>()
+    const verified = new Set([MUTINYNET_USDT_ASSET_ID, MUTINYNET_DEPIX_ASSET_ID])
+    const svcWallet = { ...mockSvcWallet, assetManager: { getAssetDetails } }
+    function Harness() {
+      const [revision, setRevision] = useState(0)
+      return (
+        <div data-revision={revision}>
+          {buildTree({
+            ...tapFixture(),
+            network: 'mutinynet',
+            isRegistered: (id) => verified.has(id),
+            wallet: {
+              svcWallet: svcWallet as any,
+              assetMetadataCache: cache as any,
+              isVerifiedAsset: (id: string) => verified.has(id),
+              setCacheEntry: (id: string, details: { metadata: { decimals: number } }) => {
+                cache.set(id, details)
+                setRevision((n) => n + 1)
+                return details as any
+              },
+            },
+          })}
+        </div>
+      )
+    }
+    render(<Harness />)
+    await waitFor(() => expect(getAssetDetails).toHaveBeenCalledWith(MUTINYNET_USDT_ASSET_ID))
+    await act(async () => {
+      resolveBrl({ metadata: { decimals: 8 } })
+    })
+    fireEvent.click(await screen.findByTestId('receive-asset-pill'))
+    expect(screen.getByRole('radio', { name: /^BRL/ })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /^USD/ })).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveUsd({ metadata: { decimals: 8 } })
+    })
+    expect(screen.getByRole('radio', { name: /^USD/ })).toBeInTheDocument()
+  })
+
   it('lists the asset it was opened for and leaves other unverified holdings out', async () => {
     const other = 'cd'.repeat(32)
     const cache = new Map([
