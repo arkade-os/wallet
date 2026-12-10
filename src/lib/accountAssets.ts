@@ -67,6 +67,11 @@ export function designatedAccountCurrency(network: string | undefined, assetId: 
   return network ? DESIGNATED_ACCOUNT_ASSETS[network]?.[assetId] : undefined
 }
 
+/** Account assets for this network. Receivable even with a zero balance. */
+export function designatedAccountAssetIds(network: string | undefined): string[] {
+  return Object.keys(network ? (DESIGNATED_ACCOUNT_ASSETS[network] ?? {}) : {})
+}
+
 /** A designated currency only applies once its asset id is verified —
  * otherwise anyone could mint a lookalike asset and claim the currency. */
 export function verifiedDesignatedCurrency(

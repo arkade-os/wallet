@@ -155,7 +155,7 @@ export const mockWalletContextValue = {
   ungroupedTxs: [mockTxInfo],
   vtxos: { spendable: [], spent: [] },
   iconApprovalManager: new AssetIconApprovalManager(),
-  isVerifiedAsset: () => false,
+  isVerifiedAsset: (() => false) as (assetId: string) => boolean,
   dataReady: false,
   executorSettled: () => Promise.resolve({ status: 'no-executor' as const }),
   executorSettledCount: 0,
