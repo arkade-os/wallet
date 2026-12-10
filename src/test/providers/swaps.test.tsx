@@ -1025,8 +1025,24 @@ describe('SwapsProvider', () => {
     expect(localStorage.length).toBe(0)
   })
 
+  it('releases a journal whose swap record was never written', async () => {
+    storeAssetPayment('test-sender-regtest', 'regtest', {
+      quoteId: 'original',
+      arkAddress: 'recipient',
+      assetId: ASSET_ID,
+      amount: '500',
+      payAmountSats: '1000',
+    })
+    mocks.getSwapRecord.mockResolvedValue(undefined)
+    await renderReady({}, <PaymentCheck />)
+    fireEvent.click(screen.getByText('check'))
+    await screen.findByText('The payment was not sent. Please try again.')
+    expect(localStorage.length).toBe(0)
+    expect(mocks.accept).not.toHaveBeenCalled()
+    expect(mocks.quote).not.toHaveBeenCalled()
+  })
+
   it.each([
-    ['missing record', undefined],
     ['wrong record', unsentRecord({ id: 'other' })],
     ['wrong family', unsentRecord({ family: 'rfq', state: 'failed' })],
     ['cancelled without proof', unsentRecord({ fundingNotSubmitted: undefined })],

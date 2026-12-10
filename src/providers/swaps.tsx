@@ -1182,7 +1182,11 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     const swap = (await client.swaps()).find((swap) => swap.id === assetSwapIdOf('offer', pending.quoteId))
     if (!swap?.fundingTxid) {
       const record = await assetSwapRepository.getSwapRecord(pending.quoteId)
-      if (record?.id === pending.quoteId && record.family === 'offer' && fundingWasNotSubmitted(record)) {
+      // None means a crash before accept wrote it, so nothing was sent (see refusedBeforeRecord).
+      if (
+        record === undefined ||
+        (record.id === pending.quoteId && record.family === 'offer' && fundingWasNotSubmitted(record))
+      ) {
         clearAssetPayment(sender, operatorInfo.network, pending.quoteId)
         throw new Error('The payment was not sent. Please try again.')
       }
