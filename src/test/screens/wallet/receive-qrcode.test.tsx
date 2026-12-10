@@ -13,6 +13,8 @@ import {
   mockSvcWallet,
   mockWalletContextValue,
 } from '../mocks'
+import { MUTINYNET_DEPIX_ASSET_ID, MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
+import { AssetsContext } from '../../../providers/assets'
 import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { NavigationContext } from '../../../providers/navigation'
@@ -93,6 +95,8 @@ type RenderOverrides = {
   fiat?: Partial<typeof mockFiatContextValue>
   limits?: Partial<typeof mockLimitsContextValue>
   language?: Language
+  network?: string
+  isRegistered?: (assetId: string) => boolean
 }
 
 let receivingAddresses = { offchainAddr: '', boardingAddr: '' }
@@ -119,17 +123,29 @@ function buildTree(overrides?: RenderOverrides) {
     >
       <ToastProvider>
         <NavigationContext.Provider value={mockNavigationContextValue}>
-          <OperatorContext.Provider value={mockOperatorContextValue}>
+          <OperatorContext.Provider
+            value={
+              {
+                ...mockOperatorContextValue,
+                operatorInfo: {
+                  ...mockOperatorContextValue.operatorInfo,
+                  network: overrides?.network ?? mockOperatorContextValue.operatorInfo.network,
+                },
+              } as any
+            }
+          >
             <ConfigContext.Provider value={{ ...config, updateConfig } as any}>
               <FiatContext.Provider value={{ ...mockFiatContextValue, ...overrides?.fiat } as any}>
                 <NotificationsContext.Provider value={mockNotificationsContextValue as any}>
                   <FlowContext.Provider value={flow as any}>
                     <WalletContext.Provider value={wallet as any}>
-                      <LimitsContext.Provider value={{ ...mockLimitsContextValue, ...overrides?.limits }}>
-                        <BackupContext.Provider value={{ backupAndUpdateConfig, backupConfig } as any}>
-                          <ReceiveQRCode />
-                        </BackupContext.Provider>
-                      </LimitsContext.Provider>
+                      <AssetsContext.Provider value={{ isRegistered: overrides?.isRegistered ?? (() => false) }}>
+                        <LimitsContext.Provider value={{ ...mockLimitsContextValue, ...overrides?.limits }}>
+                          <BackupContext.Provider value={{ backupAndUpdateConfig, backupConfig } as any}>
+                            <ReceiveQRCode />
+                          </BackupContext.Provider>
+                        </LimitsContext.Provider>
+                      </AssetsContext.Provider>
                     </WalletContext.Provider>
                   </FlowContext.Provider>
                 </NotificationsContext.Provider>
@@ -736,12 +752,17 @@ describe('Receive QR Code screen — asset pill', () => {
     expect((await screen.findByTestId('receive-asset-pill')).tagName).toBe('SPAN')
   })
 
-  it('switches to a held asset, dropping the amount and invoice asked for in bitcoin', async () => {
+  it('switches to a held verified asset, dropping the amount and invoice asked for in bitcoin', async () => {
     const setRecvInfo = vi.fn()
     const fixture = tapFixture()
     renderReceiveQrCode({
       flow: { ...fixture.flow, setRecvInfo },
-      wallet: { svcWallet: mockSvcWallet as any, assetBalances: [{ assetId, amount: 5 }] as any, assetMetadataCache },
+      wallet: {
+        svcWallet: mockSvcWallet as any,
+        assetBalances: [{ assetId, amount: 5 }] as any,
+        assetMetadataCache,
+        isVerifiedAsset: (id: string) => id === assetId,
+      },
     })
     await pickAsset(/^Token/)
 
@@ -769,6 +790,66 @@ describe('Receive QR Code screen — asset pill', () => {
 
     await act(async () => rerender(buildTree({ flow: flowFor(other), wallet })))
     await waitFor(async () => expect(await qr()).toContain(`assetid=${other}`))
+  })
+
+  it('offers a verified account asset before the wallet holds any, once its decimals are known', async () => {
+    const verified = new Set([MUTINYNET_USDT_ASSET_ID, MUTINYNET_DEPIX_ASSET_ID])
+    const assetMetadataCache = new Map([
+      [MUTINYNET_USDT_ASSET_ID, { metadata: { decimals: 8 } }],
+      [MUTINYNET_DEPIX_ASSET_ID, { metadata: { decimals: 8 } }],
+    ]) as any
+    renderReceiveQrCode({
+      ...tapFixture(),
+      network: 'mutinynet',
+      isRegistered: (id) => verified.has(id),
+      wallet: {
+        svcWallet: mockSvcWallet as any,
+        assetMetadataCache,
+        isVerifiedAsset: (id: string) => verified.has(id),
+      },
+    })
+    fireEvent.click(await screen.findByTestId('receive-asset-pill'))
+    expect(screen.getByRole('radio', { name: /^USD/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^BRL/ })).toBeInTheDocument()
+  })
+
+  it('keeps a zero-balance account out of the picker until its decimals arrive', async () => {
+    const getAssetDetails = vi.fn().mockResolvedValue({ metadata: { decimals: 8, ticker: 'USDT', name: 'USDT' } })
+    renderReceiveQrCode({
+      ...tapFixture(),
+      network: 'mutinynet',
+      isRegistered: (id) => id === MUTINYNET_USDT_ASSET_ID,
+      wallet: {
+        svcWallet: { ...mockSvcWallet, assetManager: { getAssetDetails } } as any,
+        isVerifiedAsset: (id: string) => id === MUTINYNET_USDT_ASSET_ID,
+      },
+    })
+    expect((await screen.findByTestId('receive-asset-pill')).tagName).toBe('SPAN')
+    await waitFor(() => expect(getAssetDetails).toHaveBeenCalledWith(MUTINYNET_USDT_ASSET_ID))
+  })
+
+  it('lists the asset it was opened for and leaves other unverified holdings out', async () => {
+    const other = 'cd'.repeat(32)
+    const cache = new Map([
+      ...assetMetadataCache,
+      [other, { metadata: { decimals: 0, ticker: 'OTH', name: 'Other' } }],
+    ]) as any
+    renderReceiveQrCode({
+      flow: { recvInfo: { ...tapFixture().flow!.recvInfo!, assetId } },
+      wallet: {
+        svcWallet: mockSvcWallet as any,
+        assetBalances: [
+          { assetId, amount: 1 },
+          { assetId: other, amount: 5 },
+        ] as any,
+        assetMetadataCache: cache,
+        isVerifiedAsset: () => false,
+      },
+    })
+    fireEvent.click(await screen.findByTestId('receive-asset-pill'))
+    expect(screen.getByRole('radio', { name: /^Token/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Bitcoin/ })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /^Other/ })).not.toBeInTheDocument()
   })
 
   it('lists the asset it was opened for even with no balance, and switches back to Bitcoin', async () => {

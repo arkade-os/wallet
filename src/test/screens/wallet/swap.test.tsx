@@ -215,7 +215,7 @@ describe('Wallet swap flow', () => {
     expect(screen.queryByText('DEPIX')).not.toBeInTheDocument()
   })
 
-  it.each(['source', 'receive'])('lets users reveal unverified assets in the %s picker', async (picker) => {
+  it.each(['source', 'receive'])('lets users reveal unverified market assets in the %s picker', async (picker) => {
     renderSwap({
       flow: picker === 'receive' ? { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() } : {},
       wallet: {
@@ -231,7 +231,7 @@ describe('Wallet swap flow', () => {
 
     if (picker === 'receive') {
       await userEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
-      expect(screen.getByRole('button', { name: /Bitcoin onchain/i })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Bitcoin onchain/i })).not.toBeInTheDocument()
     } else {
       expect(screen.getByRole('button', { name: /Bitcoin/i })).toBeInTheDocument()
     }
@@ -244,13 +244,16 @@ describe('Wallet swap flow', () => {
     const search = screen.getByPlaceholderText('Search assets')
     fireEvent.change(search, { target: { value: 'marat' } })
     expect(unverifiedAssets()).toHaveLength(0)
+    fireEvent.change(search, { target: { value: 'cache' } })
+    expect(unverifiedAssets()).toHaveLength(0)
+    fireEvent.change(search, { target: { value: '' } })
     fireEvent.click(show)
     const hide = screen.getByRole('button', { name: 'Hide unverified assets' })
     expect(hide).toHaveAttribute('aria-expanded', 'true')
-    expect(unverifiedAssets()).toEqual([screen.getByRole('button', { name: /JP Marat/i })])
+    // Napoleon is a discovered market leg. A holding or a cached name is not.
+    expect(unverifiedAssets()).toEqual([screen.getByRole('button', { name: /Napoleon/i })])
+    expect(screen.queryByRole('button', { name: /JP Marat|Cached token/i })).not.toBeInTheDocument()
 
-    fireEvent.change(search, { target: { value: '' } })
-    expect(unverifiedAssets()).toHaveLength(picker === 'receive' ? 3 : 2)
     fireEvent.click(hide)
     expect(unverifiedAssets()).toHaveLength(0)
     expect(screen.getByRole('button', { name: 'Show unverified assets' })).toHaveAttribute('aria-expanded', 'false')
@@ -812,7 +815,7 @@ describe('Wallet swap flow', () => {
   })
 
   it.each([false, true])(
-    'waits for settled discovery before deciding whether to search (saved route=%s)',
+    'lists a receive asset only once solver discovery has a market for it (saved route=%s)',
     async (supported) => {
       const openSwapQuotes = vi.fn().mockResolvedValue({ id: 'after-discovery', bids: [] })
       const initial = {
@@ -829,9 +832,7 @@ describe('Wallet swap flow', () => {
         swap: initial,
       })
       fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
-      fireEvent.click(screen.getByRole('button', { name: /USD/i }))
-      for (const key of ['1', '0', '0', '0', '0']) fireEvent.click(screen.getByRole('button', { name: key }))
-      fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
+      expect(screen.queryByRole('button', { name: /USD/i })).not.toBeInTheDocument()
       expect(openSwapQuotes).not.toHaveBeenCalled()
       view.rerenderSwap({
         ...initial,
@@ -839,10 +840,16 @@ describe('Wallet swap flow', () => {
         allMarkets: supported ? [btcUsdt] : [],
         discoveryReady: true,
       })
-      if (supported) {
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Use smart routing' })).toBeEnabled())
+      if (!supported) {
+        expect(screen.queryByRole('button', { name: /USD/i })).not.toBeInTheDocument()
         expect(openSwapQuotes).not.toHaveBeenCalled()
-      } else await waitFor(() => expect(openSwapQuotes).toHaveBeenCalledOnce())
+        return
+      }
+      fireEvent.click(screen.getByRole('button', { name: /USD/i }))
+      for (const key of ['1', '0', '0', '0', '0']) fireEvent.click(screen.getByRole('button', { name: key }))
+      fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Use smart routing' })).toBeEnabled())
+      expect(openSwapQuotes).not.toHaveBeenCalled()
     },
   )
 
@@ -906,28 +913,17 @@ describe('Wallet swap flow', () => {
     }
   })
 
-  it('finds open offers for a held token with no known solver market', async () => {
-    const openSwapQuotes = vi.fn().mockResolvedValue({ id: 'unknown-token-auction', bids: [] })
+  it('does not offer a held token solver discovery has no market for', () => {
     renderSwap({
       flow: { swapFromAssetId: MARAT_ID, setSwapFromAssetId: vi.fn() },
       wallet: {
         assetBalances: [{ assetId: MARAT_ID, amount: 10_000n }],
         assetMetadataCache: new Map([[MARAT_ID, { metadata: { name: 'JP Marat', ticker: 'MARAT', decimals: 2 } }]]),
       },
-      swap: { markets: [], allMarkets: [], swapAvailable: true, openSwapQuotes, cancelOpenSwapQuotes: vi.fn() },
+      swap: { markets: [], allMarkets: [], swapAvailable: true },
     })
-    expect(screen.getByText('JP Marat')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Bitcoin/i }))
-    fireEvent.click(screen.getByRole('button', { name: '1' }))
-    expect(openSwapQuotes).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
-    expect(screen.queryByRole('button', { name: 'Use smart routing' })).not.toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Refresh offers' })).toBeEnabled()
-    await waitFor(() =>
-      expect(openSwapQuotes).toHaveBeenCalledWith(MARAT_ID, 'btc', 100n, expect.any(String), undefined),
-    )
-    expect(quoteExchange).not.toHaveBeenCalled()
+    expect(screen.queryByText('JP Marat')).not.toBeInTheDocument()
+    expect(screen.getByText('Bitcoin')).toBeInTheDocument()
   })
 
   it('previews the next solver when the first card disagrees with authoritative source precision', async () => {
@@ -1005,8 +1001,49 @@ describe('Wallet swap flow', () => {
     }
   })
 
-  it('finds offers to receive a cached unheld token without any known markets', async () => {
-    const openSwapQuotes = vi.fn().mockResolvedValue({ id: 'cached-token-auction', bids: [] })
+  it('does not flip onto a receive asset whose market disappeared', () => {
+    const view = renderSwap({ flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() } })
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    fireEvent.click(screen.getByRole('button', { name: /BRL/i }))
+    expect(screen.getByRole('button', { name: 'Switch swap direction' })).toBeEnabled()
+
+    view.rerenderSwap({ markets: [btcUsdt] })
+
+    const flip = screen.getByRole('button', { name: 'Switch swap direction' })
+    expect(flip).toBeDisabled()
+    fireEvent.click(flip)
+    expect(document.querySelector('.swap-input-card__asset-copy')).toHaveTextContent('Bitcoin')
+    expect(screen.getByText(/Receive BRL/)).toBeInTheDocument()
+  })
+
+  it('does not offer lightning or onchain corridors as swap assets', () => {
+    renderSwap({
+      flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },
+      swap: {
+        markets: [
+          btcUsdt,
+          {
+            ...btcUsdt,
+            pair: 'BTC/lightning:BTC',
+            quote_asset: { id: 'lightning', name: 'Lightning', ticker: 'LN', decimals: 0 },
+            quote_corridor: 'lightning',
+          },
+          {
+            ...btcUsdt,
+            pair: 'BTC/onchain:BTC',
+            quote_asset: { id: 'onchain-btc', name: 'Bitcoin onchain', ticker: 'BTC', decimals: 8 },
+            quote_corridor: 'onchain',
+          },
+        ],
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    expect(screen.queryByRole('button', { name: /Lightning/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Bitcoin onchain/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /USD/i })).toBeInTheDocument()
+  })
+
+  it('does not offer a cached token solver discovery has no market for', () => {
     renderSwap({
       config: { currency: Currencies.BTC, unit: Unit.SATS },
       flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },
@@ -1018,20 +1055,14 @@ describe('Wallet swap flow', () => {
           ['not-an-asset', { metadata: { name: 'Bad identifier', ticker: 'BADID', decimals: 2 } }],
         ]),
       },
-      swap: { markets: [], allMarkets: [], swapAvailable: true, openSwapQuotes, cancelOpenSwapQuotes: vi.fn() },
+      swap: { markets: [], allMarkets: [], swapAvailable: true },
     })
     fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    expect(screen.queryByText('USDT')).not.toBeInTheDocument()
+    expect(screen.queryByText('USD')).not.toBeInTheDocument()
     expect(screen.queryByText('Bad precision')).not.toBeInTheDocument()
     expect(screen.queryByText('Bad identifier')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /USD/i }))
-    expect(screen.getByRole('button', { name: 'Switch swap direction' })).toBeDisabled()
-    for (const key of ['1', '0', '0', '0', '0']) fireEvent.click(screen.getByRole('button', { name: key }))
-    fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
-    expect(screen.queryByRole('button', { name: 'Use smart routing' })).not.toBeInTheDocument()
-    await waitFor(() =>
-      expect(openSwapQuotes).toHaveBeenCalledWith('btc', USDT_ID, 10_000n, expect.any(String), undefined),
-    )
-    expect(quoteExchange).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /Bitcoin onchain/i })).not.toBeInTheDocument()
   })
 
   it('does not list cached unheld tokens as sources without a market or balance', () => {
@@ -1051,160 +1082,22 @@ describe('Wallet swap flow', () => {
       discovery_pubkey: 'cd'.repeat(32),
       solver: 'unsupported asset payout',
     }
+    const spot = {
+      ...btcUsdt,
+      pair: 'BTC/MARAT',
+      quote_asset: { id: MARAT_ID, name: 'JP Marat', ticker: 'MARAT', decimals: 2 },
+    }
     renderSwap({
       flow: { swapFromAssetId: MARAT_ID, setSwapFromAssetId: vi.fn() },
       wallet: {
         assetBalances: [{ assetId: MARAT_ID, amount: 10_000n }],
         assetMetadataCache: new Map([[MARAT_ID, { metadata: { name: 'JP Marat', ticker: 'MARAT', decimals: 2 } }]]),
       },
-      swap: { markets: [], allMarkets: [advertised], swapAvailable: true },
+      swap: { markets: [spot], allMarkets: [advertised], swapAvailable: true },
     })
     fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
     expect(screen.queryByRole('button', { name: /Bitcoin onchain/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Bitcoin/i })).toBeInTheDocument()
-  })
-
-  it.each(['none', 'unaddressable', 'addressable'] as const)(
-    'discovers onchain Bitcoin offers with saved routing=%s and keeps the destination private',
-    async (knownMarkets) => {
-      const listed = knownMarkets !== 'none'
-      const addressable = knownMarkets === 'addressable'
-      const onchain = {
-        ...btcUsdt,
-        pair: 'BTC/onchain:BTC',
-        base_asset: { id: 'arkade:mutinynet/slip44:1', name: 'Bitcoin', ticker: 'BTC', decimals: 8 },
-        quote_asset: { id: 'bitcoin:mutinynet/slip44:1', name: 'Bitcoin', ticker: 'BTC', decimals: 8 },
-        ...(addressable
-          ? { discovery_pubkey: 'ab'.repeat(32), transports: { nostr: { relays: ['wss://solver.test'] } } }
-          : {}),
-      }
-      const openSwapQuotes = vi.fn().mockResolvedValue({ id: 'onchain-auction', bids: [] })
-      renderSwap({
-        config: { currency: Currencies.BTC, unit: Unit.SATS },
-        flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },
-        wallet: NO_ASSETS,
-        swap: {
-          markets: listed ? [btcUsdt, btcDepix] : [],
-          allMarkets: listed ? [btcUsdt, onchain] : [],
-          swapAvailable: true,
-          openSwapQuotes,
-          cancelOpenSwapQuotes: vi.fn(),
-        },
-      })
-      fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
-      fireEvent.click(screen.getByRole('button', { name: /Bitcoin onchain/i }))
-      for (const key of ['1', '0', '0', '0', '0']) fireEvent.click(screen.getByRole('button', { name: key }))
-      expect(screen.getByRole('button', { name: 'View quotes' })).toBeDisabled()
-      expect(screen.getByRole('button', { name: 'Switch swap direction' })).toBeDisabled()
-      fireEvent.change(screen.getByRole('textbox', { name: 'Bitcoin address (mutinynet)' }), {
-        target: { value: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' },
-      })
-      expect(screen.getByRole('button', { name: 'View quotes' })).toBeDisabled()
-      fireEvent.change(screen.getByRole('textbox', { name: 'Bitcoin address (mutinynet)' }), {
-        target: { value: 'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn' },
-      })
-      fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
-      expect(screen.queryByRole('button', { name: 'Use smart routing' })).not.toBeInTheDocument()
-      if (addressable) {
-        expect(openSwapQuotes).not.toHaveBeenCalled()
-        fireEvent.click(screen.getByRole('button', { name: 'Find open offers' }))
-      }
-      await waitFor(() =>
-        expect(openSwapQuotes).toHaveBeenCalledWith(
-          'btc',
-          'bitcoin:mutinynet/slip44:1',
-          10_000n,
-          expect.any(String),
-          'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn',
-        ),
-      )
-      expect(openSwapQuotes).toHaveBeenCalledOnce()
-      expect(quoteExchange).not.toHaveBeenCalled()
-    },
-  )
-
-  it.each([false, true])('reviews the immutable onchain recipient and refuses a mismatch (%s)', async (mismatch) => {
-    const recipient = 'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn'
-    const onchain = {
-      ...btcUsdt,
-      pair: 'BTC/onchain:BTC',
-      base_asset: { id: 'arkade:mutinynet/slip44:1', name: 'Bitcoin', ticker: 'BTC', decimals: 8 },
-      quote_asset: { id: 'bitcoin:mutinynet/slip44:1', name: 'Bitcoin', ticker: 'BTC', decimals: 8 },
-      discovery_pubkey: 'ab'.repeat(32),
-      transports: { nostr: { relays: ['wss://solver.test'] } },
-    }
-    const expiresAt = Math.floor(Date.now() / 1000) + 60
-    const verified: Quote = {
-      id: 'onchain-quote',
-      give: { asset: 'arkade:mutinynet/slip44:1', amount: 10_000n },
-      take: { asset: 'bitcoin:mutinynet/slip44:1', amount: 9_970n },
-      fee: { asset: 'arkade:mutinynet/slip44:1', amount: 30n },
-      route: {
-        give: { corridor: 'arkade', asset: 'arkade:mutinynet/slip44:1', instrument: { kind: 'wallet' } },
-        take: {
-          corridor: 'onchain',
-          asset: 'bitcoin:mutinynet/slip44:1',
-          instrument: { kind: 'address', address: mismatch ? '2MzQwSSnBHWHqSAqtTVQ6v47XtaisrJa1Vc' : recipient },
-        },
-      },
-      market: {
-        kind: 'card',
-        key: 'arkade:mutinynet/slip44:1/bitcoin:mutinynet/slip44:1',
-        backend: 'rfq',
-        source: 'local:onchain-solver',
-        sourceType: 'local',
-        solver: 'Onchain solver',
-        pair: onchain.pair,
-        snapshot: { fetchedAt: Date.now(), live: true, source: 'injected' },
-      },
-      expiresAt,
-    }
-    const bid = {
-      id: 'bid',
-      solverName: 'Onchain solver',
-      solverPubkey: 'ab'.repeat(32),
-      fromAmount: 10_000n,
-      toAmount: 9_970n,
-      expiresAt,
-      market: onchain,
-      signedCard: {},
-    } as OpenRfqOffer
-    const acceptSwapQuote = vi.fn().mockResolvedValue(pendingSwap)
-    renderSwap({
-      config: { currency: Currencies.BTC, unit: Unit.SATS },
-      flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },
-      wallet: NO_ASSETS,
-      swap: {
-        markets: [],
-        allMarkets: [onchain],
-        swapAvailable: true,
-        openSwapQuotes: vi.fn().mockResolvedValue({ id: 'auction', bids: [bid] }),
-        cancelOpenSwapQuotes: vi.fn(),
-        chooseSwapQuote: vi.fn().mockResolvedValue(verified),
-        acceptSwapQuote,
-      },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Bitcoin onchain/i }))
-    for (const key of ['1', '0', '0', '0', '0']) fireEvent.click(screen.getByRole('button', { name: key }))
-    fireEvent.change(screen.getByRole('textbox', { name: 'Bitcoin address (mutinynet)' }), {
-      target: { value: recipient },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Find open offers' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Select Onchain solver' }))
-    if (mismatch) {
-      expect(
-        await screen.findByText('The verified quote has a different recipient. Choose another offer.'),
-      ).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Confirm swap' })).not.toBeInTheDocument()
-      expect(acceptSwapQuote).not.toHaveBeenCalled()
-    } else {
-      expect(await screen.findByText(recipient)).toBeInTheDocument()
-      expect(screen.getByText('Receive before Bitcoin network fee')).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm swap' }))
-      await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledWith(verified, expect.any(Object)))
-    }
   })
 
   const openOffers = () => {
