@@ -665,6 +665,9 @@ async function main() {
   await writeFile(solverConfigFile, JSON.stringify(solverDocument, null, 2), { mode: 0o600 })
   const solverEnvFile = resolve(root, 'solver.env')
   await privateEnv(solverEnvFile, solverEnv)
+  // Gate swap offers by arkd's own key: Taxi 2.0.0 refuses an emulator-gated offer.
+  const operator = await (await fetch(`${solverDocument.rails.arkade.operatorUrl}/v1/info`)).json()
+  assert.match(operator.signerPubkey, /^0[23][0-9a-f]{64}$/)
   const walletEnv = {
     TAXI_NATIVE_SOLVER_ROOT: solverRoot,
     TAXI_NATIVE_SOLVER_ENV_FILE: solverEnvFile,
@@ -682,6 +685,7 @@ async function main() {
     TAXI_NATIVE_RFQ_ATOMIC_UNITS: '1000',
     TAXI_NATIVE_RFQ_FARE_SATS: '7',
     ARKD_PASSWORD: infra.ARKD_PASSWORD,
+    VITE_EMULATOR_PUBKEY: operator.signerPubkey,
   }
   const walletEnvFile = resolve(root, 'wallet.env')
   await privateEnv(walletEnvFile, walletEnv)
