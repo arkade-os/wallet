@@ -91,20 +91,11 @@ const EMULATOR_PUBKEY: Record<NetworkName, string | null> = {
   testnet: null,
 }
 
-/** Networks whose Executor registers the operator-only templates (arkd ≥ 0.9.27, executor ≥ 0.0.7),
- * so it gets no emulator override there unless VITE_EMULATOR_PUBKEY names one. Mutinynet rotated
- * its signer off the pin above, which `/v1/info` now lists among `deprecatedSigners`.
- *
- * Executor only: swaps keep the pin, since the mutinynet solver refuses any other co-signer
- * (`unsupported_emulator_pubkey`). Needs an SDK that does not refuse an operator whose
- * `/v1/info` leaves `version` empty, as mutinynet's does. */
-const EXECUTOR_OPERATOR_COSIGNED: ReadonlySet<NetworkName> = new Set<NetworkName>(['mutinynet'])
-
 /** The configured co-signer key as configured — compressed hex for every pin
- * above, which is the shape `@arkade-os/swap` and the Executor take as their
- * override. Without one, swap derives covenants under the operator's signer
- * key and the Executor registers the contract the operator's key alone signs,
- * so passing it keeps both on the standalone emulator this table names. */
+ * above, which is the shape `@arkade-os/swap` takes as its override. Without one, swap
+ * derives covenants under the operator's signer key, so passing it keeps swaps on
+ * the standalone emulator this table names. Swaps only: the Executor gets no key,
+ * so it registers the contracts the operator's key alone signs. */
 export const getEmulatorPubkeyHexForNetwork = (network: NetworkName): string | undefined =>
   serviceUrlForNetwork(import.meta.env.VITE_EMULATOR_PUBKEY, EMULATOR_PUBKEY, network)
 
@@ -152,14 +143,6 @@ export const getEmulatorPubkeyOverrideForNetwork = (network: NetworkName): strin
   const configured = getEmulatorPubkeyHexForNetwork(network)
   return configured && COMPRESSED_PUBKEY_HEX.test(configured) ? configured : undefined
 }
-
-/** {@link getEmulatorPubkeyOverrideForNetwork} for the Executor: none on a network in
- * {@link EXECUTOR_OPERATOR_COSIGNED} unless VITE_EMULATOR_PUBKEY sets one, so the Executor registers
- * the templates the operator's signer co-signs alone there. */
-export const getExecutorEmulatorPubkeyOverrideForNetwork = (network: NetworkName): string | undefined =>
-  EXECUTOR_OPERATOR_COSIGNED.has(network) && !fromRuntimeEnv(import.meta.env.VITE_EMULATOR_PUBKEY)
-    ? undefined
-    : getEmulatorPubkeyOverrideForNetwork(network)
 
 // The Executor is always on unless the build switches it off (VITE_EXECUTOR_ENABLED=false, e.g. Playwright).
 // fromRuntimeEnv keeps Docker's __VITE_EXECUTOR_ENABLED__ placeholder from being constant-folded away by the minifier.
