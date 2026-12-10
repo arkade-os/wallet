@@ -92,7 +92,7 @@ export default function AssetBackingSection({ assetId, decimals }: { assetId: st
           <strong>{profile.name}</strong>
         </div>
         <div className='asset-detail-fact'>
-          <span>{profile.kind === 'wrap' ? t('accounts.wrappedBy') : t('accounts.issuedBy')}</span>
+          <span>{t('accounts.issuedBy')}</span>
           <strong>{profile.issuer}</strong>
         </div>
         <div className='asset-detail-fact'>

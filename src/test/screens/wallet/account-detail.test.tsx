@@ -115,7 +115,7 @@ describe('Account detail screen', () => {
     expect(fetchMock).toHaveBeenCalled()
   })
 
-  it('shows a USD account backed by the Typhoon USDT wrap', async () => {
+  it('shows a USD account backed by USDT-CX', async () => {
     const sourceAssetId = MUTINYNET_USDT_ASSET_ID
     const navigate = vi.fn()
     const setSendInfo = vi.fn()
@@ -204,11 +204,11 @@ describe('Account detail screen', () => {
     expect(screen.getByTestId('liveline-chart')).toBeInTheDocument()
     expect(Number(screen.getByTestId('liveline-chart').getAttribute('data-point-count'))).toBeGreaterThan(3)
     expect(screen.getByRole('region', { name: 'About' })).toBeInTheDocument()
-    expect(screen.getByText('USDT')).toBeInTheDocument()
+    expect(screen.getByText('USDT-CX')).toBeInTheDocument()
     expect(screen.getByText('Typhoon')).toBeInTheDocument()
-    expect(screen.getByText('Wrapped by')).toBeInTheDocument()
-    expect(screen.getByText(/a wrap issued by Typhoon/)).toBeInTheDocument()
-    expect(screen.getByText('123,456.78 USDT')).toBeInTheDocument()
+    expect(screen.getByText('Issued by')).toBeInTheDocument()
+    expect(screen.getByText(/backed by USDT on Ethereum/)).toBeInTheDocument()
+    expect(screen.getByText('123,456.78 USDT-CX')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Docs/ })).toHaveAttribute('href', 'https://docs.arkadewrap.com')
     expect(screen.getByRole('link', { name: /Explorer/ })).toHaveAttribute(
       'href',

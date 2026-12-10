@@ -17,7 +17,7 @@ export const translations = {
       backingDepix:
         'This {account} account is backed by DePix, issued by Eulen. DePix launched in 2024 as a token pegged 1:1 to the Brazilian real and funded through Pix, first on the Liquid Network. Since September 2026, Eulen also pays DePix out on Arkade.',
       backingUsdt:
-        'This {account} account is backed by USDT, a wrap issued by Typhoon. Arkade Wrap brings assets from Ethereum, Polygon, and Tron onto Arkade: once a deposit of the underlying asset confirms, the same amount is paid out here.',
+        'This {account} account is backed by USDT-CX, issued by Typhoon. USDT-CX is backed by USDT on Ethereum: once that deposit confirms, the same amount is paid out on Arkade.',
       circulatingSupply: 'Circulating supply',
       completed: 'Completed',
       corridor: 'Corridor',
@@ -55,7 +55,6 @@ export const translations = {
       unverifiedAssetAmount: 'Unverified asset amount',
       valueUnavailable: 'Unavailable',
       when: 'When',
-      wrappedBy: 'Wrapped by',
     },
     appIntent: {
       address: 'Address',
@@ -1009,7 +1008,7 @@ export const translations = {
       backingDepix:
         'Esta cuenta en {account} está respaldada por DePix, emitido por Eulen. DePix se lanzó en 2024 como un token con paridad 1:1 con el real brasileño, fondeado mediante Pix, primero en Liquid Network. Desde septiembre de 2026, Eulen también paga DePix en Arkade.',
       backingUsdt:
-        'Esta cuenta en {account} está respaldada por USDT, un wrap emitido por Typhoon. Arkade Wrap trae activos desde Ethereum, Polygon y Tron a Arkade: cuando se confirma un depósito del activo subyacente, aquí se paga el mismo monto.',
+        'Esta cuenta en {account} está respaldada por USDT-CX, emitido por Typhoon. USDT-CX está respaldado por USDT en Ethereum: cuando ese depósito se confirma, aquí se paga el mismo monto.',
       circulatingSupply: 'Oferta en circulación',
       completed: 'Completado',
       corridor: 'Corredor',
@@ -1047,7 +1046,6 @@ export const translations = {
       unverifiedAssetAmount: 'Monto de activo sin verificar',
       valueUnavailable: 'No disponible',
       when: 'Cuándo',
-      wrappedBy: 'Envuelto por',
     },
     appIntent: {
       address: 'Dirección',
@@ -2011,7 +2009,7 @@ export const translations = {
       backingDepix:
         'Esta conta em {account} é lastreada por DePix, emitido pela Eulen. O DePix foi lançado em 2024 como um token com paridade 1:1 com o real, financiado via Pix, primeiro na Liquid Network. Desde setembro de 2026, a Eulen também paga DePix na Arkade.',
       backingUsdt:
-        'Esta conta em {account} é lastreada por USDT, um wrap emitido pela Typhoon. O Arkade Wrap traz ativos de Ethereum, Polygon e Tron para a Arkade: quando um depósito do ativo subjacente é confirmado, o mesmo valor é pago aqui.',
+        'Esta conta em {account} é lastreada por USDT-CX, emitido pela Typhoon. O USDT-CX é lastreado por USDT na Ethereum: quando esse depósito é confirmado, o mesmo valor é pago aqui.',
       circulatingSupply: 'Oferta em circulação',
       completed: 'Concluído',
       corridor: 'Corredor',
@@ -2049,7 +2047,6 @@ export const translations = {
       unverifiedAssetAmount: 'Valor do ativo não verificado',
       valueUnavailable: 'Indisponível',
       when: 'Quando',
-      wrappedBy: 'Envolvido por',
     },
     appIntent: {
       address: 'Endereço',

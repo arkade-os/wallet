@@ -30,8 +30,8 @@ export interface BackingAssetProfile {
 }
 
 // ponytail: hand-pinned, same as the account designations in accountAssets.ts.
-// USDT here is Typhoon's Arkade wrap (https://docs.arkadewrap.com), not an
-// issuance by Tether. DePix is Eulen's real-pegged token.
+// USDT-CX is Typhoon's Arkade asset (https://docs.arkadewrap.com), backed by
+// USDT on Ethereum. DePix is Eulen's real-pegged token.
 const PROFILES: readonly BackingAssetProfile[] = [
   {
     assetIds: [MAINNET_DEPIX_ASSET_ID, MUTINYNET_DEPIX_ASSET_ID],
@@ -45,8 +45,8 @@ const PROFILES: readonly BackingAssetProfile[] = [
   {
     assetIds: [MAINNET_USDT_ASSET_ID, MUTINYNET_USDT_ASSET_ID],
     account: 'USD',
-    name: 'USDT',
-    ticker: 'USDT',
+    name: 'USDT-CX',
+    ticker: 'USDT-CX',
     issuer: 'Typhoon',
     kind: 'wrap',
     descriptionKey: 'backingUsdt',
