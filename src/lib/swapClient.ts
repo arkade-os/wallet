@@ -26,7 +26,7 @@
  * opened beside it. No transport either — the client opens the card's own Nostr
  * rendezvous, which is the only shipped transport that can attest who answered.
  */
-import type { NetworkName } from '@arkade-os/sdk'
+import { RestExecutorProvider, type NetworkName } from '@arkade-os/sdk'
 import { createSwapClient, type SwapClient, type SwapClientConfig } from '@arkade-os/swap'
 import { getEmulatorPubkeyOverrideForNetwork } from './constants'
 import { electrumProvider } from './electrum'
@@ -47,7 +47,11 @@ export class SwapsHeldElsewhere extends Error {
   }
 }
 
-export const makeSwapClient = (wallet: SwapClientConfig['wallet'], network: NetworkName): SwapClient => {
+export const makeSwapClient = (
+  wallet: SwapClientConfig['wallet'],
+  network: NetworkName,
+  executorUrl?: string,
+): SwapClient => {
   // createSwapClient is inert; preference callbacks run lazily after this assignment.
   const client: SwapClient = createSwapClient({
     wallet,
@@ -78,6 +82,7 @@ export const makeSwapClient = (wallet: SwapClientConfig['wallet'], network: Netw
         // leave. Its fee rate is the relay floor raised by this provider's live
         // estimate.
         chain: { provider: electrumProvider(network) },
+        ...(executorUrl ? { executor: { provider: new RestExecutorProvider(executorUrl) } } : {}),
       },
       lightning: {
         // The wallet's own decoder, applied by the corridor to the SOLVER's hold

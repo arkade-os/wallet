@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { RestExecutorProvider } from '@arkade-os/sdk'
 
 /**
  * The onchain corridor's wiring. The client's built-in L1 claim handles both
@@ -41,6 +42,18 @@ describe('the onchain corridor', () => {
     expect(onchain).not.toHaveProperty('claim')
     expect(onchain).not.toHaveProperty('claimFeeRateSatVb')
   })
+
+  it('hands the L1 claim to the Executor when one is configured', () => {
+    makeSwapClient(wallet, 'regtest', 'http://localhost:7280')
+    const { executor } = captured.config.corridors.onchain
+    expect(executor.provider).toBeInstanceOf(RestExecutorProvider)
+    expect(executor.provider.url).toBe('http://localhost:7280')
+  })
+
+  it('claims online only without an Executor', () => {
+    makeSwapClient(wallet, 'regtest')
+    expect(captured.config.corridors.onchain).not.toHaveProperty('executor')
+  })
 })
 
 describe('the lightning corridor', () => {
@@ -50,6 +63,11 @@ describe('the lightning corridor', () => {
   })
 
   // Deprecated and ignored (with a warning) since unified receives send no claim packet.
+  it('delegates no Lightning claim to the Executor', () => {
+    makeSwapClient(wallet, 'regtest', 'http://localhost:7280')
+    expect(captured.config.corridors.lightning).not.toHaveProperty('executor')
+  })
+
   it('configures no covclaimd', () => {
     makeSwapClient(wallet, 'regtest')
     expect(captured.config.corridors.lightning).not.toHaveProperty('covclaimd')
