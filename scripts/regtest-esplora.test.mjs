@@ -24,6 +24,7 @@ it('disables only mining analytics while preserving the real Esplora backend', (
   )
   expect(withoutMiningAnalytics(compose)).toBe(expected)
   expect(withoutMiningAnalytics(expected)).toBe(expected)
+  expect(withoutMiningAnalytics(compose.replaceAll('"', "'"))).toBe(expected.replaceAll('"', "'"))
 })
 
 it.each([

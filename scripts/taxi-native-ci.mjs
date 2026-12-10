@@ -11,8 +11,8 @@ import { configureRegtestEsplora } from './regtest-esplora.mjs'
 
 export const refs = Object.freeze({
   solver: '08b95dd5eb808ca9a3a31bd0d2823b3706350b72',
-  taxi: '5df105e82f33a1c74a1d898c93356cb9a70150c7',
-  regtest: '7c91a6bdafd855ba8b8cc19cf35f46257eb1467d',
+  taxi: '334ac8f2ec698f46fe6c9b60b40c23cf15c63c7d',
+  regtest: '206768d2ca85068d460f6ae8316c8d5d2cf9e8bf',
 })
 const projects = ['Mobile Chrome', 'Google Chrome']
 const walletRoot = process.cwd()

@@ -12,12 +12,11 @@ export function withoutMiningAnalytics(compose) {
   const stop = compose.indexOf(end)
   assert(stop > start, 'Unexpected mempool service order')
   const service = compose.slice(start, stop)
-  const flags = [...service.matchAll(/DATABASE_ENABLED: "(true|false)"/g)]
+  const flags = [...service.matchAll(/DATABASE_ENABLED: (["'])(true|false)\1/g)]
   assert.equal(flags.length, 1, 'Expected one explicit mempool API database setting')
+  const [flag, quote] = flags[0]
   return (
-    compose.slice(0, start) +
-    service.replace('DATABASE_ENABLED: "true"', 'DATABASE_ENABLED: "false"') +
-    compose.slice(stop)
+    compose.slice(0, start) + service.replace(flag, `DATABASE_ENABLED: ${quote}false${quote}`) + compose.slice(stop)
   )
 }
 
