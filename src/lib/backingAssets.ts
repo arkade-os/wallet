@@ -10,6 +10,10 @@ import { prettyAssetAmount } from './assets'
  * the underlying asset's issuer. */
 export type BackingKind = 'issued' | 'wrap'
 
+/** i18n key under `accounts.` for this profile's history. Each profile owns
+ * its copy: a second wrap must not inherit the USDT paragraph. */
+export type BackingDescriptionKey = 'backingDepix' | 'backingUsdt'
+
 export interface BackingAssetProfile {
   /** Pinned asset ids. A lookalike ticker never matches. */
   assetIds: readonly string[]
@@ -21,6 +25,7 @@ export interface BackingAssetProfile {
   /** Who stands behind this representation of the asset. */
   issuer: string
   kind: BackingKind
+  descriptionKey: BackingDescriptionKey
   docsUrl?: string
 }
 
@@ -35,6 +40,7 @@ const PROFILES: readonly BackingAssetProfile[] = [
     ticker: 'DEPIX',
     issuer: 'Eulen',
     kind: 'issued',
+    descriptionKey: 'backingDepix',
   },
   {
     assetIds: [MAINNET_USDT_ASSET_ID, MUTINYNET_USDT_ASSET_ID],
@@ -43,6 +49,7 @@ const PROFILES: readonly BackingAssetProfile[] = [
     ticker: 'USDT',
     issuer: 'Typhoon',
     kind: 'wrap',
+    descriptionKey: 'backingUsdt',
     docsUrl: 'https://docs.arkadewrap.com',
   },
 ]

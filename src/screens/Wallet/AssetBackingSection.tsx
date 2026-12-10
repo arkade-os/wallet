@@ -4,7 +4,7 @@ import { useContext, useEffect, useId, useRef, useState } from 'react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import ExternalLinkIcon from '../../icons/ExternalLink'
 import { walletLoadInChild } from '../../lib/animations'
-import { backingProfileForAsset, formatCirculatingSupply } from '../../lib/backingAssets'
+import { backingProfileForAsset, formatCirculatingSupply, type BackingAssetProfile } from '../../lib/backingAssets'
 import { assetExplorerUrl } from '../../lib/explorers'
 import { hapticLight } from '../../lib/haptics'
 import { consoleError } from '../../lib/logs'
@@ -68,10 +68,7 @@ export default function AssetBackingSection({ assetId, decimals }: { assetId: st
 
   const network = (wallet.network || operatorInfo.network) as NetworkName | ''
   const explorerUrl = assetExplorerUrl(assetId, network)
-  const description =
-    profile.kind === 'wrap'
-      ? t('accounts.backingUsdt', { account: profile.account })
-      : t('accounts.backingDepix', { account: profile.account })
+  const description = backingDescription(profile, t)
   const supplyText =
     supply !== undefined
       ? formatCirculatingSupply(supply, supplyDecimals, profile.ticker)
@@ -135,6 +132,19 @@ export default function AssetBackingSection({ assetId, decimals }: { assetId: st
       </div>
     </motion.section>
   )
+}
+
+function backingDescription(
+  profile: BackingAssetProfile,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string {
+  const account = profile.account
+  switch (profile.descriptionKey) {
+    case 'backingDepix':
+      return t('accounts.backingDepix', { account })
+    case 'backingUsdt':
+      return t('accounts.backingUsdt', { account })
+  }
 }
 
 function ExternalMark() {

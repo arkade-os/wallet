@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { MAINNET_DEPIX_ASSET_ID, MAINNET_USDT_ASSET_ID, MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 import AssetBackingSection from '../../../screens/Wallet/AssetBackingSection'
@@ -78,7 +78,7 @@ describe('Asset backing section', () => {
     const setCacheEntry = vi.fn().mockReturnValue({ cachedAt: 0 })
     const details = {
       assetId: MAINNET_USDT_ASSET_ID,
-      supply: BigInt(5_000_00),
+      supply: BigInt(500_000),
       metadata: { decimals: 2, name: 'Tether USD', ticker: 'USDT' },
     }
     let resolveDetails: (value: typeof details) => void = () => {}
@@ -100,6 +100,36 @@ describe('Asset backing section', () => {
     await waitFor(() => expect(screen.getByText('5,000 USDT')).toBeInTheDocument())
     expect(setCacheEntry).toHaveBeenCalledWith(MAINNET_USDT_ASSET_ID, details)
     expect(screen.queryByText('Tether USD')).not.toBeInTheDocument()
+  })
+
+  it('ignores asset details that arrive after the section unmounts', async () => {
+    const setCacheEntry = vi.fn().mockReturnValue({ cachedAt: 0 })
+    const details = {
+      assetId: MAINNET_USDT_ASSET_ID,
+      supply: BigInt(500_000),
+      metadata: { decimals: 2, name: 'Tether USD', ticker: 'USDT' },
+    }
+    let resolveDetails: (value: typeof details) => void = () => {}
+    const getAssetDetails = vi.fn().mockImplementation(
+      () =>
+        new Promise<typeof details>((resolve) => {
+          resolveDetails = resolve
+        }),
+    )
+
+    const { unmount } = renderBacking(MAINNET_USDT_ASSET_ID, {
+      assetMetadataCache: new Map(),
+      setCacheEntry,
+      svcWallet: { assetManager: { getAssetDetails } },
+    })
+
+    expect(screen.getByText('Loading supply…')).toBeInTheDocument()
+    unmount()
+    await act(async () => {
+      resolveDetails(details)
+    })
+
+    expect(setCacheEntry).not.toHaveBeenCalled()
   })
 
   it('shows supply as unavailable when asset details cannot be loaded', async () => {

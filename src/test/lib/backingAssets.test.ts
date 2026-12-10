@@ -18,6 +18,7 @@ describe('backing asset profiles', () => {
         ticker: 'DEPIX',
         issuer: 'Eulen',
         kind: 'issued',
+        descriptionKey: 'backingDepix',
       })
       expect(profile?.docsUrl).toBeUndefined()
     }
@@ -31,6 +32,7 @@ describe('backing asset profiles', () => {
         ticker: 'USDT',
         issuer: 'Typhoon',
         kind: 'wrap',
+        descriptionKey: 'backingUsdt',
         docsUrl: 'https://docs.arkadewrap.com',
       })
     }
