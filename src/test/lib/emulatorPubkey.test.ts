@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { hex } from '@scure/base'
-import {
-  getEmulatorPubkeyForNetwork,
-  getEmulatorPubkeyOverrideForNetwork,
-  getExecutorEmulatorPubkeyOverrideForNetwork,
-} from '../../lib/constants'
+import { getEmulatorPubkeyForNetwork, getEmulatorPubkeyOverrideForNetwork } from '../../lib/constants'
 
 /**
  * The covenant co-signer's key is caller-supplied config, never fetched
@@ -119,24 +115,5 @@ describe('getEmulatorPubkeyOverrideForNetwork', () => {
 
   it('reports none for a network with nothing configured', () => {
     expect(getEmulatorPubkeyOverrideForNetwork('signet')).toBeUndefined()
-  })
-})
-
-describe('getExecutorEmulatorPubkeyOverrideForNetwork', () => {
-  afterEach(() => vi.unstubAllEnvs())
-
-  it('passes no override on mutinynet, so the Executor registers the operator-only templates', () => {
-    // The pin there is a deprecated signer: passing it keeps the Executor on the old contracts.
-    expect(getExecutorEmulatorPubkeyOverrideForNetwork('mutinynet')).toBeUndefined()
-  })
-
-  it('still honours an explicit compressed override on mutinynet', () => {
-    vi.stubEnv('VITE_EMULATOR_PUBKEY', `02${'ab'.repeat(32)}`)
-    expect(getExecutorEmulatorPubkeyOverrideForNetwork('mutinynet')).toBe(`02${'ab'.repeat(32)}`)
-  })
-
-  it('matches the swap override elsewhere', () => {
-    expect(getExecutorEmulatorPubkeyOverrideForNetwork('bitcoin')).toBe(getEmulatorPubkeyOverrideForNetwork('bitcoin'))
-    expect(getExecutorEmulatorPubkeyOverrideForNetwork('regtest')).toBe(getEmulatorPubkeyOverrideForNetwork('regtest'))
   })
 })

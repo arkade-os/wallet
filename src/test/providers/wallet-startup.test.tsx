@@ -158,10 +158,10 @@ it('registers the boarding watch with a configured Executor, then reloads', asyn
   expect(mocks.setup).toHaveBeenCalledWith(expect.objectContaining({ executorUrl: 'https://executor.example' }))
   // the mocked operator is on regtest, whose VTXOs expire after a day
   await vi.waitFor(() =>
-    expect(mocks.current.service.executor.registerBoarding).toHaveBeenCalledWith(
-      { renewalWindow: 43_200, maxFee: 1_000 },
-      { emulatorPubkey: '02999413c46fa10ada5cbc4bcc79a1d09160c2ba3cfc812705d7a13e5e545fb2a9' },
-    ),
+    expect(mocks.current.service.executor.registerBoarding).toHaveBeenCalledWith({
+      renewalWindow: 43_200,
+      maxFee: 1_000,
+    }),
   )
   const before = reloads()
   registered()
@@ -249,24 +249,6 @@ it('reloads after boarding when the Executor refuses the renewal', async () => {
   await vi.waitFor(() => expect(executor.registerRenewal).toHaveBeenCalled())
   await vi.waitFor(() => expect(reloads()).toBe(before + 1), { timeout: 3000 })
   expect(wallet.svcWallet).toBe(mocks.current.service)
-})
-
-it('registers against the configured emulator key', async () => {
-  const emulator = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
-  vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
-  vi.stubEnv('VITE_EMULATOR_PUBKEY', emulator)
-  await startWallet()
-
-  await vi.waitFor(() =>
-    expect(mocks.current.service.executor.registerBoarding).toHaveBeenCalledWith(expect.anything(), {
-      emulatorPubkey: emulator,
-    }),
-  )
-  await vi.waitFor(() =>
-    expect(mocks.current.service.executor.registerRenewal).toHaveBeenCalledWith(expect.anything(), {
-      emulatorPubkey: emulator,
-    }),
-  )
 })
 
 it('starts the wallet when the Executor refuses the registration', async () => {
