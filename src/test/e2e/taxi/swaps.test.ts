@@ -133,7 +133,7 @@ async function swap(
   expect(record.spentTxid).toMatch(/^[0-9a-f]{64}$/)
   const binding = record.binding
   if (!binding) throw new Error('A directed swap records its covenant as a binding')
-  expect(binding.version).toBe('asset-swap-directed-nonce')
+  expect(binding.version).toBe('asset-swap-directed-nonce-v2')
   expect(binding.nonce).toMatch(/^[0-9a-f]{64}$/)
   expect(binding.taker).toBeTruthy()
   expect(Boolean(binding.wantAsset)).toBe(forward)
