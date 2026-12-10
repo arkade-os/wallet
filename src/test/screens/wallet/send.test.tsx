@@ -1392,6 +1392,45 @@ describe('Send screen', () => {
     expect(sendDirectTaxi).not.toHaveBeenCalled()
   })
 
+  it('lets the sender pick another delivery after a Taxi quote fails', async () => {
+    vi.stubEnv('VITE_TAXI_URL', 'http://localhost:7070')
+    vi.stubGlobal('PointerEvent', MouseEvent)
+    const receiver =
+      'tark1qplnj2gett9j483fchy6chaxn4y52c4g7n5djh9xua3ywdxw0ldatc3e9xcj9xpx0r5tmr0dgvu2f4s352muklg0tcxx0scnnkraajy9jgz4xl'
+    const assetId = '44'.repeat(32)
+    const refusal = 'operator-fare output is below the covenant dust floor 330'
+    vi.mocked(sendDirectTaxi).mockRejectedValue(new Error(refusal))
+    renderSendForm({
+      flowContext: {
+        ...mockFlowContextValue,
+        sendInfo: { ...emptySendInfo, arkAddress: receiver, assets: [{ assetId, amount: 100n }], satoshis: 0 },
+      },
+      walletContext: {
+        ...mockWalletContextValue,
+        availableBalance: 1_000_000,
+        assetBalances: [{ assetId, amount: 100n }] as any,
+        availableAssetBalances: [{ assetId, amount: 100n }] as any,
+        assetMetadataCache: new Map([[assetId, { metadata: { name: 'Asset', ticker: 'ASSET', decimals: 0 } } as any]]),
+        svcWallet: {
+          ...mockSvcWallet,
+          getAddress: () => receiver,
+          getBoardingAddress: () => Promise.resolve('bcrt1mockboarding'),
+        } as any,
+      },
+    })
+    fireEvent.click(await screen.findByTestId('taxi-send-mode'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Receiver uses own sats' }))
+    const button = screen.getByText('Continue').closest('button')!
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+    await screen.findByText(refusal)
+    expect(button).toBeDisabled()
+    fireEvent.click(screen.getByTestId('taxi-send-mode'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Sender sponsors carrier' }))
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(screen.queryByText(refusal)).toBeNull()
+  })
+
   it('checks an app request own held Taxi submission without denying or sending again', async () => {
     vi.stubEnv('VITE_TAXI_URL', 'http://localhost:7070')
     vi.stubGlobal('PointerEvent', MouseEvent)
