@@ -15,9 +15,9 @@ export const translations = {
       assetId: 'Asset ID',
       backedBy: 'Backed by',
       backingDepix:
-        'This {account} account is backed by DePix, issued by Eulen. DePix launched in 2024 as a token pegged 1:1 to the Brazilian real and funded through Pix, first on the Liquid Network. Since September 2026, Eulen also pays DePix out on Arkade.',
+        'This BRL account is backed by DePix, issued by Eulen. DePix launched in 2024 as a token pegged 1:1 to the Brazilian real and funded through Pix, first on the Liquid Network. Since September 2026, Eulen also pays DePix out on Arkade.',
       backingUsdt:
-        'This {account} account is backed by USDT-CX, issued by Typhoon. USDT-CX is backed by USDT on Ethereum: once that deposit confirms, the same amount is paid out on Arkade.',
+        'This USD account is backed by USDT-CX, issued by Typhoon. USDT-CX is backed by USDT on Ethereum: once that deposit confirms, the same amount is paid out on Arkade.',
       circulatingSupply: 'Circulating supply',
       completed: 'Completed',
       corridor: 'Corridor',
@@ -1006,9 +1006,9 @@ export const translations = {
       assetId: 'ID del activo',
       backedBy: 'Respaldada por',
       backingDepix:
-        'Esta cuenta en {account} está respaldada por DePix, emitido por Eulen. DePix se lanzó en 2024 como un token con paridad 1:1 con el real brasileño, fondeado mediante Pix, primero en Liquid Network. Desde septiembre de 2026, Eulen también paga DePix en Arkade.',
+        'Esta cuenta en BRL está respaldada por DePix, emitido por Eulen. DePix se lanzó en 2024 como un token con paridad 1:1 con el real brasileño, fondeado mediante Pix, primero en Liquid Network. Desde septiembre de 2026, Eulen también paga DePix en Arkade.',
       backingUsdt:
-        'Esta cuenta en {account} está respaldada por USDT-CX, emitido por Typhoon. USDT-CX está respaldado por USDT en Ethereum: cuando ese depósito se confirma, aquí se paga el mismo monto.',
+        'Esta cuenta en USD está respaldada por USDT-CX, emitido por Typhoon. USDT-CX está respaldado por USDT en Ethereum: cuando ese depósito se confirma, aquí se paga el mismo monto.',
       circulatingSupply: 'Oferta en circulación',
       completed: 'Completado',
       corridor: 'Corredor',
@@ -2007,9 +2007,9 @@ export const translations = {
       assetId: 'ID do ativo',
       backedBy: 'Lastreada por',
       backingDepix:
-        'Esta conta em {account} é lastreada por DePix, emitido pela Eulen. O DePix foi lançado em 2024 como um token com paridade 1:1 com o real, financiado via Pix, primeiro na Liquid Network. Desde setembro de 2026, a Eulen também paga DePix na Arkade.',
+        'Esta conta em BRL é lastreada por DePix, emitido pela Eulen. O DePix foi lançado em 2024 como um token com paridade 1:1 com o real, financiado via Pix, primeiro na Liquid Network. Desde setembro de 2026, a Eulen também paga DePix na Arkade.',
       backingUsdt:
-        'Esta conta em {account} é lastreada por USDT-CX, emitido pela Typhoon. O USDT-CX é lastreado por USDT na Ethereum: quando esse depósito é confirmado, o mesmo valor é pago aqui.',
+        'Esta conta em USD é lastreada por USDT-CX, emitido pela Typhoon. O USDT-CX é lastreado por USDT na Ethereum: quando esse depósito é confirmado, o mesmo valor é pago aqui.',
       circulatingSupply: 'Oferta em circulação',
       completed: 'Concluído',
       corridor: 'Corredor',

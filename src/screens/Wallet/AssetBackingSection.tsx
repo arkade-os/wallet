@@ -4,7 +4,8 @@ import { useContext, useEffect, useId, useRef, useState } from 'react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import ExternalLinkIcon from '../../icons/ExternalLink'
 import { walletLoadInChild } from '../../lib/animations'
-import { backingProfileForAsset, formatCirculatingSupply, type BackingAssetProfile } from '../../lib/backingAssets'
+import { prettyAssetAmount } from '../../lib/assets'
+import { backingProfileForAsset } from '../../lib/backingAssets'
 import { assetExplorerUrl } from '../../lib/explorers'
 import { hapticLight } from '../../lib/haptics'
 import { consoleError } from '../../lib/logs'
@@ -68,10 +69,11 @@ export default function AssetBackingSection({ assetId, decimals }: { assetId: st
 
   const network = (wallet.network || operatorInfo.network) as NetworkName | ''
   const explorerUrl = assetExplorerUrl(assetId, network)
-  const description = backingDescription(profile, t)
+  // shortcut: a third description key falls through to the DePix paragraph
+  const description = profile.descriptionKey === 'backingUsdt' ? t('accounts.backingUsdt') : t('accounts.backingDepix')
   const supplyText =
     supply !== undefined
-      ? formatCirculatingSupply(supply, supplyDecimals, profile.ticker)
+      ? `${prettyAssetAmount(supply, supplyDecimals)} ${profile.ticker}`
       : supplyReady
         ? t('accounts.supplyUnavailable')
         : t('accounts.loadingSupply')
@@ -134,19 +136,6 @@ export default function AssetBackingSection({ assetId, decimals }: { assetId: st
   )
 }
 
-function backingDescription(
-  profile: BackingAssetProfile,
-  t: (key: string, params?: Record<string, string | number>) => string,
-): string {
-  const account = profile.account
-  switch (profile.descriptionKey) {
-    case 'backingDepix':
-      return t('accounts.backingDepix', { account })
-    case 'backingUsdt':
-      return t('accounts.backingUsdt', { account })
-  }
-}
-
 function ExternalMark() {
   return (
     <span className='asset-detail-fact__external' aria-hidden='true'>
@@ -156,9 +145,5 @@ function ExternalMark() {
 }
 
 function linkHost(url: string): string {
-  try {
-    return new URL(url).host
-  } catch {
-    return url
-  }
+  return new URL(url).host
 }
