@@ -43,7 +43,6 @@ it.each([false, true])(
         SWAP_NETWORK: 'regtest',
         TAXI_RECEIVER_ALLOW_PRIVATE: '1',
         ASSET_MARKETS: `ARFQ:${assetId}`,
-        VITE_EMULATOR_PUBKEY: `02${'11'.repeat(32)}`,
         TAXI_NATIVE_TEST_TOKEN: token,
         TAXI_NATIVE_TEST_MARKER: marker,
       }

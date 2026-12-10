@@ -62,9 +62,9 @@ test('A finalized competing reclaim releases only the provably unspent held rece
     const [transfer] = await fresh(known)
     const parties = { alice: alice.address, bob: bob.address, charlie: charlie.address }
     const before = await ledger(parties)
-    const { emulatorUrl } = await (await fetch(`${taxiUrl}/v1/info`)).json()
+    const submitEndpoint = new URL('/v1/tx/submit', process.env.TAXI_REGTEST_ARKD_URL!).href
     let submissions = 0
-    await contexts[1].route(new URL('/v1/tx', emulatorUrl).href, async (route) => {
+    await contexts[1].route(submitEndpoint, async (route) => {
       if (route.request().method() !== 'POST') return route.continue()
       submissions++
       await route.abort('connectionreset')
@@ -104,6 +104,8 @@ test('A finalized competing reclaim releases only the provably unspent held rece
     expect((await durableHolds(bob.page)).some((row) => row.id === id)).toBe(false)
     expect(await original()).toMatchObject([{ ...held.outpoints[0], value: 1000, isSpent: false }])
     expect(await ledger(parties)).toEqual(before)
+    // Bob's ordinary send below posts to the same arkd endpoint.
+    await contexts[1].unroute(submitEndpoint)
     await bob.page.reload()
     await navigateHome(bob.page)
     await prePay(bob.page, charlie.address, Boolean(info.project.use.isMobile), 500)

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { endpoint, loadNativeEnv, requiredValue, sanitizedError } from './taxi-native-env.mjs'
+import { endpoint, loadNativeEnv, sanitizedError } from './taxi-native-env.mjs'
 
 export function startNativeWebServer(env, options = {}) {
   const url = new URL(env.TAXI_NATIVE_WALLET_URL ?? 'http://127.0.0.1:3002')
@@ -30,7 +30,6 @@ export function startNativeWebServer(env, options = {}) {
         VITE_TAXI_URL: endpoint(env, 'TAXI_REGTEST_URL'),
         VITE_SOLVER_REGISTRY_URL: `${url.origin}/solver-registry/regtest.json`,
         VITE_NOSTR_RELAY_URL: endpoint(env, 'TAXI_NATIVE_ADVERTISED_RELAY_URL', ['wss:']),
-        VITE_EMULATOR_PUBKEY: requiredValue(env, 'VITE_EMULATOR_PUBKEY'),
         // The native stack starts only the emulator profile: no Executor answers at the regtest default.
         VITE_EXECUTOR_ENABLED: 'false',
       },

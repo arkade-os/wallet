@@ -31,8 +31,6 @@ try {
   const arkUrl = endpoint(env, 'TAXI_REGTEST_ARKD_URL')
   const taxiUrl = endpoint(env, 'TAXI_REGTEST_URL')
   endpoint(env, 'TAXI_REGTEST_ADMIN_URL')
-  if (!/^0[23][0-9a-f]{64}$/.test(requiredValue(env, 'VITE_EMULATOR_PUBKEY')))
-    throw new Error('VITE_EMULATOR_PUBKEY must be the actual compressed emulator key')
   /** @param {string} path */
   const fromSolver = (path) => import(pathToFileURL(resolve(root, path)).href)
   const require = createRequire(resolve(root, 'packages/solver-app/package.json'))

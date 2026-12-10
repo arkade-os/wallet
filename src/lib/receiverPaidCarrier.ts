@@ -42,7 +42,6 @@ export const receiverPaidCarrier = async (
     quote,
     info,
     trustedServerKey: ctx.serverKey,
-    trustedEmulatorKey: ctx.emulatorKey,
     dust: ctx.dust,
     vtxoMinAmount: ctx.vtxoMinAmount,
     hrp: ctx.hrp,

@@ -87,6 +87,10 @@ it('isolates the Taxi overlay while advertising the browser-accessible providers
   assert.equal(overlay.services.taxi.environment.TAXI_ARKD_URL, 'http://arkd:7070')
   assert.equal(overlay.services.taxi.environment.TAXI_PUBLIC_ARKD_URL, 'http://127.0.0.1:54002')
   assert.equal(overlay.services.taxi.environment.TAXI_ESPLORA_URL, 'http://mempool_web/api')
+  assert.deepEqual(
+    Object.keys(overlay.services.taxi.environment).filter((key) => key.includes('EMULATOR')),
+    [],
+  )
   assert.throws(() => nativeTaxiCompose('arkade-regtest', {}))
 })
 

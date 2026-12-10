@@ -59,7 +59,6 @@ const setup = () => {
     wallet: { identity: { xOnlyPublicKey: async () => new Uint8Array(32) } } as IWallet,
     arkade: {
       serverKey: new Uint8Array(32),
-      emulatorKey: new Uint8Array(32),
       hrp: 'tark',
       dust: 330n,
       vtxoMinAmount: 1n,

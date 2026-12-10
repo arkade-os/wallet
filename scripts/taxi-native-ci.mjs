@@ -87,10 +87,8 @@ export function nativeTaxiCompose(namespace, infra) {
           TAXI_HTTP_PORT: '8080',
           TAXI_ADMIN_PORT: '8081',
           TAXI_ARKD_URL: 'http://arkd:7070',
-          TAXI_EMULATOR_URL: 'http://emulator:7073',
           TAXI_ESPLORA_URL: 'http://mempool_web/api',
           TAXI_PUBLIC_ARKD_URL: `http://127.0.0.1:${infra.ARKD_PORT}`,
-          TAXI_PUBLIC_EMULATOR_URL: `http://127.0.0.1:${infra.EMULATOR_PORT}`,
           TAXI_OPERATOR_PRIVKEY: infra.TAXI_OPERATOR_PRIVKEY,
           TAXI_OPERATOR_MIN_RESERVE_SATS: '10000',
           TAXI_MIN_EXPIRY_HEADROOM_BLOCKS: '144',
@@ -667,8 +665,6 @@ async function main() {
   await writeFile(solverConfigFile, JSON.stringify(solverDocument, null, 2), { mode: 0o600 })
   const solverEnvFile = resolve(root, 'solver.env')
   await privateEnv(solverEnvFile, solverEnv)
-  const emulator = await (await fetch(`${solverDocument.rails.arkade.emulatorUrl}/v1/info`)).json()
-  assert.match(emulator.signerPubkey, /^0[23][0-9a-f]{64}$/)
   const walletEnv = {
     TAXI_NATIVE_SOLVER_ROOT: solverRoot,
     TAXI_NATIVE_SOLVER_ENV_FILE: solverEnvFile,
@@ -685,7 +681,6 @@ async function main() {
     TAXI_NATIVE_RFQ_ASSET_ID: assetId,
     TAXI_NATIVE_RFQ_ATOMIC_UNITS: '1000',
     TAXI_NATIVE_RFQ_FARE_SATS: '7',
-    VITE_EMULATOR_PUBKEY: emulator.signerPubkey,
     ARKD_PASSWORD: infra.ARKD_PASSWORD,
   }
   const walletEnvFile = resolve(root, 'wallet.env')

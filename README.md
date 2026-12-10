@@ -217,7 +217,7 @@ otherwise it will never run on CI.
 Two separate native Taxi jobs run eight primary cases and one final recovery case
 in each browser project, for eighteen cases in total.
 They verify the wallet's manifest-listed packages and that the solver vendors the
-same archive bytes, then start an isolated Arkade/emulator/Taxi stack, fund the
+same archive bytes, then start an isolated Arkade/Taxi stack (its emulator serves only the solver), fund the
 current solver, mint ARFQ and publish its actual signed discovery card through
 a local WSS relay. The exact-out case checks the single fill, receiver recycle
 and all four parties' final balances.

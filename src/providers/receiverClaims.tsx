@@ -11,7 +11,6 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { toXOnlySignerHex, type NetworkName } from '@arkade-os/sdk'
-import { hex } from '@scure/base'
 import { TaxiClaimQueue, type ClaimQueueSnapshot, type RememberedTaxi } from '@arkade-taxi/client/wallet'
 import ErrorBoundary from '../components/ErrorBoundary'
 import SheetModal from '../components/SheetModal'
@@ -35,7 +34,7 @@ import {
 } from '../lib/receiverClaims'
 import { readReceiverTaxis, rememberReceiverTaxi } from '../lib/storage'
 import { unreservedCoins } from '../lib/swapRepository'
-import { getEmulatorPubkeyForNetwork, getReceiverTaxiUrlForNetwork } from '../lib/constants'
+import { getReceiverTaxiUrlForNetwork } from '../lib/constants'
 import { taxiClient } from '../lib/receiverTaxi'
 import { getPendingDirectTaxi, taxiActivityFromPending, withTaxiPaymentLock } from '../lib/directTaxiSend'
 import { pollTaxiActivity, readTaxiActivity, recordTaxiActivity, refreshTaxiActivity } from '../lib/taxiActivity'
@@ -169,19 +168,15 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   useEffect(() => {
     const network = operatorInfo.network as NetworkName
     const url = getReceiverTaxiUrlForNetwork(network)
-    const emulatorKey = getEmulatorPubkeyForNetwork(network)
-    if (!unlocked || !operatorInfo.url || !url || !emulatorKey) return
+    if (!unlocked || !operatorInfo.url || !url) return
     if (readReceiverTaxis().some((taxi) => taxi.network === network && taxi.url === url)) return
     let stopped = false
     taxiClient(url)
       .info()
       .then((info) => {
         if (stopped) return
-        if (
-          info.serverKey !== toXOnlySignerHex(operatorInfo.signerPubkey) ||
-          info.emulatorKey !== hex.encode(emulatorKey)
-        )
-          throw new Error('Configured Taxi uses a different Arkade server or co-signer')
+        if (info.serverKey !== toXOnlySignerHex(operatorInfo.signerPubkey))
+          throw new Error('Configured Taxi uses a different Arkade server')
         remember({ network, url, operatorKey: info.operatorKey })
       })
       .catch((err) => consoleError(err, 'could not watch configured Taxi'))

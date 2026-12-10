@@ -1,9 +1,9 @@
 import { type OperatorInfo, type NetworkName } from '@arkade-os/sdk'
 import { electrumProvider } from './electrum'
-import { arkadeContextOf as contextOf, type ArkadeContext, type ProbeRefusal } from '@arkade-taxi/client/wallet'
-import { getEmulatorPubkeyForNetwork } from './constants'
+import { arkadeContextOf, type ArkadeContext, type ProbeRefusal } from '@arkade-taxi/client/wallet'
 
 export {
+  arkadeContextOf,
   boundedFetch,
   probeBitcoinTaxi,
   probeOwnTaxi,
@@ -18,7 +18,6 @@ export const TAXI_REFUSAL_TEXT: Record<ProbeRefusal | 'no-receiver-fare' | 'unve
   unreachable: "it can't be reached",
   'operator-key-mismatch': 'it reported inconsistent keys',
   'server-key-mismatch': 'it serves a different Arkade server',
-  'emulator-key-mismatch': 'it uses a different co-signer',
   'network-mismatch': 'it serves a different network',
   paused: 'it is paused',
   'asset-not-served': "it doesn't carry this asset",
@@ -34,12 +33,6 @@ export const TAXI_REFUSAL_TEXT: Record<ProbeRefusal | 'no-receiver-fare' | 'unve
   'loan-cap-below-shortfall': 'this amount needs a bigger top-up than it lends',
   'no-sats-fare': 'it offers no fare this payment can use',
 }
-
-export const arkadeContextOf = (
-  info: Pick<OperatorInfo, 'network' | 'signerPubkey' | 'dust' | 'vtxoMinAmount' | 'vtxoTreeExpiry'>,
-  tipHeight: () => Promise<number>,
-): ArkadeContext =>
-  contextOf(info, tipHeight, getEmulatorPubkeyForNetwork(info.network as NetworkName) ?? new Uint8Array())
 
 export const walletArkadeContext = (
   info: Pick<OperatorInfo, 'network' | 'signerPubkey' | 'dust' | 'vtxoMinAmount' | 'vtxoTreeExpiry'>,

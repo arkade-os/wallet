@@ -5,9 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@arkade-taxi/covenant': file:vendor/carrier/arkade-taxi-covenant-1.1.4-5df105e8.tgz
-  '@arkade-taxi/protocol': file:vendor/carrier/arkade-taxi-protocol-1.1.4-5df105e8.tgz
-  '@arkade-taxi/client': file:vendor/carrier/arkade-taxi-client-1.1.4-5df105e8.tgz
+  '@arkade-taxi/covenant': file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz
+  '@arkade-taxi/protocol': file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz
+  '@arkade-taxi/client': file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz
   '@babel/core': '>=7.29.6 <8.0.0'
   js-yaml@<4: '>=3.15.0 <4.0.0'
   js-yaml@>=4: '>=4.2.0 <5.0.0'
@@ -31,8 +31,8 @@ importers:
         specifier: 0.1.23
         version: 0.1.23(typescript@5.9.3)
       '@arkade-taxi/client':
-        specifier: file:vendor/carrier/arkade-taxi-client-1.1.4-5df105e8.tgz
-        version: file:vendor/carrier/arkade-taxi-client-1.1.4-5df105e8.tgz
+        specifier: file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz
+        version: file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz
       '@base-ui/react':
         specifier: ^1.4.1
         version: 1.4.1(@date-fns/tz@1.4.1)(@types/react@18.3.26)(date-fns@4.1.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -247,30 +247,6 @@ packages:
       '@arkade-os/sdk':
         optional: true
 
-  '@arkade-os/sdk@0.5.14':
-    resolution: {integrity: sha512-XmIAC/Yaf6Cj+6bvD5QucHb2ENfquU9JbUFyyyIC1j2M2USfYGLHll5WrvhUE5oKBVbEyMWMWKaG/NoPgsjBjg==}
-    engines: {node: '>=22.13.0 <27'}
-    peerDependencies:
-      '@arkade-os/compiler': ^0.1.0-rc.1
-      '@react-native-async-storage/async-storage': '>=1.0.0'
-      expo: '>=54.0.0'
-      expo-background-task: ~1.0.10 || >=55.0.0
-      expo-sqlite: ~16.0.10 || >=55.0.0
-      expo-task-manager: ~14.0.9 || >=55.0.0
-    peerDependenciesMeta:
-      '@arkade-os/compiler':
-        optional: true
-      '@react-native-async-storage/async-storage':
-        optional: true
-      expo:
-        optional: true
-      expo-background-task:
-        optional: true
-      expo-sqlite:
-        optional: true
-      expo-task-manager:
-        optional: true
-
   '@arkade-os/sdk@0.5.21':
     resolution: {integrity: sha512-r5U9L14XmuXpfxtKldlPn6mqF2g/PyYWq8SaRNd9WViie045E96Oa0ZA6vAB0GISVqTfEbOfDuSEHJvqPLJz5A==}
     engines: {node: '>=22.13.0 <27'}
@@ -303,17 +279,17 @@ packages:
     resolution: {integrity: sha512-kkeP0neXUacHl6eoqFz4ezAJisXA2xlTvqQi8G7sabPirq2mtQxSo7bRq+rQNHSI3ckX+kH3KVHEQw4LM19EhA==}
     engines: {node: '>=22.13.0'}
 
-  '@arkade-taxi/client@file:vendor/carrier/arkade-taxi-client-1.1.4-5df105e8.tgz':
-    resolution: {integrity: sha512-77ZpY/j58LT3arAYjc6nbzM1U2FBZvjllW3rB3KlmxJBIoTl4hsnfQIxCvvC3jOimemLwYVEVD/Fsg/lixc4+A==, tarball: file:vendor/carrier/arkade-taxi-client-1.1.4-5df105e8.tgz}
-    version: 1.1.4
+  '@arkade-taxi/client@file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz':
+    resolution: {integrity: sha512-TVyVZK0CfX5yeIyeR7F4mqAq2tkNQSFTADksnfydjG9Mc7qjNgnxQnpyQ1+IQUC5KSPtBekWVAbI57/l5/uh/Q==, tarball: file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz}
+    version: 2.0.0
 
-  '@arkade-taxi/covenant@file:vendor/carrier/arkade-taxi-covenant-1.1.4-5df105e8.tgz':
-    resolution: {integrity: sha512-7MFT18dqxpmxEm19RF61+OGzwrlB/wJ0pkkEfcfjSHsEvf/I5beBVIF3DLhXX/A5lsa3N8Y4be93uMN4q7lbOA==, tarball: file:vendor/carrier/arkade-taxi-covenant-1.1.4-5df105e8.tgz}
-    version: 1.1.4
+  '@arkade-taxi/covenant@file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz':
+    resolution: {integrity: sha512-aD2txKWhzjojoFcEF1rZ2AKtrzKWRBBq5aj1QgfNxP6B9DlgoDm8B/bT+CDCLnozYoY3MGjFOueqGQ6RIwDiCg==, tarball: file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz}
+    version: 2.0.0
 
-  '@arkade-taxi/protocol@file:vendor/carrier/arkade-taxi-protocol-1.1.4-5df105e8.tgz':
-    resolution: {integrity: sha512-sHLPc/WL0Q9TyUthW2lZDkVOLiq3JntcrwRn5rUV7cPeBtXGwuwTCEPpDgAzEC4qzFyafk5IrQ2xsVxiXAfGCw==, tarball: file:vendor/carrier/arkade-taxi-protocol-1.1.4-5df105e8.tgz}
-    version: 1.1.4
+  '@arkade-taxi/protocol@file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz':
+    resolution: {integrity: sha512-KfB4emEXHogGnzsr77OizxnpjfZ92+QsbDNACnf0oRWiDUGvZT4Q0a/ByXx960sigPcPUyeEsEvAobrEHAcFsQ==, tarball: file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz}
+    version: 2.0.0
 
   '@asamuzakjp/css-color@3.2.0':
     resolution: {integrity: sha512-K1A6z8tS3XsmCMM86xoWdn7Fkdn9m6RSVtocUrJYIwZnFVkng/PvkEoWtOWmP+Scc6saYWHWZYbndEEXxl24jw==}
@@ -3355,26 +3331,6 @@ snapshots:
     optionalDependencies:
       '@arkade-os/sdk': 0.5.21
 
-  '@arkade-os/sdk@0.5.14':
-    dependencies:
-      '@bitcoinerlab/descriptors-scure': 3.1.7
-      '@marcbachmann/cel-js': 8.0.0
-      '@noble/curves': 2.4.0
-      '@noble/secp256k1': 3.0.0
-      '@scure/base': 2.4.0
-      '@scure/bip39': 2.4.0
-      '@scure/btc-signer': 2.4.1
-      bip68: 1.0.4
-      micro-packed: 0.11.1
-      ws-electrumx-client: 1.0.5
-    transitivePeerDependencies:
-      - '@ledgerhq/ledger-bitcoin'
-      - bip32
-      - bitcoinjs-lib
-      - bufferutil
-      - ecpair
-      - utf-8-validate
-
   '@arkade-os/sdk@0.5.21':
     dependencies:
       '@bitcoinerlab/descriptors-scure': 3.1.7
@@ -3428,11 +3384,11 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@arkade-taxi/client@file:vendor/carrier/arkade-taxi-client-1.1.4-5df105e8.tgz':
+  '@arkade-taxi/client@file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz':
     dependencies:
-      '@arkade-os/sdk': 0.5.14
-      '@arkade-taxi/covenant': file:vendor/carrier/arkade-taxi-covenant-1.1.4-5df105e8.tgz
-      '@arkade-taxi/protocol': file:vendor/carrier/arkade-taxi-protocol-1.1.4-5df105e8.tgz
+      '@arkade-os/sdk': 0.5.21
+      '@arkade-taxi/covenant': file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz
+      '@arkade-taxi/protocol': file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz
       '@noble/hashes': 2.4.0
       '@scure/base': 2.0.0
       '@scure/btc-signer': 2.4.1
@@ -3450,10 +3406,11 @@ snapshots:
       - expo-task-manager
       - utf-8-validate
 
-  '@arkade-taxi/covenant@file:vendor/carrier/arkade-taxi-covenant-1.1.4-5df105e8.tgz':
+  '@arkade-taxi/covenant@file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz':
     dependencies:
-      '@arkade-os/sdk': 0.5.14
+      '@arkade-os/sdk': 0.5.21
       '@noble/hashes': 2.4.0
+      '@scure/base': 2.4.0
       '@scure/btc-signer': 2.4.1
     transitivePeerDependencies:
       - '@arkade-os/compiler'
@@ -3469,7 +3426,7 @@ snapshots:
       - expo-task-manager
       - utf-8-validate
 
-  '@arkade-taxi/protocol@file:vendor/carrier/arkade-taxi-protocol-1.1.4-5df105e8.tgz': {}
+  '@arkade-taxi/protocol@file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz': {}
 
   '@asamuzakjp/css-color@3.2.0':
     dependencies:

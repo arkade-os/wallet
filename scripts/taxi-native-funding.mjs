@@ -361,7 +361,6 @@ export async function runFundingProof(
         wallet: wrapped,
         repository,
         discovery,
-        emulatorPubkey: env.VITE_EMULATOR_PUBKEY,
         policy: { drive: 'manual' },
       })
     repository = nodeSwapRepository({ network: 'regtest', path: database })

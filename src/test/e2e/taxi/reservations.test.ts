@@ -47,8 +47,7 @@ test('Ambiguous Taxi claim keeps its unspent input reserved across tab and worke
     const [transfer] = await fresh(known)
     expect(transfer.kind).toBe('covenant')
     const before = await ledger(parties)
-    const { emulatorUrl } = await (await fetch(`${taxiUrl}/v1/info`)).json()
-    const endpoint = new URL('/v1/tx', emulatorUrl).href
+    const endpoint = new URL('/v1/tx/submit', process.env.TAXI_REGTEST_ARKD_URL!).href
     let interrupted = 0
     await contexts[1].route(endpoint, async (route) => {
       if (route.request().method() !== 'POST') return route.continue()
@@ -171,7 +170,7 @@ test('Ambiguous Taxi claim keeps its unspent input reserved across tab and worke
     await next.removeLocatorHandler(claimSheet)
     await testInfo.attach('Persistent unspent Taxi hold financial evidence', {
       body: JSON.stringify({
-        injected: 'emulator submit connection reset before forwarding; provider acceptance is not asserted',
+        injected: 'arkd submit connection reset before arrival; provider acceptance is not asserted',
         transferId: transfer.id,
         held: recorded,
         unspentBefore,
