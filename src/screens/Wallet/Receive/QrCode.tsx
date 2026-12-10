@@ -169,25 +169,37 @@ export default function ReceiveQRCode() {
   const [formatsOpen, setFormatsOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   // Zero-balance account assets are not in the wallet prefetch. Ask once so they can join the picker.
+  // A finished response is kept across provider re-renders. It is dropped only when this wallet or network is gone.
   const accountMetadataAsked = useRef(new Set<string>())
+  const metadataWallet = useRef(svcWallet)
+  const metadataNetwork = useRef(operatorInfo.network)
+  const setCacheEntryRef = useRef(setCacheEntry)
+  setCacheEntryRef.current = setCacheEntry
+  if (metadataWallet.current !== svcWallet || metadataNetwork.current !== operatorInfo.network) {
+    accountMetadataAsked.current = new Set()
+    metadataWallet.current = svcWallet
+    metadataNetwork.current = operatorInfo.network
+  }
+  const missingAccountIds = designatedAccountAssetIds(operatorInfo.network)
+    .filter((id) => isVerifiedAsset(id) && !assetMetadataCache.has(id))
+    .join()
   useEffect(() => {
-    const assets = svcWallet?.assetManager
-    if (!assets) return
-    let stale = false
-    for (const id of designatedAccountAssetIds(operatorInfo.network)) {
-      if (!isVerifiedAsset(id) || assetMetadataCache.has(id) || accountMetadataAsked.current.has(id)) continue
+    const wallet = svcWallet
+    const network = operatorInfo.network
+    const assets = wallet?.assetManager
+    if (!assets || !missingAccountIds) return
+    for (const id of missingAccountIds.split(',')) {
+      if (accountMetadataAsked.current.has(id)) continue
       accountMetadataAsked.current.add(id)
       assets.getAssetDetails(id).then(
         (details) => {
-          if (!stale && details) setCacheEntry(id, details)
+          if (metadataWallet.current !== wallet || metadataNetwork.current !== network || !details) return
+          setCacheEntryRef.current(id, details)
         },
         (err: unknown) => consoleError(err, `error fetching metadata for ${id}`),
       )
     }
-    return () => {
-      stale = true
-    }
-  }, [assetMetadataCache, isVerifiedAsset, operatorInfo.network, setCacheEntry, svcWallet])
+  }, [missingAccountIds, operatorInfo.network, svcWallet])
 
   const prefersReducedMotion = useReducedMotion()
 
