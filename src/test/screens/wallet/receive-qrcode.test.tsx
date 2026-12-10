@@ -107,7 +107,11 @@ const mockNotificationsContextValue = {
 
 type RenderOverrides = {
   flow?: Partial<typeof mockFlowContextValue>
-  wallet?: Partial<typeof mockWalletContextValue>
+  wallet?: Partial<
+    Omit<typeof mockWalletContextValue, 'isVerifiedAsset'> & {
+      isVerifiedAsset: (assetId: string) => boolean
+    }
+  >
   config?: Partial<typeof mockConfigContextValue>
   fiat?: Partial<typeof mockFiatContextValue>
   limits?: Partial<typeof mockLimitsContextValue>
