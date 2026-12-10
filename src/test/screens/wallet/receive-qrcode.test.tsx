@@ -4,7 +4,7 @@ import { render, screen, act, fireEvent, waitFor, within } from '@testing-librar
 import { FlowContext, emptyRecvInfo } from '../../../providers/flow'
 import { LimitsContext } from '../../../providers/limits'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -13,7 +13,7 @@ import {
   mockSvcWallet,
   mockWalletContextValue,
 } from '../mocks'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { ConfigContext } from '../../../providers/config'
@@ -147,7 +147,7 @@ function buildTree(overrides?: RenderOverrides) {
     >
       <ToastProvider>
         <NavigationContext.Provider value={{ ...mockNavigationContextValue, ...overrides?.navigation }}>
-          <AspContext.Provider value={mockAspContextValue}>
+          <OperatorContext.Provider value={mockOperatorContextValue}>
             <ConfigContext.Provider value={{ ...config, updateConfig } as any}>
               <FiatContext.Provider value={{ ...mockFiatContextValue, ...overrides?.fiat } as any}>
                 <NotificationsContext.Provider
@@ -166,7 +166,7 @@ function buildTree(overrides?: RenderOverrides) {
                 </NotificationsContext.Provider>
               </FiatContext.Provider>
             </ConfigContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </NavigationContext.Provider>
       </ToastProvider>
     </LanguageContext.Provider>
@@ -978,9 +978,9 @@ describe('Receive QR Code screen — asset pill', () => {
 
 // The addresses are read from the wallet on every mount, and the Executor registration decides which ones.
 describe('Receive QR Code screen — Executor addresses', () => {
-  type Settlement = { status: 'success' | 'failure' | 'no-executor'; renewalAddress?: string }
+  type Settlement = { status: 'success' | 'failure' | 'no-executor' }
   const OWN = 'ark1ownaddr'
-  const RENEWAL = 'ark1renewalcontract'
+  const TWIN = 'ark1twincontract'
   const OWN_BOARDING = 'bc1ownboarding'
   const DELEGATED = 'bc1delegatedboarding'
 
@@ -992,7 +992,11 @@ describe('Receive QR Code screen — Executor addresses', () => {
     return buildTree({ flow: { recvInfo, setRecvInfo } as any, wallet })
   }
   const walletOf = (boarding: () => Promise<string>) =>
-    ({ ...mockSvcWallet, getAddress: async () => OWN, getBoardingAddress: boarding }) as any
+    ({
+      ...mockSvcWallet,
+      getAddress: async () => TWIN,
+      getBoardingAddress: boarding,
+    }) as any
   const copied = async () => {
     const button = await screen.findByRole('button', { name: 'Copy QR code' })
     await act(async () => {
@@ -1003,27 +1007,28 @@ describe('Receive QR Code screen — Executor addresses', () => {
 
   beforeEach(() => copyToClipboardMock.mockClear())
 
-  it('shows the renewal contract as the Ark address of a registered static wallet', async () => {
+  it('shows getAddress(), the renewal contract once registered, and not the wallet own address', async () => {
     const svcWallet = walletOf(async () => DELEGATED)
-    const executorSettled = async (): Promise<Settlement> => ({ status: 'success', renewalAddress: RENEWAL })
+    const executorSettled = async (): Promise<Settlement> => ({ status: 'success' })
     render(<Harness wallet={{ svcWallet, executorSettled } as any} />)
 
     await screen.findByRole('button', { name: 'Copy QR code' })
     const uri = await copied()
-    expect(uri).toContain(RENEWAL)
+    expect(uri).toContain(TWIN)
     expect(uri).toContain(DELEGATED)
     expect(uri).not.toContain(OWN)
   })
 
   it.each<[string, Settlement]>([
-    ['no renewal address is recorded (HD wallet or failed registration)', { status: 'failure' }],
+    ['the registration failed', { status: 'failure' }],
     ['there is no Executor', { status: 'no-executor' }],
-  ])('shows getAddress() when %s', async (_name, settlement) => {
+  ])('shows what getAddress() answers when %s', async (_name, settlement) => {
     const svcWallet = walletOf(async () => OWN_BOARDING)
     render(<Harness wallet={{ svcWallet, executorSettled: async () => settlement } as any} />)
 
     const uri = await copied()
-    expect(uri).toContain(OWN)
+    expect(uri).toContain(TWIN)
+    expect(uri).not.toContain(OWN)
     expect(uri).toContain(OWN_BOARDING)
   })
 
@@ -1037,7 +1042,7 @@ describe('Receive QR Code screen — Executor addresses', () => {
 
     expect(screen.queryByRole('button', { name: 'Copy QR code' })).not.toBeInTheDocument()
     registered = true
-    await act(async () => settle({ status: 'success', renewalAddress: RENEWAL }))
+    await act(async () => settle({ status: 'success' }))
 
     const uri = await copied()
     expect(uri).toContain(DELEGATED)
@@ -1059,20 +1064,21 @@ describe('Receive QR Code screen — Executor addresses', () => {
 
   it('binds the Taxi choice and its request to the renewal contract it shows', async () => {
     const svcWallet = walletOf(async () => DELEGATED)
-    const executorSettled = async (): Promise<Settlement> => ({ status: 'success', renewalAddress: RENEWAL })
+    const executorSettled = async (): Promise<Settlement> => ({ status: 'success' })
     render(<Harness wallet={{ svcWallet, executorSettled } as any} />)
 
     const choose = await screen.findByText('Choose Taxi')
-    expect(choose).toHaveAttribute('data-receiver', RENEWAL)
+    expect(choose).toHaveAttribute('data-receiver', TWIN)
     fireEvent.click(choose)
     const uri = await copied()
-    expect(uri).toContain(`ark=${RENEWAL}`)
+    expect(uri).toContain(`ark=${TWIN}`)
     expect(uri).toContain('taxi=')
     expect(uri).not.toContain(OWN)
   })
 
   it('drops a Taxi choice made for the own address once the QR moves to the renewal contract', async () => {
-    const svcWallet = walletOf(async () => DELEGATED)
+    let registered = false
+    const svcWallet = { ...walletOf(async () => DELEGATED), getAddress: async () => (registered ? TWIN : OWN) }
     const failed = async (): Promise<Settlement> => ({ status: 'failure' })
     const { rerender } = render(
       <Harness wallet={{ svcWallet, executorSettled: failed, executorSettledCount: 0 } as any} />,
@@ -1081,12 +1087,13 @@ describe('Receive QR Code screen — Executor addresses', () => {
     expect(await copied()).toContain(`ark=${OWN}`)
     expect(await copied()).toContain('taxi=')
 
-    const registered = async (): Promise<Settlement> => ({ status: 'success', renewalAddress: RENEWAL })
-    rerender(<Harness wallet={{ svcWallet, executorSettled: registered, executorSettledCount: 1 } as any} />)
+    registered = true
+    const success = async (): Promise<Settlement> => ({ status: 'success' })
+    rerender(<Harness wallet={{ svcWallet, executorSettled: success, executorSettledCount: 1 } as any} />)
 
-    await waitFor(async () => expect(await copied()).toContain(`ark=${RENEWAL}`))
+    await waitFor(async () => expect(await copied()).toContain(`ark=${TWIN}`))
     expect(await copied()).not.toContain('taxi=')
-    expect(screen.getByText('Choose Taxi')).toHaveAttribute('data-receiver', RENEWAL)
+    expect(screen.getByText('Choose Taxi')).toHaveAttribute('data-receiver', TWIN)
   })
 
   it('keeps an amount entered while the addresses were still being read', async () => {

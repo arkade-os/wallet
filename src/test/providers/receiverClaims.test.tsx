@@ -3,14 +3,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CovenantSpendBusyError } from '@arkade-taxi/client'
 import type { ClaimWatch } from '@arkade-taxi/client/wallet'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { WalletContext } from '../../providers/wallet'
 import { ReceiverClaimsContext, ReceiverClaimsProvider } from '../../providers/receiverClaims'
 import { claimKey, type walletClaimWatch } from '../../lib/receiverClaims'
 import { translations } from '../../lib/i18n'
 import { rememberReceiverTaxi } from '../../lib/storage'
-import { mockAspContextValue, mockConfigContextValue, mockWalletContextValue } from '../screens/mocks'
+import { mockOperatorContextValue, mockConfigContextValue, mockWalletContextValue } from '../screens/mocks'
 
 const TAXI = 'https://taxi.test'
 const OPERATOR = 'ab'.repeat(32)
@@ -104,7 +104,7 @@ function Claimable() {
 
 const renderClaims = (wallet: Record<string, unknown>, config: Record<string, unknown> = {}) => {
   const tree = (overrides: Record<string, unknown> = {}) => (
-    <AspContext.Provider value={mockAspContextValue as never}>
+    <OperatorContext.Provider value={mockOperatorContextValue as never}>
       <ConfigContext.Provider
         value={
           {
@@ -131,7 +131,7 @@ const renderClaims = (wallet: Record<string, unknown>, config: Record<string, un
           </ReceiverClaimsProvider>
         </WalletContext.Provider>
       </ConfigContext.Provider>
-    </AspContext.Provider>
+    </OperatorContext.Provider>
   )
   const view = render(tree())
   return { ...view, rerenderWith: (overrides: Record<string, unknown>) => view.rerender(tree(overrides)) }
@@ -146,7 +146,7 @@ describe('Taxi claim watch', () => {
     feed.claims = []
     feed.subscribed = []
     feed.purchase.mockReset()
-    rememberReceiverTaxi({ network: mockAspContextValue.aspInfo.network, url: TAXI, operatorKey: OPERATOR })
+    rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
   })
 
   it('offers a claim bound to the Executor renewal contract the wallet showed', async () => {
@@ -173,24 +173,21 @@ describe('Taxi claim watch', () => {
   it('watches the renewal contract the session shows even when it belongs to a rotated key', async () => {
     feed.claims = [claimFor(ROTATED)]
     const rotated = { ...row('renewal', ROTATED), metadata: { signingDescriptor: "tr([00000000/86'/1'/0']xpub/0/1)" } }
-    renderClaims({ svcWallet: walletWith(async () => [rotated]), executorRenewalAddress: ROTATED })
+    renderClaims({ svcWallet: { ...walletWith(async () => [rotated]), getAddress: async () => ROTATED } })
 
     await waitFor(() => expect(offered()).toHaveTextContent(claimKey(TAXI, 't1')))
-    expect(feed.subscribed.sort()).toEqual([OWN, ROTATED].sort())
+    expect(feed.subscribed).toEqual([ROTATED])
   })
 
-  it('adds a renewal contract shown later to the watch, and leaves the wallet alone when the session clears it', async () => {
+  it('adds the renewal contract the wallet answers once the Executor registers it', async () => {
     feed.claims = [claimFor(RENEWAL)]
     const getAddress = vi.fn(async () => OWN)
-    const view = renderClaims({ svcWallet: { ...walletWith(async () => []), getAddress } })
+    const view = renderClaims({ svcWallet: { ...walletWith(async () => []), getAddress }, executorSettledCount: 0 })
     await waitFor(() => expect(feed.subscribed).toEqual([OWN]))
 
-    view.rerenderWith({ executorRenewalAddress: RENEWAL })
+    getAddress.mockResolvedValue(RENEWAL)
+    view.rerenderWith({ executorSettledCount: 1 })
     await waitFor(() => expect(offered()).toHaveTextContent(claimKey(TAXI, 't1')))
-
-    view.rerenderWith({ executorRenewalAddress: undefined })
-    await act(async () => {})
-    expect(getAddress).toHaveBeenCalledTimes(1)
     expect(feed.subscribed.sort()).toEqual([OWN, RENEWAL].sort())
   })
 

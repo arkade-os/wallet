@@ -3,7 +3,7 @@ import { ArkAddress, type IWallet, type NetworkName } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import TaxiDeliveryOptions from '../../../components/TaxiDeliveryOptions'
 import { TextSecondary } from '../../../components/Text'
-import { AspContext, type AspInfo } from '../../../providers/asp'
+import { OperatorContext, type OperatorInfo } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { atomicToUnits } from '../../../lib/assets'
 import type { Bip21Taxi } from '../../../lib/bip21'
@@ -38,7 +38,7 @@ const holdsClaimCoin = async (wallet: Pick<IWallet, 'getSpendableVtxos'>, receiv
 
 const checkOwnTaxi = async (
   url: string,
-  aspInfo: AspInfo,
+  operatorInfo: OperatorInfo,
   assetId: string | undefined,
   receiverAddress: string,
   satoshis = 0,
@@ -51,7 +51,7 @@ const checkOwnTaxi = async (
   let base: Omit<TaxiProbeContext, 'assetId'>
   try {
     base = {
-      ...arkadeContextOf(aspInfo, () => Promise.reject(new Error('offering a Taxi reads no chain tip'))),
+      ...arkadeContextOf(operatorInfo, () => Promise.reject(new Error('offering a Taxi reads no chain tip'))),
       receiverAddress,
       fetch: boundedFetch,
       pageProtocol: window.location.protocol,
@@ -127,9 +127,9 @@ export default function TaxiChoice({
   value,
   onChange,
 }: TaxiChoiceProps) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { svcWallet } = useContext(WalletContext)
-  const url = aspInfo.network ? getReceiverTaxiUrlForNetwork(aspInfo.network as NetworkName) : undefined
+  const url = operatorInfo.network ? getReceiverTaxiUrlForNetwork(operatorInfo.network as NetworkName) : undefined
   const [offer, setOffer] = useState<TaxiOffer>({ status: 'checking' })
   const userChoice = useRef(false)
 
@@ -139,7 +139,7 @@ export default function TaxiChoice({
     if (!url) return
     let cancelled = false
     setOffer({ status: 'checking' })
-    checkOwnTaxi(url, aspInfo, assetId, receiverAddress, satoshis, svcWallet)
+    checkOwnTaxi(url, operatorInfo, assetId, receiverAddress, satoshis, svcWallet)
       .catch((error): TaxiOffer => {
         consoleError(error, 'error checking the Taxi')
         return { status: 'unavailable', reason: TAXI_REFUSAL_TEXT.unreachable }
@@ -166,7 +166,7 @@ export default function TaxiChoice({
     }
     // Not svcWallet: the service worker's self-heal replaces it, and re-running would drop her chosen Taxi.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, aspInfo.url, aspInfo.signerPubkey, assetId, satoshis, receiverAddress])
+  }, [url, operatorInfo.url, operatorInfo.signerPubkey, assetId, satoshis, receiverAddress])
 
   if (!url || offer.status === 'checking') return null
   if (offer.status === 'unavailable') return <TextSecondary>{`Taxi unavailable: ${offer.reason}`}</TextSecondary>
@@ -208,7 +208,7 @@ export default function TaxiChoice({
             ? chosen.units === 0n
               ? 'The payer needs no carrier. Taxi has no service fee; you use your own sats to claim the delivery.'
               : 'The payer needs no carrier. You pay the service fee when you claim the delivery.'
-            : `Taxi adds ${offer.topup} sats to deliver a full ${Number(offer.topup) + satoshis!}-sat coin. To claim your ${satoshis} sats, use a coin of at least ${Number(aspInfo.dust) - satoshis!} sats from your wallet to repay Taxi. This is not a service fee.` +
+            : `Taxi adds ${offer.topup} sats to deliver a full ${Number(offer.topup) + satoshis!}-sat coin. To claim your ${satoshis} sats, use a coin of at least ${Number(operatorInfo.dust) - satoshis!} sats from your wallet to repay Taxi. This is not a service fee.` +
               (chosen.claimCoin === false
                 ? ' You do not currently have a compatible coin to claim it. If unclaimed, the payment can return to the payer.'
                 : '')

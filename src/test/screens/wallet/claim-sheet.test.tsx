@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import ClaimSheet from '../../../screens/Wallet/Receive/ClaimSheet'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { WalletContext } from '../../../providers/wallet'
 import { deliveredAssetId, type ClaimPlan, type ReceiverClaim } from '../../../lib/receiverClaims'
 import { truncatedAssetId } from '../../../lib/assets'
-import { mockAspContextValue, mockConfigContextValue, mockWalletContextValue } from '../mocks'
+import { mockOperatorContextValue, mockConfigContextValue, mockWalletContextValue } from '../mocks'
 
 const claim: ReceiverClaim = {
   transferId: 'delivery',
@@ -118,7 +118,7 @@ describe('Taxi claim asset amounts', () => {
     'uses $ticker with verified=$verified, decimals=$decimals and showBalance=$showBalance',
     ({ verified, metadataTicker, decimals, ticker, delivery, fare, retained, showBalance }) => {
       render(
-        <AspContext.Provider value={mockAspContextValue}>
+        <OperatorContext.Provider value={mockOperatorContextValue}>
           <ConfigContext.Provider
             value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, showBalance } }}
           >
@@ -134,7 +134,7 @@ describe('Taxi claim asset amounts', () => {
               <ClaimSheet claim={claim} plan={plan} />
             </WalletContext.Provider>
           </ConfigContext.Provider>
-        </AspContext.Provider>,
+        </OperatorContext.Provider>,
       )
       expect(
         screen.getByText(showBalance ? `${delivery} ${ticker}` : `\u2022\u2022\u2022\u2022 ${ticker}`),

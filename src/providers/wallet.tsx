@@ -10,6 +10,7 @@ import {
   IVtxoManager,
   IndexedDBWalletRepository,
   IndexedDBContractRepository,
+  toXOnlySignerHex,
   type Activity,
   type Identity,
   type ServiceWorkerWalletMode,
@@ -32,12 +33,13 @@ import {
   type TransactionActivityMetadata,
 } from '../lib/storage'
 import { NavigationContext, Pages } from './navigation'
-import { getBalance, getUnrolledVtxos, getVtxos, settleVtxos } from '../lib/asp'
+import { canOpenWithCachedOperator, getBalance, getUnrolledVtxos, getVtxos, settleVtxos } from '../lib/operator'
+import { decodeArkAddress } from '../lib/address'
 import { resolveExits, subtractExitedAssets, type ExitRecord } from '../lib/exitHistory'
-import { AspContext } from './asp'
+import { OperatorContext } from './operator'
 import { AssetsContext } from './assets'
 import { NotificationsContext } from './notifications'
-import { FlowContext } from './flow'
+import { FlowContext, type InitInfo } from './flow'
 import { arkNoteInUrl } from '../lib/arknote'
 import { deepLinkInUrl } from '../lib/deepLink'
 import { assetNameChanged, referencedAssetIds } from '../lib/assets'
@@ -54,6 +56,7 @@ import { lnurlResyncOnPayment, syncLnurlActivity } from '../lib/lnurlActivitySyn
 import { assetSwapRepository, type WalletAssetSwap } from '../lib/swapRepository'
 import { nsecToPrivateKey, getPrivateKey, noUserDefinedPassword } from '../lib/privateKey'
 import { hasMnemonic, getMnemonic, deriveNostrKeyFromMnemonic } from '../lib/mnemonic'
+import { passkeyMnemonic } from '../lib/passkey'
 import { resolveWalletMode } from '../lib/walletMode'
 import { calcBatchLifetimeMs, calcNextRollover } from '../lib/wallet'
 import { setLoadingStatus } from '../lib/loadingStatus'
@@ -62,7 +65,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { ConfigContext } from './config'
 import {
   defaultPassword,
-  getEmulatorPubkeyOverrideForNetwork,
+  getExecutorEmulatorPubkeyOverrideForNetwork,
   getExecutorParams,
   getExecutorUrlForNetwork,
   isMainnet,
@@ -83,8 +86,8 @@ const ASSET_METADATA_FETCH_CONCURRENCY = 4
 const ASSET_METADATA_FETCH_TIMEOUT_MS = 5_000
 
 interface InitSvcWorkerWalletParams {
-  arkServerUrl: string
-  expectedNetwork: NetworkName
+  expectedNetwork?: NetworkName
+  operatorUrl: string
   identity: Identity
   retryCount?: number
   maxRetries?: number
@@ -104,11 +107,9 @@ export type WalletAuthState = 'unknown' | 'passwordless' | 'locked' | 'authentic
  * service worker has no executor manager"; `failure` means at least one of the two registrations threw. */
 export type ExecutorStatus = 'no-executor' | 'pending' | 'success' | 'failure'
 
-/** What `executorSettled` resolves with. `renewalAddress` is the Executor renewal contract (an Ark address) and is
- * only ever set on static wallets: on an HD wallet a coin there would rotate the boarding address. */
+/** What `executorSettled` resolves with. */
 export interface ExecutorSettlement {
   status: Exclude<ExecutorStatus, 'pending'>
-  renewalAddress?: string
 }
 
 const noExecutorSettlement: ExecutorSettlement = { status: 'no-executor' }
@@ -119,11 +120,14 @@ interface WalletContextProps {
     privateKey?: Uint8Array
     walletMode?: ServiceWorkerWalletMode
     restoring?: boolean
+    /** Onboarding sets this; the unlock paths omit it and keep the flags already stored. */
+    passkeyUnlock?: InitInfo['passkeyUnlock']
   }) => Promise<void>
   lockWallet: () => Promise<void>
   resetWallet: () => Promise<void>
   settlePreconfirmed: () => Promise<void>
   unlockWallet: (password: string) => Promise<void>
+  unlockWithPasskey: () => Promise<void>
   updateWallet: (w: Wallet | ((prev: Wallet) => Wallet)) => void
   isLocked: () => Promise<boolean>
   reloadWallet: (svcWallet?: ServiceWorkerWallet) => Promise<void>
@@ -163,11 +167,10 @@ interface WalletContextProps {
   /** Bumped when a registration settles, for consumers that stopped waiting and need to read again. */
   executorSettledCount: number
   executorStatus: ExecutorStatus
-  /** The Executor renewal contract of a static wallet, once registered. Display only: it is not the wallet's own
-   * address, and every other Ark-address use stays on `getAddress()`. */
-  executorRenewalAddress?: string
   /** The worker's first contract sync since setup has not landed: balances and history are stored data. */
   syncing?: boolean
+  revalidatingOperator?: boolean
+  operatorRevalidationFailed?: boolean
   satsPreview?: number
   booting?: boolean
   loadError: string | null
@@ -183,6 +186,7 @@ export const WalletContext = createContext<WalletContextProps>({
   resetWallet: () => Promise.resolve(),
   settlePreconfirmed: () => Promise.resolve(),
   unlockWallet: () => Promise.resolve(),
+  unlockWithPasskey: () => Promise.resolve(),
   updateWallet: () => {},
   reloadWallet: () => Promise.resolve(),
   restartWallet: () => Promise.resolve(),
@@ -232,7 +236,7 @@ const readSwapRecordAssets = async (): Promise<string[]> => {
 }
 
 export const WalletProvider = ({ children }: { children: ReactNode }) => {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { isRegistered } = useContext(AssetsContext)
   const { initialiseNostrBackup } = useContext(BackupContext)
   const { config, updateConfig } = useContext(ConfigContext)
@@ -249,7 +253,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     lnSends: LnSendView[]
     exits: ExitRecord[]
   }>({ activities: [], metadata: {}, lnSends: [], exits: [] })
-  const taxiActivities = useTaxiActivity(aspInfo.network)
+  const taxiActivities = useTaxiActivity(operatorInfo.network)
   const [assetSwaps, setAssetSwaps] = useState<WalletAssetSwap[]>([])
   const [wallet, setWallet] = useState(() => readWalletFromStorage() ?? defaultWallet)
   const satsPreview = useMemo(() => readLastSats(wallet.pubkey), [wallet.pubkey])
@@ -262,6 +266,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   renderedSvcWallet.current = svcWallet
   const [dataReady, setDataReady] = useState(false)
   const [syncing, setSyncing] = useState(() => Boolean(wallet.pubkey))
+  const [operatorRevalidation, setOperatorRevalidation] = useState<'ready' | 'checking' | 'failed'>('ready')
+  const revalidatingOperator = operatorRevalidation !== 'ready'
   const [booting, setBooting] = useState(() => Boolean(wallet.pubkey))
   const [loadError, setLoadError] = useState<string | null>(null)
   const [authState, setAuthState] = useState<WalletAuthState>('unknown')
@@ -272,6 +278,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const [vtxoManager, setVtxoManager] = useState<IVtxoManager>()
 
   const hasLoadedOnce = useRef(false)
+  // A passkey-unlocked wallet has no default password to test, so whether it is open is whether this session opened it.
+  const openedThisSession = useRef(false)
   const assetMetadataCache = useRef<Map<string, CachedAssetDetails>>(readAssetMetadataFromStorage() ?? new Map())
   const assetMetadataFailures = useRef(readAssetMetadataFailuresFromStorage())
   const assetMetadataFetches = useRef(new Set<string>())
@@ -303,11 +311,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         lnSends: history.lnSends,
         exits: history.exits,
         taxi: taxiActivities,
-        network: aspInfo.network,
+        network: operatorInfo.network,
         assetDisplay: (id) => assetMetadataCache.current.get(id)?.metadata,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [history, assetSwaps, taxiActivities, aspInfo.network, assetDisplayVersion],
+    [history, assetSwaps, taxiActivities, operatorInfo.network, assetDisplayVersion],
   )
 
   const ungroupedTxs = useMemo(
@@ -323,6 +331,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const walletMounted = useRef(true)
   const activeWalletRef = useRef<{ wallet: ServiceWorkerWallet; network: NetworkName; signal: AbortSignal }>()
   const reinitInProgress = useRef(false)
+  const restartForSigner = useRef<string>()
   const initAbortRef = useRef<AbortController | null>(null)
   // One per init session; a session that no longer owns it cannot settle, store an address or reload for the next.
   const executorSessionRef = useRef<{
@@ -331,7 +340,6 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     resolve: (settlement: ExecutorSettlement) => void
   } | null>(null)
   const [executorStatus, setExecutorStatus] = useState<ExecutorStatus>('no-executor')
-  const [executorRenewalAddress, setExecutorRenewalAddress] = useState<string>()
   const [executorSettledCount, setExecutorSettledCount] = useState(0)
   // Stable identity: consumers put it in effect dependencies. Reads the live session, so a promise created after
   // the consumer rendered is still the one it gets.
@@ -348,6 +356,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   configRef.current = config
   const walletRef = useRef(wallet)
   walletRef.current = wallet
+  // Same hazard: the swap resolver's closure would otherwise keep an early `operatorInfo`.
+  const operatorUnreachable = useRef(operatorInfo.unreachable)
+  useEffect(() => {
+    operatorUnreachable.current = operatorInfo.unreachable
+  }, [operatorInfo.unreachable])
+
   // Each init gets its own AbortSignal; lock/reset aborts the current signal
   // with 'lock-reset' so stale paths can decide whether to tear down the SW.
   // A new init aborts the previous with 'init', which means "abandon, don't clear".
@@ -370,7 +384,6 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     executorSessionRef.current?.resolve(noExecutorSettlement)
     executorSessionRef.current = null
     setExecutorStatus('no-executor')
-    setExecutorRenewalAddress(undefined)
   }
 
   const beginExecutorSession = (signal: AbortSignal) => {
@@ -379,7 +392,6 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     const session = { signal, promise, resolve }
     executorSessionRef.current = session
     setExecutorStatus('pending')
-    setExecutorRenewalAddress(undefined)
     return session
   }
 
@@ -555,7 +567,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     if (!isDevAutoInit || devAutoInitFailed) return
     if (initialized) return
-    if (!aspInfo.url) return
+    if (!operatorInfo.url) return
 
     let cancelled = false
     let watchdog: ReturnType<typeof setTimeout> | undefined
@@ -603,7 +615,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       clearTimeout(watchdog)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aspInfo.url, initialized, devAutoInitFailed, isDevAutoInit, devMnemonic, devNsec])
+  }, [operatorInfo.url, initialized, devAutoInitFailed, isDevAutoInit, devMnemonic, devNsec])
 
   useEffect(() => {
     // skip auth check when dev auto-init will handle it
@@ -621,7 +633,13 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     let cancelled = false
     setAuthState('unknown')
 
+    if ((wallet.passkeyPrf || wallet.lockedByBiometrics) && openedThisSession.current) {
+      setAuthState('authenticated')
+      return
+    }
+
     const detectPasswordState = async () => {
+      if (wallet.passkeyPrf) return false // only its passkey opens it
       if (hasMnemonic()) {
         try {
           await getMnemonic(defaultPassword)
@@ -646,13 +664,15 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [wallet.pubkey])
 
-  // History is loaded after `client.ready` (see SwapsProvider). Skip here when
-  // url and network are set — that is the path that starts the swap client.
-  // This branch is not first unlock: `initWallet` already had a server URL.
+  // Local history must be usable even when the swap client's restore needs the indexer.
+  const wasOperatorUnreachable = useRef(operatorInfo.unreachable)
   useEffect(() => {
+    const reconnected = wasOperatorUnreachable.current && !operatorInfo.unreachable
+    wasOperatorUnreachable.current = operatorInfo.unreachable
     if (!svcWallet) return
-    if (!aspInfo.url || !aspInfo.network) reloadWallet().catch(consoleError)
-  }, [svcWallet, aspInfo.url, aspInfo.network])
+    if (reconnected || operatorInfo.unreachable || !operatorInfo.url || !operatorInfo.network)
+      reloadWallet().catch(consoleError)
+  }, [svcWallet, operatorInfo.unreachable, operatorInfo.url, operatorInfo.network])
 
   useEffect(() => {
     if (!import.meta.env.DEV || !isDevAutoInit) return
@@ -675,16 +695,16 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     const computeThresholds = async () => {
       try {
         const allVtxos = await svcWallet.getVtxos({ withRecoverable: true })
-        const batchLifetimeMs = await calcBatchLifetimeMs(allVtxos, new Indexer(aspInfo))
+        const batchLifetimeMs = await calcBatchLifetimeMs(allVtxos, new Indexer(operatorInfo))
         const thresholdMs = Math.floor((batchLifetimeMs * maxPercentage) / 100)
-        const nextRollover = await calcNextRollover(vtxos.spendable, svcWallet, aspInfo)
+        const nextRollover = await calcNextRollover(vtxos.spendable, svcWallet, operatorInfo)
         updateWallet((prev) => ({ ...prev, nextRollover, thresholdMs }))
       } catch (err) {
         consoleError(err, 'Error computing rollover thresholds')
       }
     }
     computeThresholds()
-  }, [initialized, vtxos, svcWallet, aspInfo])
+  }, [initialized, vtxos, svcWallet, operatorInfo])
 
   // fetch verified assets list once on startup
   useEffect(() => {
@@ -855,7 +875,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     params: InitSvcWorkerWalletParams,
   ): Promise<boolean> => {
     const {
-      arkServerUrl,
+      operatorUrl,
       expectedNetwork,
       retryCount = 0,
       maxRetries = 2,
@@ -901,12 +921,10 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       const svcWallet = await ServiceWorkerWallet.setup({
         serviceWorkerPath: '/wallet-service-worker.mjs',
         identity,
-        arkServer: { url: arkServerUrl },
         expectedNetwork,
+        operatorUrl,
         executorUrl,
         walletMode: mode,
-        // Contract sync finishes in the background; the coin-event reload below repaints. Not lazyBoarding: its
-        // refresh is never retried, and its UTXO_UPDATE carries every stored coin, which the receive screen reads as a payment.
         lazyInitialization: true,
         storage: { walletRepository, contractRepository },
         serviceWorkerActivationTimeoutMs: SERVICE_WORKER_ACTIVATION_TIMEOUT_MS,
@@ -933,7 +951,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       // lockup is spent. Needs no client lock, so a passive tab still groups.
       svcWallet.activity.use(
         swapRecordResolver(undefined, async (script) => {
-          const reader = await svcWallet.getArkadeReader()
+          if (operatorUnreachable.current) return []
+          const reader = await svcWallet.getOutputIndexer()
           const { vtxos } = await reader.getVtxos({ scripts: [script] })
           return vtxos
         }),
@@ -954,7 +973,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       }
 
       const vtxoMgr = await svcWallet.getVtxoManager()
-      const { walletInitialized } = await svcWallet.getStatus()
+      const { walletInitialized, providerConnectionState } = await svcWallet.getStatus()
 
       // Single checkpoint before any state/listener commits. Migration and
       // getVtxoManager/getStatus are side-effect-free w.r.t. React/DOM, so
@@ -964,81 +983,35 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         return false
       }
 
-      activeWalletRef.current = { wallet: svcWallet, network: expectedNetwork, signal }
+      activeWalletRef.current = {
+        wallet: svcWallet,
+        network: expectedNetwork ?? (operatorInfo.network as NetworkName),
+        signal,
+      }
       setSvcWallet(svcWallet)
       setVtxoManager(vtxoMgr)
       setInitialized(walletInitialized)
       setSyncing(true)
+      if (providerConnectionState?.mode === 'degraded' && providerConnectionState.provider === 'arkade') {
+        setOperatorRevalidation('checking')
+      }
 
       // Safe on every unlock: watches are keyed by txid and the confirmation queue ignores a key it already holds.
       resumeLnurlConfirmations()
-      // Idempotent on the Executor. Not awaited: an unreachable Executor leaves the wallet's own boarding address,
-      // and the wallet renews its coins itself. The session lets Receive wait (bounded) for the outcome, because the
-      // SDK answers `getBoardingAddress()` with the wallet's own address until the watch is registered.
-      if (executorUrl) {
-        const network = expectedNetwork
-        const session = beginExecutorSession(signal)
-        const isCurrent = () => executorSessionRef.current === session && !signal.aborted
-        const settle = (settlement: ExecutorSettlement) => {
-          if (!isCurrent()) return
-          setExecutorStatus(settlement.status)
-          setExecutorRenewalAddress(settlement.renewalAddress)
-          setExecutorSettledCount((n) => n + 1)
-          session.resolve(settlement)
-        }
-        // async, so that even a synchronous throw lands in the catch rather than failing the startup
-        ;(async () => {
-          const executor = await svcWallet.getExecutorManager()
-          if (!isCurrent()) return
-          if (!executor) return settle(noExecutorSettlement)
-          const params = getExecutorParams(network)
-          // the emulator key swaps already trust; undefined keeps the SDK's pinned one
-          const options = { emulatorPubkey: getEmulatorPubkeyOverrideForNetwork(network) }
-          let failed = false
-          // Boarding first: renewal also covers every key that holds a live boarding watch. Each failure
-          // is its own, so a refused renewal neither hides a registered boarding nor skips its reload.
-          try {
-            await executor.registerBoarding(params, options)
-            if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
-          } catch (err) {
-            failed = true
-            consoleError(err, 'Executor boarding registration failed')
-          }
-          // Boarding cannot be cancelled: a lock, reset or newer init may have ended this session while it ran.
-          if (!isCurrent()) return
-          // Only a static wallet shows the renewal contract as its Ark address. On an HD wallet a coin there
-          // rotates the boarding address, and `registerRenewal().address` is exactly that contract.
-          let renewalAddress: string | undefined
-          try {
-            const renewal = await executor.registerRenewal(params, options)
-            if (mode === 'static') renewalAddress = renewal?.address || undefined
-            if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
-          } catch (err) {
-            // It can throw after registering the displayed key (an older key's renewal failing), without
-            // returning its address: the wallet then keeps showing its own, until an unlock where it succeeds.
-            failed = true
-            consoleError(err, 'Executor renewal registration failed')
-          }
-          settle({ status: failed ? 'failure' : 'success', renewalAddress })
-        })().catch((err) => {
-          consoleError(err, 'Executor registration failed')
-          settle({ status: 'failure' })
-        })
-      }
       // Receives that completed while the wallet was closed are the ones it can
       // never witness first-hand, so pull them once the wallet is usable.
       // Deliberately not awaited: an unreachable lnurl-server must cost the
       // activity view its attribution, never the wallet its startup.
       let lnurlSyncTail = Promise.resolve(0)
-      const syncLnurl = () => {
+      const syncLnurl = (isCurrentSession: () => boolean = () => !signal.aborted) => {
         const next = lnurlSyncTail
           .catch(() => 0)
           .then(async () => {
-            if (signal.aborted) return 0
+            if (!isCurrentSession()) return 0
             const arkadeAddress = await svcWallet.getAddress()
-            if (signal.aborted) return 0
+            if (!isCurrentSession()) return 0
             const boardingAddress = await svcWallet.getBoardingAddress().catch(() => undefined)
-            if (signal.aborted) return 0
+            if (!isCurrentSession()) return 0
             const { synced, failures } = await syncLnurlActivity(identity, arkadeAddress, { boardingAddress, signal })
             if (failures.length) consoleError(failures, 'lnurl activity sync failed')
             return synced
@@ -1049,13 +1022,80 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       const reloadAfterSync = () => {
         if (!signal.aborted) reloadWallet(svcWallet).catch(consoleError)
       }
-      syncLnurl()
-        .then((synced) => {
-          if (synced > 0) reloadAfterSync()
+      const refreshLnurlActivity = (isCurrentSession?: () => boolean) => {
+        syncLnurl(isCurrentSession)
+          .then((synced) => {
+            if (synced > 0) reloadAfterSync()
+          })
+          .catch((error) => {
+            consoleError(error, 'lnurl activity sync failed')
+          })
+      }
+      // Idempotent on the Executor. Not awaited: an unreachable Executor leaves the wallet's own boarding address,
+      // and the wallet renews its coins itself. The session lets Receive wait (bounded) for the outcome, because the
+      // SDK answers `getBoardingAddress()` with the wallet's own address until the watch is registered.
+      if (executorUrl) {
+        const network = operatorInfo.network as NetworkName
+        const session = beginExecutorSession(signal)
+        const isCurrent = () => executorSessionRef.current === session && !signal.aborted
+        const settle = (settlement: ExecutorSettlement) => {
+          if (!isCurrent()) return
+          setExecutorStatus(settlement.status)
+          setExecutorSettledCount((n) => n + 1)
+          session.resolve(settlement)
+        }
+        // async, so that even a synchronous throw lands in the catch rather than failing the startup
+        ;(async () => {
+          const executor = await svcWallet.getExecutorManager()
+          if (!isCurrent()) return
+          if (!executor) return settle(noExecutorSettlement)
+          const params = getExecutorParams(network)
+          // With an emulator key, registers the contract that standalone emulator co-signs. Without one
+          // (mutinynet), the SDK registers the operator-only templates, which need executor 0.0.7 and arkd 0.9.27.
+          const options = { emulatorPubkey: getExecutorEmulatorPubkeyOverrideForNetwork(network) }
+          let failed = false
+          let registered = false
+          // Boarding first: renewal also covers every key that holds a live boarding watch. Each failure
+          // is its own, so a refused renewal neither hides a registered boarding nor skips its reload.
+          try {
+            await executor.registerBoarding(params, options)
+            registered = true
+            if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
+          } catch (err) {
+            failed = true
+            consoleError(err, 'Executor boarding registration failed')
+          }
+          // Boarding cannot be cancelled: a lock, reset or newer init may have ended this session while it ran.
+          if (!isCurrent()) return
+          try {
+            await executor.registerRenewal(params, options)
+            registered = true
+            if (isCurrent()) {
+              reloadWallet(svcWallet).catch(consoleError)
+              refreshLnurlActivity(isCurrent)
+            }
+          } catch (err) {
+            failed = true
+            consoleError(err, 'Executor renewal registration failed')
+          }
+          // The SDK's restore() finds delegated coins only through the watches the wallet holds, and a wallet
+          // restored from its seed had none when it ran above: scan again, for rotated HD keys and the other
+          // contract of the same params. Before settling, so Receive does not show an address this moves past.
+          if (restoring && registered && isCurrent()) {
+            try {
+              await svcWallet.restore()
+              if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
+            } catch (err) {
+              consoleError(err, 'Error scanning for delegated coins on restore')
+            }
+          }
+          settle({ status: failed ? 'failure' : 'success' })
+        })().catch((err) => {
+          consoleError(err, 'Executor registration failed')
+          settle({ status: 'failure' })
         })
-        .catch((error) => {
-          consoleError(error, 'lnurl activity sync failed')
-        })
+      }
+      refreshLnurlActivity()
 
       // Cancel any pending reload from a previous wallet instance
       clearTimeout(reloadTimerRef.current)
@@ -1190,9 +1230,14 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     privateKey?: Uint8Array
     walletMode?: ServiceWorkerWalletMode
     restoring?: boolean
+    passkeyUnlock?: InitInfo['passkeyUnlock']
   }) => {
-    const arkServerUrl = aspInfo.url
-    const network = aspInfo.network as NetworkName
+    const operatorUrl = operatorInfo.url
+    const network = operatorInfo.network as NetworkName
+    if (!network || operatorUrl !== config.operatorUrl) throw new Error('Operator information is unavailable')
+    if (operatorInfo.unreachable && !canOpenWithCachedOperator(wallet, operatorInfo)) {
+      throw new Error('Operator information is unavailable')
+    }
 
     let identity: Identity
     let pubkey: string
@@ -1224,14 +1269,16 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
     const didInit = await initSvcWorkerWallet({
       identity,
-      arkServerUrl,
       expectedNetwork: network,
+      operatorUrl,
       executorUrl,
       walletMode,
       restoring: credentials.restoring,
     })
     if (!didInit) return
-    updateWallet({ ...wallet, network, pubkey })
+    openedThisSession.current = true
+    // One write with the pubkey: a failed init leaves no unlock method on a wallet that has none.
+    updateWallet((current) => ({ ...current, network, operatorUrl, pubkey, ...credentials.passkeyUnlock }))
     setInitialized(true)
   }
 
@@ -1247,9 +1294,20 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         await initWallet({ privateKey })
       }
     } catch (err) {
-      setAuthState('locked')
+      setAuthState(authState === 'passwordless' && operatorInfo.retryable ? 'passwordless' : 'locked')
       if (err instanceof DOMException) throw new Error('Invalid password')
       throw err instanceof Error ? err : new Error('Invalid password')
+    }
+  }
+
+  const unlockWithPasskey = async () => {
+    const mnemonic = await passkeyMnemonic(wallet, isMainnet(operatorInfo.network))
+    setAuthState('authenticated')
+    try {
+      await initWallet({ mnemonic })
+    } catch (err) {
+      setAuthState('locked')
+      throw err
     }
   }
 
@@ -1262,15 +1320,51 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const restartWallet = async (executorEnabled = config.executor) => {
     if (!svcWallet) return
     const identity = svcWallet.identity as Identity
-    const arkServerUrl = aspInfo.url
-    const executorUrl = executorEnabled ? getExecutorUrlForNetwork(aspInfo.network as NetworkName) : undefined
+    const operatorUrl = operatorInfo.url
+    const executorUrl = executorEnabled ? getExecutorUrlForNetwork(operatorInfo.network as NetworkName) : undefined
     await initSvcWorkerWallet({
       identity,
-      arkServerUrl,
-      expectedNetwork: aspInfo.network as NetworkName,
+      expectedNetwork: wallet.network || undefined,
+      operatorUrl,
       executorUrl,
     })
   }
+
+  useEffect(() => {
+    if (!svcWallet) return
+    if (operatorInfo.unreachable) {
+      setOperatorRevalidation('checking')
+      return
+    }
+    if (!revalidatingOperator || !operatorInfo.signerPubkey) return
+    let cancelled = false
+    const validateSigner = async () => {
+      const { serverPubKey } = decodeArkAddress(await svcWallet.getAddress())
+      if (cancelled) return
+      const signer = toXOnlySignerHex(operatorInfo.signerPubkey)
+      if (serverPubKey === signer) {
+        restartForSigner.current = undefined
+        setOperatorRevalidation('ready')
+        return
+      }
+      const scope = `${wallet.pubkey}:${operatorInfo.url}:${signer}`
+      if (restartForSigner.current === scope) {
+        setOperatorRevalidation('failed')
+        return
+      }
+      restartForSigner.current = scope
+      setOperatorRevalidation('checking')
+      await restartWallet()
+    }
+    validateSigner().catch((error) => {
+      if (!cancelled) setOperatorRevalidation('failed')
+      consoleError(error, 'Error revalidating the operator signer')
+    })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [operatorInfo, revalidatingOperator, svcWallet, wallet.pubkey])
 
   // Self-heal when the SW dies: re-run setup with the existing identity so
   // SwapsProvider and other consumers re-bind via setSvcWallet, instead of
@@ -1282,12 +1376,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     if (reinitInProgress.current) return
     reinitInProgress.current = true
     try {
-      const arkServerUrl = aspInfo.url
-      const executorUrl = config.executor ? getExecutorUrlForNetwork(aspInfo.network as NetworkName) : undefined
+      const operatorUrl = operatorInfo.url
+      const executorUrl = config.executor ? getExecutorUrlForNetwork(operatorInfo.network as NetworkName) : undefined
       const initialized = await initSvcWorkerWallet({
         identity,
-        arkServerUrl,
-        expectedNetwork: aspInfo.network as NetworkName,
+        expectedNetwork: wallet.network || undefined,
+        operatorUrl,
         executorUrl,
       })
       if (!initialized) return
@@ -1313,6 +1407,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     lnurlResyncRef.current?.cancel()
     unsubscribeWalletUpdates()
     await svcWallet.dispose()
+    openedThisSession.current = false
     setAuthState('locked')
     setInitialized(false)
     setDataReady(false)
@@ -1351,6 +1446,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     await svcWallet.clear()
     await svcWallet.walletRepository.clear()
     await svcWallet.contractRepository.clear()
+    openedThisSession.current = false
     setDataReady(false)
     setBooting(false)
     hasLoadedOnce.current = false
@@ -1360,8 +1456,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const settlePreconfirmed = async () => {
+    if (operatorInfo.unreachable) throw new Error(t('init.operatorUnreachable'))
+    if (revalidatingOperator) {
+      throw new Error(t(operatorRevalidation === 'failed' ? 'wallet.operatorSignerUnverified' : 'wallet.syncing'))
+    }
     if (!svcWallet || !vtxoManager) throw new Error('Service worker not initialized')
-    await settleVtxos(svcWallet, vtxoManager, aspInfo.dust, wallet.thresholdMs, aspInfo.fees?.intentFee)
+    await settleVtxos(svcWallet, vtxoManager, operatorInfo.dust, wallet.thresholdMs, operatorInfo.fees?.intentFee)
     notifyTxSettled()
   }
 
@@ -1393,6 +1493,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         resetWallet,
         settlePreconfirmed,
         unlockWallet,
+        unlockWithPasskey,
         updateWallet,
         wallet,
         walletLoaded,
@@ -1415,10 +1516,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         executorSettled,
         executorSettledCount,
         executorStatus,
-        executorRenewalAddress,
         satsPreview,
         booting,
-        syncing,
+        syncing: !operatorInfo.unreachable && (syncing || operatorRevalidation === 'checking'),
+        revalidatingOperator,
+        operatorRevalidationFailed: operatorRevalidation === 'failed',
         loadError,
         dismissLoadError,
         reloadWallet,

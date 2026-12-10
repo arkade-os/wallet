@@ -1,5 +1,5 @@
 import type { IWallet } from '@arkade-os/sdk'
-import type { AspInfo } from '../providers/asp'
+import type { OperatorInfo } from '../providers/operator'
 import { boundedFetch } from '@arkade-taxi/client/wallet'
 import type { AssetRfqSendDeps, PayRailUi } from './assetRfqWorkflow'
 import { walletArkadeContext } from './receiverTaxi'
@@ -14,14 +14,14 @@ export {
   type PayRailUi,
 } from './assetRfqWorkflow'
 export const walletAssetRfqDeps = (args: {
-  aspInfo: AspInfo
+  operatorInfo: OperatorInfo
   wallet: IWallet
   ui: PayRailUi
   quoteAssetPayment: AssetRfqSendDeps['quoteAssetPayment']
   acceptAssetPayment: AssetRfqSendDeps['acceptAssetPayment']
 }): AssetRfqSendDeps => ({
   wallet: args.wallet,
-  arkade: walletArkadeContext(args.aspInfo),
+  arkade: walletArkadeContext(args.operatorInfo),
   ui: args.ui,
   fetch: boundedFetch,
   pageProtocol: window.location.protocol,

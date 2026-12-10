@@ -1,20 +1,20 @@
-import { emptyAspInfo } from '../../lib/asp'
+import { emptyOperatorInfo } from '../../lib/operator'
 import { Pages } from '../../providers/navigation'
 import type { AppIntentState } from '../../lib/appIntent'
 import { emptyInitInfo, emptyNoteInfo, emptyRecvInfo, emptySendInfo } from '../../providers/flow'
-import { AspInfo } from '../../providers/asp'
+import { OperatorInfo } from '../../providers/operator'
 import { SingleKey, IVtxoManager } from '@arkade-os/sdk'
 import { vi } from 'vitest'
 import { Currencies, SettingsOptions, Themes, Unit } from '../../lib/types'
 import { AssetIconApprovalManager } from '../../lib/assetIconApproval'
 
-const mockAspInfo: AspInfo = {
-  ...emptyAspInfo,
+const mockOperatorInfo: OperatorInfo = {
+  ...emptyOperatorInfo,
   boardingExitDelay: BigInt(1024),
   checkpointTapscript: '',
   dust: BigInt(333),
   network: 'regtest',
-  url: 'http://asp.local',
+  url: 'http://operator.local',
   signerPubkey: 'mock_signer_pubkey',
   forfeitAddress: 'mock_forfeit_address',
   sessionDuration: BigInt(1024 * 60 * 17), // 17 minutes
@@ -48,11 +48,11 @@ export const mockIssuanceTxInfo = {
   type: 'sent',
 }
 
-export const mockAspContextValue = {
-  aspInfo: mockAspInfo,
+export const mockOperatorContextValue = {
+  operatorInfo: mockOperatorInfo,
   calcBestMarketHour: () => undefined,
   calcNextMarketHour: () => undefined,
-  setAspInfo: () => {},
+  setOperatorInfo: () => {},
 }
 
 export const mockBackupContextValue = {
@@ -69,7 +69,7 @@ export const mockConfigContextValue = {
   config: {
     announcementsSeen: [],
     apps: { assets: { enabled: true } },
-    aspUrl: 'http://asp.local',
+    operatorUrl: 'http://operator.local',
     dismissedBanners: [],
     executor: import.meta.env.VITE_EXECUTOR_ENABLED !== 'false',
     currency: Currencies.EUR,
@@ -134,6 +134,7 @@ export const mockWalletContextValue = {
   resetWallet: () => Promise.resolve(),
   settlePreconfirmed: () => Promise.resolve(),
   unlockWallet: () => Promise.resolve(),
+  unlockWithPasskey: () => Promise.resolve(),
   updateWallet: () => {},
   reloadWallet: () => Promise.resolve(),
   restartWallet: () => Promise.resolve(),
@@ -198,8 +199,8 @@ export const mockLimitsContextValue = {
 export const mockSvcWallet = {
   onWalletUpdate: vi.fn<(callback: (update: unknown) => void) => () => void>().mockReturnValue(() => {}),
   identity: SingleKey.fromRandomBytes(),
-  getArkadeInfo: () => Promise.resolve({}),
-  getArkadeReader: () => Promise.resolve({}),
+  getOperatorInfo: () => Promise.resolve({}),
+  getOutputIndexer: () => Promise.resolve({}),
   getAddress: () => '',
   getBoardingAddress: () => Promise.resolve(''),
   getBalance: () => Promise.resolve({}),

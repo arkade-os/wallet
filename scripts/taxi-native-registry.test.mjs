@@ -65,10 +65,10 @@ test('prepares the real public discovery snapshot before funding, without regist
     throw new Error('Unexpected chain submission')
   })
   const wallet = {
-    getArkadeInfo: async () => ({ network: 'regtest', signerPubkey: options.discoveryPubkey, deprecatedSigners: [] }),
+    getOperatorInfo: async () => ({ network: 'regtest', signerPubkey: options.discoveryPubkey, deprecatedSigners: [] }),
     send,
-    getArkadeReader: reader,
-    getArkadeBroadcaster: broadcaster,
+    getOutputIndexer: reader,
+    getSubmitProvider: broadcaster,
   }
   const unavailable = createSwapClient({
     wallet,

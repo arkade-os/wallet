@@ -151,7 +151,7 @@ export async function mintAsset(page: Page, opts: MintAssetOptions): Promise<voi
 
 export async function createWallet(page: Page): Promise<void> {
   await page.goto('/')
-  await page.getByText(`+ ${tr.init.createWallet}`).click()
+  await page.getByText(tr.init.createWallet).click()
   await waitForWalletPage(page)
 }
 
@@ -305,7 +305,6 @@ async function getSecret(page: Page): Promise<string> {
 }
 
 async function restoreWallet(page: Page, nsec: string): Promise<void> {
-  await page.getByText(tr.init.otherLoginOptions).click()
   await page.getByText(tr.init.restoreWallet).click()
   await page.locator('input[name="private-key"]').fill(nsec)
   await page.getByText(tr.common.continue, { exact: true }).click()
@@ -317,7 +316,7 @@ export async function fundWallet(page: Page, amount: number = 5000): Promise<num
   await faucetOffchain(arkAddress, amount)
   await waitForPaymentReceived(page)
   await navigateHome(page)
-  await page.getByText(tr.transaction.received).waitFor({ timeout: 10000 })
+  await page.getByText(tr.transaction.received).first().waitFor({ timeout: 10000 })
   const balanceText = await page.getByTestId('main-balance').innerText()
   const normalized = balanceText.replace(/[^\d.-]/g, '')
   const num = Number(normalized)

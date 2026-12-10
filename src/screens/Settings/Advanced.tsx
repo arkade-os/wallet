@@ -8,7 +8,7 @@ import Toggle from '../../components/Toggle'
 import { ConfigContext } from '../../providers/config'
 import { BackupContext } from '../../providers/backup'
 import { DevModeContext } from '../../providers/devMode'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { isMainnet } from '../../lib/constants'
 import { configuredLnurlServer } from '../../lib/receive/lnurlRail'
 import Padded from '../../components/Padded'
@@ -18,12 +18,12 @@ export default function Advanced() {
   const { config } = useContext(ConfigContext)
   const { backupAndUpdateConfig } = useContext(BackupContext)
   const { devMode } = useContext(DevModeContext)
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { t } = useTranslation()
   const rows = options
     .filter((o) => o.section === SettingsSections.Advanced)
     .filter((o) => o.option !== SettingsOptions.Contracts || devMode)
-    .filter((o) => o.option !== SettingsOptions.Server || !isMainnet(aspInfo.network))
+    .filter((o) => o.option !== SettingsOptions.Operator || !isMainnet(operatorInfo.network))
     .filter((o) => o.option !== SettingsOptions.Lnurl || Boolean(configuredLnurlServer()))
 
   return (

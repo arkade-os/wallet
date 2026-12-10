@@ -14,7 +14,7 @@ import {
   isURLWithLightningQueryString,
   haveSameServerPubKey,
 } from '../../../lib/address'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { isArkNote } from '../../../lib/arknote'
 import InputAmount, { type InputAmountMode } from '../../../components/InputAmount'
 import InputAddress from '../../../components/InputAddress'
@@ -40,7 +40,7 @@ import Scanner from '../../../components/Scanner'
 import LoadingLogo from '../../../components/LoadingLogo'
 import { consoleError } from '../../../lib/logs'
 import { Addresses, AssetOption, Themes, Unit } from '../../../lib/types'
-import { aspErrorText, getReceivingAddresses } from '../../../lib/asp'
+import { operatorErrorText, getReceivingAddresses } from '../../../lib/operator'
 import { isMobileBrowser } from '../../../lib/browser'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
@@ -70,7 +70,6 @@ import { appIntentHandoff, redirectToCallback } from '../../../lib/appIntent'
 import OpenInApp from '../../AppIntent/OpenInApp'
 import { InfoLine } from '../../../components/Info'
 import { atomicToUnits, prettyAssetAmount, truncatedAssetId, unitsToAtomic } from '../../../lib/assets'
-import { FeesContext } from '../../../providers/fees'
 import SheetModal from '../../../components/SheetModal'
 import { AnimatePresence, motion } from 'framer-motion'
 import { overlaySlideUp, overlayStyle } from '../../../lib/animations'
@@ -175,12 +174,12 @@ export const brantaCard = (result: VerifyResult): { payment: Payment; verifyUrl?
 }
 
 function AssetIcon({ asset }: { asset: AssetOption | null }) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { isVerifiedAsset } = useContext(WalletContext)
   // official token logos are pinned to verified asset IDs, not self-reported
   // tickers; designated assets wear their currency account's flag
   const verified = Boolean(asset) && isVerifiedAsset(asset!.assetId)
-  const currency = verified ? designatedAccountCurrency(aspInfo.network, asset!.assetId) : undefined
+  const currency = verified ? designatedAccountCurrency(operatorInfo.network, asset!.assetId) : undefined
   const tokenTicker = !asset
     ? 'BTC'
     : currency
@@ -241,9 +240,8 @@ const bitcoinTaxiTerms = ({ mode, assetAmount: sent, fareUnits, carrierSats: top
 }
 
 export default function SendForm() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { config, effectiveTheme, useFiat } = useContext(ConfigContext)
-  const { calcOnchainOutputFee } = useContext(FeesContext)
   const { toFiat, fromFiat, fiatDecimals } = useContext(FiatContext)
   const { appIntent, sendInfo, resetFlow, setNoteInfo, setSendInfo } = useContext(FlowContext)
   const { amountIsAboveMaxLimit, amountIsBelowMinLimit, utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
@@ -315,7 +313,7 @@ export default function SendForm() {
   const pendingDirectTaxi = useRef<{ payment: PendingDirectTaxi; send: SendInfo }>()
   const [pendingAssetPayment, setPendingAssetPayment] = useState<PendingAssetPayment>()
   const assetPaymentAttempt = useRef<{ quoteId: string; appIntent: typeof appIntent }>()
-  const assetPaymentScope = useRef<{ wallet: typeof svcWallet; network: typeof aspInfo.network }>()
+  const assetPaymentScope = useRef<{ wallet: typeof svcWallet; network: typeof operatorInfo.network }>()
   const [checkingTaxiPayment, setCheckingTaxiPayment] = useState(true)
   const [taxiGuardFailed, setTaxiGuardFailed] = useState(false)
   const [returnedTaxiNotice, setReturnedTaxiNotice] = useState('')
@@ -331,7 +329,7 @@ export default function SendForm() {
 
   useEffect(() => {
     const scope = assetPaymentScope.current
-    if (scope && (scope.wallet !== svcWallet || scope.network !== aspInfo.network)) {
+    if (scope && (scope.wallet !== svcWallet || scope.network !== operatorInfo.network)) {
       setPendingAssetPayment(undefined)
       assetPaymentAttempt.current = undefined
       setTaxiGuardFailed(true)
@@ -343,8 +341,8 @@ export default function SendForm() {
     let active = true
     setCheckingTaxiPayment(true)
     Promise.all([
-      getPendingDirectTaxi(svcWallet, aspInfo.network, aspInfo.url),
-      getPendingAssetPayment(svcWallet, aspInfo.network),
+      getPendingDirectTaxi(svcWallet, operatorInfo.network, operatorInfo.url),
+      getPendingAssetPayment(svcWallet, operatorInfo.network),
     ])
       .then(([payment, assetPayment]) => {
         if (!active) return
@@ -371,7 +369,7 @@ export default function SendForm() {
     return () => {
       active = false
     }
-  }, [svcWallet, aspInfo.network, aspInfo.url])
+  }, [svcWallet, operatorInfo.network, operatorInfo.url])
 
   const timeoutRef = useRef<NodeJS.Timeout>()
   const sendInfoRef = useRef(sendInfo)
@@ -415,7 +413,7 @@ export default function SendForm() {
   // Only when her asset balance can't cover it; she then pays in bitcoin, so that balance stops gating Continue.
   const payViaReceiverTaxi = routesToReceiverTaxi(sendInfo, receiverTaxi, activeAsset?.balance ?? BigInt(0))
   const directRequestTaxi = receiverTaxi?.assetId === activeAsset?.assetId ? receiverTaxi?.taxi : undefined
-  const directTaxiUrl = directRequestTaxi?.url ?? getReceiverTaxiUrlForNetwork(aspInfo.network as NetworkName)
+  const directTaxiUrl = directRequestTaxi?.url ?? getReceiverTaxiUrlForNetwork(operatorInfo.network as NetworkName)
   const canUseDirectTaxi = Boolean(
     !sendInfo.account &&
       isAssetSend &&
@@ -425,16 +423,16 @@ export default function SendForm() {
       directTaxiUrl,
   )
   // A Taxi the request names is used or refused, never swapped for the network's.
-  const subdustTaxiUrl = bitcoinTaxi?.url ?? getReceiverTaxiUrlForNetwork(aspInfo.network as NetworkName)
+  const subdustTaxiUrl = bitcoinTaxi?.url ?? getReceiverTaxiUrlForNetwork(operatorInfo.network as NetworkName)
   const sendSats = sendInfo.satoshis ?? 0
   const wantsSubdustTaxi = Boolean(
     !isAssetSend &&
       sendInfo.arkAddress &&
-      sendSats >= Number(aspInfo.vtxoMinAmount) &&
-      sendSats < Number(aspInfo.dust) &&
+      sendSats >= Number(operatorInfo.vtxoMinAmount) &&
+      sendSats < Number(operatorInfo.dust) &&
       subdustTaxiUrl,
   )
-  const subdustRequestId = `${aspInfo.url}:${aspInfo.signerPubkey}:${sendInfo.arkAddress}:${sendSats}:${subdustTaxiUrl}:${bitcoinTaxi?.operatorKey}:${bitcoinTaxi?.fareId}:${bitcoinTaxi?.payer}`
+  const subdustRequestId = `${operatorInfo.url}:${operatorInfo.signerPubkey}:${sendInfo.arkAddress}:${sendSats}:${subdustTaxiUrl}:${bitcoinTaxi?.operatorKey}:${bitcoinTaxi?.fareId}:${bitcoinTaxi?.payer}`
   const subdustModes =
     wantsSubdustTaxi && subdustOffer?.status === 'available' && subdustOffer.requestId === subdustRequestId
       ? subdustOffer.modes
@@ -472,7 +470,7 @@ export default function SendForm() {
     setSubdustOffer({ status: 'checking' })
     const check = async (): Promise<SubdustOffer> => {
       const ctx = {
-        ...arkadeContextOf(aspInfo, () => Promise.reject(new Error('offering a Taxi reads no chain tip'))),
+        ...arkadeContextOf(operatorInfo, () => Promise.reject(new Error('offering a Taxi reads no chain tip'))),
         fetch: boundedFetch,
         pageProtocol: window.location.protocol,
       }
@@ -505,13 +503,21 @@ export default function SendForm() {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantsSubdustTaxi, subdustTaxiUrl, bitcoinTaxi, sendInfo.arkAddress, sendSats, aspInfo.url, aspInfo.signerPubkey])
+  }, [
+    wantsSubdustTaxi,
+    subdustTaxiUrl,
+    bitcoinTaxi,
+    sendInfo.arkAddress,
+    sendSats,
+    operatorInfo.url,
+    operatorInfo.signerPubkey,
+  ])
 
   const RECIPIENT_DEBOUNCE_MS = 800
   const hasAssets = assetBalances.length > 0
   const reserveApplied = !isAssetSend && hasAssets
   const liquidBalance = availableBalance
-  const taxiLacksSats = payViaReceiverTaxi && !hasSatsForReceiverTaxi(liquidBalance, aspInfo.dust)
+  const taxiLacksSats = payViaReceiverTaxi && !hasSatsForReceiverTaxi(liquidBalance, operatorInfo.dust)
 
   // Also used directly as a promise rejection handler, so it can receive an
   // Error; the banner renders its text as a child and cannot take the object.
@@ -519,8 +525,8 @@ export default function SendForm() {
     const str = typeof input === 'string' ? input : extractError(input)
     setError(
       str === ''
-        ? aspInfo.unreachable
-          ? aspErrorText(aspInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))
+        ? operatorInfo.unreachable
+          ? operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
           : ''
         : str,
     )
@@ -916,7 +922,7 @@ export default function SendForm() {
     if (arkAddress && arkAddress.length > 0) {
       if (!haveSameServerPubKey(arkAddress, offchainAddr)) {
         // if there's no other way to pay, show error
-        if (!address && !invoice) return setRecipientError(t('send.arkadeServerKeyMismatch'))
+        if (!address && !invoice) return setRecipientError(t('send.operatorKeyMismatch'))
         // remove ark address from possibilities to send and continue
         // we will try to pay to lightning or mainnet instead
         setSendInfo((prev) => ({ ...prev, arkAddress: '' }))
@@ -994,20 +1000,20 @@ export default function SendForm() {
     taxiLacksSats,
   ])
 
-  // manage server unreachable error
+  // manage operator unreachable error
   useEffect(() => {
-    const errTxt = aspErrorText(aspInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))
-    if (!aspInfo.unreachable) {
-      // Server reachable again: clear either unavailable variant we may have
+    const errTxt = operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
+    if (!operatorInfo.unreachable) {
+      // Operator reachable again: clear either unavailable variant we may have
       // shown (generic unreachable or the outdated-client message) without
       // clobbering unrelated errors.
-      const outdatedTxt = aspErrorText({ ...aspInfo, outdated: true }, errTxt, t('errors.outdatedWallet'))
+      const outdatedTxt = operatorErrorText({ ...operatorInfo, outdated: true }, errTxt, t('errors.outdatedWallet'))
       setError((prev) => (prev === errTxt || prev === outdatedTxt ? '' : prev))
       return
     }
     setError(errTxt)
-    setLabel(t('send.serverUnreachable'))
-  }, [aspInfo.unreachable, aspInfo.outdated, t])
+    setLabel(t('init.operatorUnreachable'))
+  }, [operatorInfo.unreachable, operatorInfo.outdated, t])
 
   // proceed to next step
   useEffect(() => {
@@ -1024,7 +1030,7 @@ export default function SendForm() {
       if (!svcWallet) return handleError('Wallet not ready')
       // For the refusal message only — the rail ranks off the client's own
       // snapshot; a second read let a cold cache throw on the error path.
-      const markets = await discoverMarkets(aspInfo.network as NetworkName)
+      const markets = await discoverMarkets(operatorInfo.network as NetworkName)
       const router = await sendRouter()
       const options = await router.options(lnSendRequest(sendInfo.invoice!, sendInfo.satoshis))
       const route = options.find((option) => option.railId === LIGHTNING_RAIL)
@@ -1032,7 +1038,11 @@ export default function SendForm() {
         return handleError(
           lnSendRefusal(
             markets.filter((market) =>
-              isSolverEnabled(market, marketCorridor(market, 'base') === 'arkade' ? 'base' : 'quote', aspInfo.network),
+              isSolverEnabled(
+                market,
+                marketCorridor(market, 'base') === 'arkade' ? 'base' : 'quote',
+                operatorInfo.network,
+              ),
             ),
             sendInfo.satoshis,
           ),
@@ -1052,8 +1062,8 @@ export default function SendForm() {
     if (sendInfo.arkAddress) {
       setDeductFromAmount(false)
     } else if (onlyBtcAddress) {
-      const fees = calcOnchainOutputFee()
-      setDeductFromAmount(satoshis + fees > liquidBalance)
+      // Only send-max pays its fees out of the amount; any other amount arrives in full.
+      setDeductFromAmount(satoshis > 0 && satoshis === liquidBalance)
     } else {
       setDeductFromAmount(false)
     }
@@ -1229,7 +1239,7 @@ export default function SendForm() {
 
   const restorePendingAssetPayment = (payment: PendingAssetPayment) => {
     setPendingAssetPayment(payment)
-    assetPaymentScope.current = { wallet: svcWallet, network: aspInfo.network }
+    assetPaymentScope.current = { wallet: svcWallet, network: operatorInfo.network }
     restoreTaxiSend(assetPaymentSend(payment))
   }
 
@@ -1245,13 +1255,13 @@ export default function SendForm() {
     const swap = await payAssetRequest(
       { arkAddress: sendInfo.arkAddress!, assetId, amount, taxi: receiverTaxi!.taxi },
       walletAssetRfqDeps({
-        aspInfo,
+        operatorInfo,
         wallet: svcWallet,
         ui: approvalUi,
         quoteAssetPayment: async (request, payment) => {
           const quote = await quoteAssetPayment(request, payment)
           assetPaymentAttempt.current = { quoteId: quote.id, appIntent }
-          assetPaymentScope.current = { wallet: svcWallet, network: aspInfo.network }
+          assetPaymentScope.current = { wallet: svcWallet, network: operatorInfo.network }
           return quote
         },
         acceptAssetPayment,
@@ -1299,7 +1309,7 @@ export default function SendForm() {
         if (!svcWallet || !url || directTaxiMode === 'normal') throw new Error('Taxi payment is unavailable')
         txid = await sendDirectTaxi({
           wallet: svcWallet,
-          aspInfo,
+          operatorInfo,
           taxi: asset
             ? { url, operatorKey: directRequestTaxi?.operatorKey, payer: directRequestTaxi?.payer }
             : { url, operatorKey: bitcoinTaxi?.operatorKey, fareId: bitcoinTaxi?.fareId, payer: bitcoinTaxi?.payer },
@@ -1332,7 +1342,7 @@ export default function SendForm() {
 
   const handleContinue = async () => {
     const scope = assetPaymentScope.current
-    if (scope && (scope.wallet !== svcWallet || scope.network !== aspInfo.network)) {
+    if (scope && (scope.wallet !== svcWallet || scope.network !== operatorInfo.network)) {
       setTaxiGuardFailed(true)
       return handleError('Wallet changed. Start a new send from your wallet.')
     }
@@ -1343,7 +1353,7 @@ export default function SendForm() {
     const target = sendInfo.lnUrl
     const stale = () => sendInfoRef.current.lnUrl !== target || (sendInfoRef.current.satoshis ?? 0) !== satoshis
     try {
-      const assetPayment = await getPendingAssetPayment(svcWallet, aspInfo.network)
+      const assetPayment = await getPendingAssetPayment(svcWallet, operatorInfo.network)
       if (assetPayment) {
         if (
           appIntent?.status === 'send' &&
@@ -1354,7 +1364,7 @@ export default function SendForm() {
         restorePendingAssetPayment(assetPayment)
         return await checkPendingAssetPayment(assetPayment)
       }
-      const recorded = await getPendingDirectTaxi(svcWallet, aspInfo.network, aspInfo.url)
+      const recorded = await getPendingDirectTaxi(svcWallet, operatorInfo.network, operatorInfo.url)
       if (recorded && !pendingDirectTaxi.current) {
         if (appIntent?.status === 'send') return leaveAppSend()
         pendingDirectTaxi.current = { payment: recorded, send: pendingSendInfo(recorded) }
@@ -1374,7 +1384,7 @@ export default function SendForm() {
             return
           }
           if (!haveSameServerPubKey(arkAddress, receivingAddresses.offchainAddr)) {
-            setRecipientError(t('send.arkadeServerKeyMismatch'))
+            setRecipientError(t('send.operatorKeyMismatch'))
             setProcessing(false)
             return
           }
@@ -1411,7 +1421,7 @@ export default function SendForm() {
       if (stale()) return setProcessing(false)
       if (error instanceof PaymentDeclined) return setProcessing(false)
       try {
-        const pending = await getPendingAssetPayment(svcWallet, aspInfo.network)
+        const pending = await getPendingAssetPayment(svcWallet, operatorInfo.network)
         if (pending) {
           if (
             appIntent?.status === 'send' &&
@@ -1518,7 +1528,7 @@ export default function SendForm() {
     activeAsset &&
     assetAmt > BigInt(0) &&
     assetAmt < activeAsset.balance &&
-    availableBalance < 2 * Number(aspInfo.dust)
+    availableBalance < 2 * Number(operatorInfo.dust)
       ? t('send.partialSendError')
       : ''
 
@@ -1541,7 +1551,7 @@ export default function SendForm() {
               (activeAsset ? assetAmt > activeAsset.balance && !payViaReceiverTaxi : true) ||
               taxiLacksSats ||
               Boolean(carrierError) ||
-              aspInfo.unreachable ||
+              operatorInfo.unreachable ||
               Boolean(error) ||
               processing
             : (wantsSubdustTaxi && bitcoinTaxi?.payer === 'sender') ||
@@ -1552,7 +1562,7 @@ export default function SendForm() {
               amountIsAboveMaxLimit(satoshis) ||
               amountIsBelowMinLimit(satoshis) ||
               satoshis > liquidBalance ||
-              aspInfo.unreachable ||
+              operatorInfo.unreachable ||
               Boolean(error) ||
               satoshis < 1 ||
               processing
@@ -1565,7 +1575,7 @@ export default function SendForm() {
   // with the amounts on the right, and long asset names collide with the
   // balance column on narrow screens
   const assetLabelFor = (asset: AssetOption) =>
-    verifiedDesignatedCurrency(aspInfo.network, asset.assetId, isVerifiedAsset) ?? asset.ticker
+    verifiedDesignatedCurrency(operatorInfo.network, asset.assetId, isVerifiedAsset) ?? asset.ticker
   const selectedAssetLabel = activeAsset ? assetLabelFor(activeAsset) : t('send.bitcoin')
   const selectedAssetBalance = activeAsset
     ? t('send.available', {
@@ -1841,7 +1851,7 @@ export default function SendForm() {
                       : directTaxiMode === 'recycle'
                         ? isAssetSend
                           ? 'The receiver claims the asset using their own sats to repay Taxi.'
-                          : `Taxi adds ${aspInfo.dust} sats. The receiver needs a coin of at least ${Number(aspInfo.dust) - sendSats} sats to claim your ${sendSats} sats and repay Taxi.`
+                          : `Taxi adds ${operatorInfo.dust} sats. The receiver needs a coin of at least ${Number(operatorInfo.dust) - sendSats} sats to claim your ${sendSats} sats and repay Taxi.`
                         : directTaxiMode === 'purchase'
                           ? 'The receiver claims the delivery without using sats from their wallet.'
                           : 'The receiver gets a spendable delivery with no claim needed. You pay for the carrier.'
@@ -1884,7 +1894,7 @@ export default function SendForm() {
         <FlexCol gap='1rem'>
           <Text bold>{t('send.balanceReserve')}</Text>
           <Text color='neutral-500' small wrap>
-            {t('send.balanceReserveText', { dust: aspInfo.dust.toString(), max: prettyNumber(liquidBalance) })}
+            {t('send.balanceReserveText', { dust: operatorInfo.dust.toString(), max: prettyNumber(liquidBalance) })}
           </Text>
           <FlexCol gap='0.5rem'>
             <Button onClick={confirmSendAll} label={t('send.sendMax')} />

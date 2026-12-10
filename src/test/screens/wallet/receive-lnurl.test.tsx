@@ -1,11 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { SingleKey } from '@arkade-os/sdk'
+import { ArkAddress, SingleKey } from '@arkade-os/sdk'
 import { useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { encodeLnurl } from '@arkade-os/lnurl-client/arkade'
 import { FlowContext, type RecvInfo } from '../../../providers/flow'
 import { LimitsContext } from '../../../providers/limits'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { NavigationContext } from '../../../providers/navigation'
 import { ConfigContext } from '../../../providers/config'
@@ -16,7 +16,7 @@ import { BackupContext } from '../../../providers/backup'
 import { ToastProvider } from '../../../components/Toast'
 import ReceiveQRCode from '../../../screens/Wallet/Receive/QrCode'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -127,7 +127,7 @@ const receiveTree = (
 ) => (
   <ToastProvider>
     <NavigationContext.Provider value={mockNavigationContextValue}>
-      <AspContext.Provider value={mockAspContextValue as never}>
+      <OperatorContext.Provider value={mockOperatorContextValue as never}>
         <ConfigContext.Provider
           value={
             {
@@ -177,7 +177,7 @@ const receiveTree = (
             </NotificationsContext.Provider>
           </FiatContext.Provider>
         </ConfigContext.Provider>
-      </AspContext.Provider>
+      </OperatorContext.Provider>
     </NavigationContext.Provider>
   </ToastProvider>
 )
@@ -453,6 +453,19 @@ describe('Receive screen, rail composition', () => {
     expect(copyToClipboard).toHaveBeenLastCalledWith(invoice)
   })
 
+  it('adds the deposit fee the server quotes to the caption, and keeps the invoice at the amount', async () => {
+    serve({ modes: ['self'], addresses: [namedAddress('alice')], solverFeeSat: 30 })
+    renderReceive(10_000)
+
+    // The screen shows amounts in fiat here, at one euro a sat.
+    expect(
+      await screen.findByText(
+        'Anyone can pay this from a Bitcoin or Lightning wallet. Lightning deposit fee is €30.00',
+      ),
+    ).toBeInTheDocument()
+    expect(await qrLightning()).toBe(fakeInvoice(10_000_000))
+  })
+
   it.each([
     ['named', namedAddress('alice')],
     ['nameless', namelessAddress()],
@@ -546,20 +559,24 @@ describe('Receive screen, lnurl onboarding', () => {
     expect(await qrLightning()).toMatch(/^lnurl1/i)
   })
 
-  it('binds the wallet own Ark address, not the displayed renewal contract', async () => {
+  it('binds the Executor twin getAddress() answers, the address Receive shows', async () => {
     serve({ modes: ['self', 'session'] })
-    const executorSettled = async () => ({ status: 'success' as const, renewalAddress: 'tark1renewalcontract' })
+    const own = ArkAddress.decode(DECODABLE_ARK)
+    const twin = new ArkAddress(own.serverPubKey, new Uint8Array(32).fill(5), own.hrp).encode()
+    const getAddress = vi.spyOn(svcWallet, 'getAddress').mockResolvedValue(twin)
+    onTestFinished(() => getAddress.mockRestore())
+    const executorSettled = async () => ({ status: 'success' as const })
     // the screen reads the addresses from the wallet, as it does at runtime
     renderReceive(0, {}, { offchainAddr: '', boardingAddr: '' }, true, { executorSettled })
 
     await screen.findByRole('button', { name: 'Add a name' })
     await pickMethod('Arkade address')
-    expect(await copiedQr()).toBe('tark1renewalcontract')
+    expect(await copiedQr()).toBe(twin)
     const binds = server
       .calls('POST', '/lnurl/address/sess1/arkade')
       .map(([, init]) => JSON.parse(init!.body as string))
     expect(binds.length).toBeGreaterThan(0)
-    for (const bind of binds) expect(bind.arkadeAddress).toBe(DECODABLE_ARK)
+    for (const bind of binds) expect(bind.arkadeAddress).toBe(twin)
   })
 
   it('offers a name, never a claim code, when the server has no nameless mode', async () => {

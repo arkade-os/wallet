@@ -9,7 +9,7 @@ import { prettyCurrencyAssetAmount, prettyNumber } from '../../../lib/format'
 import { truncatedAssetId } from '../../../lib/assets'
 import { consoleError } from '../../../lib/logs'
 import { deliveredAssetId, receiverFareOf, type ClaimPlan, type ReceiverClaim } from '../../../lib/receiverClaims'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import type { AssetDetails } from '@arkade-os/sdk'
 
@@ -48,7 +48,7 @@ const planLine = (plan: ClaimPlan, units: (value: bigint) => string, isAsset: bo
 /** What claiming a Taxi delivery costs the receiver, shown before he signs anything. */
 export default function ClaimSheet({ claim, plan, claiming, spent, error, onClaim, onDismiss }: ClaimSheetProps) {
   const { assetMetadataCache, svcWallet, setCacheEntry, isVerifiedAsset } = useContext(WalletContext)
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const assetId = deliveredAssetId(claim)
   const [loadedAsset, setLoadedAsset] = useState<{ id: string; details: AssetDetails }>()
   useEffect(() => {
@@ -80,7 +80,7 @@ export default function ClaimSheet({ claim, plan, claiming, spent, error, onClai
   const decimals = hasDecimals ? metadata!.decimals! : 0
   const purchase = descriptor.params.claimMode === 'purchase' || Boolean(assetId && plan?.kind === 'purchase')
   const presentation = rawAssetPresentation(metadata, assetId ? truncatedAssetId(assetId) : 'Asset')
-  const designatedCurrency = verifiedDesignatedCurrency(aspInfo.network, assetId, isVerifiedAsset)
+  const designatedCurrency = verifiedDesignatedCurrency(operatorInfo.network, assetId, isVerifiedAsset)
   const trustedTicker = assetId && hasDecimals && isVerifiedAsset(assetId) ? presentation.ticker : undefined
   const ticker = hasDecimals && assetId ? trustedTicker || truncatedAssetId(assetId) : 'atomic units'
   const units = (value: bigint) => `${prettyCurrencyAssetAmount(value, decimals, trustedTicker)} ${ticker}`

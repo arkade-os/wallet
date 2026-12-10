@@ -5,7 +5,7 @@ import {
   type DirectTaxiSendArgs as TaxiSendArgs,
 } from '@arkade-taxi/client/wallet'
 import { hex } from '@scure/base'
-import type { AspInfo } from '../providers/asp'
+import type { OperatorInfo } from '../providers/operator'
 import { consoleError } from './logs'
 import { walletArkadeContext, TAXI_REFUSAL_TEXT } from './receiverTaxi'
 import { unreservedCoins } from './swapRepository'
@@ -29,22 +29,22 @@ export {
   type DirectTaxiTerms,
 } from '@arkade-taxi/client/wallet'
 
-const sender = (aspInfo?: AspInfo, assetPaymentSender?: string, serverUrl = aspInfo?.url) =>
+const sender = (operatorInfo?: OperatorInfo, assetPaymentSender?: string, serverUrl = operatorInfo?.url) =>
   createTaxiSender({
     storage: localStorage,
     runExclusive: async (key, run) => {
       if (!navigator.locks) throw new Error('This browser cannot safely coordinate Taxi payments')
       return navigator.locks.request(key, () => {
-        if (aspInfo && assetPaymentSender && readAssetPayment(assetPaymentSender, aspInfo.network))
+        if (operatorInfo && assetPaymentSender && readAssetPayment(assetPaymentSender, operatorInfo.network))
           throw new Error('Check asset payment before starting another')
         return run()
       })
     },
     getContext: async () => {
-      if (!aspInfo) throw new Error('Trusted Arkade context is unavailable')
-      return walletArkadeContext(aspInfo)
+      if (!operatorInfo) throw new Error('Trusted Arkade context is unavailable')
+      return walletArkadeContext(operatorInfo)
     },
-    serverUnrollScript: hex.decode(aspInfo?.checkpointTapscript ?? ''),
+    serverUnrollScript: hex.decode(operatorInfo?.checkpointTapscript ?? ''),
     unreservedCoins: (wallet) => unreservedCoins(wallet),
     reserveInputs: (wallet, record, inputs) => {
       if (!serverUrl) throw new Error('Trusted Arkade server is unavailable for payment recovery')
@@ -87,13 +87,13 @@ export const checkTaxiPayment = async (record: TaxiActivity, wallet: IWallet | u
 }
 
 interface DirectTaxiSendArgs extends Omit<TaxiSendArgs, 'network'> {
-  aspInfo: AspInfo
+  operatorInfo: OperatorInfo
 }
 
-export const sendDirectTaxi = async ({ aspInfo, ...args }: DirectTaxiSendArgs): Promise<string> => {
+export const sendDirectTaxi = async ({ operatorInfo, ...args }: DirectTaxiSendArgs): Promise<string> => {
   try {
     const senderKey = hex.encode(await args.wallet.identity.xOnlyPublicKey())
-    return await sender(aspInfo, senderKey).sendDirectTaxi({ ...args, network: aspInfo.network })
+    return await sender(operatorInfo, senderKey).sendDirectTaxi({ ...args, network: operatorInfo.network })
   } catch (cause) {
     if (cause instanceof TaxiUnavailableError)
       throw new Error(`Taxi unavailable: ${TAXI_REFUSAL_TEXT[cause.reason]}`, { cause })

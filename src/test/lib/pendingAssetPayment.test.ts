@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearAssetPayment, readAssetPayment, storeAssetPayment } from '../../lib/pendingAssetPayment'
 import { getPendingAssetPayment, sendDirectTaxi } from '../../lib/directTaxiSend'
 import type { IWallet } from '@arkade-os/sdk'
-import type { AspInfo } from '../../providers/asp'
+import type { OperatorInfo } from '../../providers/operator'
 
 const pending = {
   quoteId: 'quote-1',
@@ -53,7 +53,7 @@ describe('durable pending asset payments', () => {
     await expect(
       sendDirectTaxi({
         wallet: wallet(1),
-        aspInfo: { network: 'regtest' } as AspInfo,
+        operatorInfo: { network: 'regtest' } as OperatorInfo,
         taxi: { url: 'https://taxi.example' },
         receiverAddress: 'new-recipient',
         assetId: 'another-asset',
@@ -69,7 +69,7 @@ describe('durable pending asset payments', () => {
     await expect(
       sendDirectTaxi({
         wallet: wallet(1),
-        aspInfo: { network: 'regtest' } as AspInfo,
+        operatorInfo: { network: 'regtest' } as OperatorInfo,
         taxi: { url: 'https://taxi.example' },
         receiverAddress: 'new-recipient',
         assetId: 'another-asset',

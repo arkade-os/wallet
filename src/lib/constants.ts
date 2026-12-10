@@ -5,9 +5,9 @@ import { registryIndexUrl, type Network } from '@arkade-os/solver-discovery'
 export const arknoteHRP = 'arknote'
 export const defaultFee = 0
 export const testDomains = ['dev.arkade.money', 'next.arkade.money', 'pages.dev', 'localhost']
-export const devServer = 'http://localhost:7070'
-export const testServer = 'https://mutinynet.arkade.sh'
-export const mainServer = 'https://arkade.computer'
+export const devOperatorUrl = 'http://localhost:7070'
+export const testOperatorUrl = 'https://mutinynet.arkade.sh'
+export const mainOperatorUrl = 'https://arkade.computer'
 export const defaultPassword = 'noah'
 export const minSatsToNudge = 100_000
 export const maxPercentage = import.meta.env.VITE_MAX_PERCENTAGE ?? 10
@@ -16,15 +16,19 @@ export const enableChainSwapsReceive = import.meta.env.VITE_CHAIN_SWAPS_RECEIVE_
 export const fromRuntimeEnv = (value: string | undefined): string | undefined =>
   value && !value.startsWith('__VITE_') ? value : undefined
 
-export const defaultArkServer = () => {
-  const arkServer = fromRuntimeEnv(import.meta.env.VITE_ARK_SERVER)
-  if (arkServer) return arkServer
+// VITE_ARK_SERVER is the deprecated name, still read so existing deployments keep working
+export const envOperatorUrl = (): string | undefined =>
+  fromRuntimeEnv(import.meta.env.VITE_OPERATOR_URL) ?? fromRuntimeEnv(import.meta.env.VITE_ARK_SERVER)
+
+export const defaultOperatorUrl = () => {
+  const operatorUrl = envOperatorUrl()
+  if (operatorUrl) return operatorUrl
   for (const domain of testDomains) {
     if (window.location.hostname.includes(domain)) {
-      return window.location.hostname.includes('localhost') ? devServer : testServer
+      return window.location.hostname.includes('localhost') ? devOperatorUrl : testOperatorUrl
     }
   }
-  return mainServer
+  return mainOperatorUrl
 }
 
 export const isMainnet = (network: NetworkName | string): boolean =>
@@ -87,11 +91,20 @@ const EMULATOR_PUBKEY: Record<NetworkName, string | null> = {
   testnet: null,
 }
 
+/** Networks whose Executor registers the operator-only templates (arkd ≥ 0.9.27, executor ≥ 0.0.7),
+ * so it gets no emulator override there unless VITE_EMULATOR_PUBKEY names one. Mutinynet rotated
+ * its signer off the pin above, which `/v1/info` now lists among `deprecatedSigners`.
+ *
+ * Executor only: swaps keep the pin, since the mutinynet solver refuses any other co-signer
+ * (`unsupported_emulator_pubkey`). Needs an SDK that does not refuse an operator whose
+ * `/v1/info` leaves `version` empty, as mutinynet's does. */
+const EXECUTOR_OPERATOR_COSIGNED: ReadonlySet<NetworkName> = new Set<NetworkName>(['mutinynet'])
+
 /** The configured co-signer key as configured — compressed hex for every pin
- * above, which is the shape `@arkade-os/swap` takes as its override. Since
- * 0.0.3 the package resolves the key from its own per-network pin, so this is
- * only passed where the wallet has a value of its own: a deployment with no
- * package pin (regtest) has nowhere else to get one. */
+ * above, which is the shape `@arkade-os/swap` and the Executor take as their
+ * override. Without one, swap derives covenants under the operator's signer
+ * key and the Executor registers the contract the operator's key alone signs,
+ * so passing it keeps both on the standalone emulator this table names. */
 export const getEmulatorPubkeyHexForNetwork = (network: NetworkName): string | undefined =>
   serviceUrlForNetwork(import.meta.env.VITE_EMULATOR_PUBKEY, EMULATOR_PUBKEY, network)
 
@@ -119,7 +132,7 @@ const COMPRESSED_PUBKEY_HEX = /^0[23][0-9a-f]{64}$/
 /**
  * The compressed (33-byte) hex `@arkade-os/swap` takes as its `emulatorPubkey`
  * override, or undefined when the configured key is absent, x-only, or
- * malformed — in which case the package falls back to its own per-network pin.
+ * malformed — in which case the package falls back to the operator's signer key.
  *
  * Same env/table source as {@link getEmulatorPubkeyForNetwork}, different shape
  * gate: that one feeds the covenant derivation, which wants the x-only form and
@@ -130,14 +143,23 @@ const COMPRESSED_PUBKEY_HEX = /^0[23][0-9a-f]{64}$/
  *
  * The trap that leaves: a deployment whose `VITE_EMULATOR_PUBKEY` is x-only
  * keeps the QR corridor's rendezvous working (it compares against the card's own
- * x-only key) while the RFQ override goes absent, so the covenant derives from
- * the package's placeholder and `verifyLockupAddress` refuses at quote time. A
- * deployment that wants regtest RFQ must configure the compressed form.
+ * x-only key) while the RFQ override goes absent, so RFQ requests name the
+ * operator's signer key instead of the configured emulator, and a solver that
+ * cannot co-sign under it refuses the quote. A deployment that wants regtest RFQ
+ * on its own emulator must configure the compressed form.
  */
 export const getEmulatorPubkeyOverrideForNetwork = (network: NetworkName): string | undefined => {
   const configured = getEmulatorPubkeyHexForNetwork(network)
   return configured && COMPRESSED_PUBKEY_HEX.test(configured) ? configured : undefined
 }
+
+/** {@link getEmulatorPubkeyOverrideForNetwork} for the Executor: none on a network in
+ * {@link EXECUTOR_OPERATOR_COSIGNED} unless VITE_EMULATOR_PUBKEY sets one, so the Executor registers
+ * the templates the operator's signer co-signs alone there. */
+export const getExecutorEmulatorPubkeyOverrideForNetwork = (network: NetworkName): string | undefined =>
+  EXECUTOR_OPERATOR_COSIGNED.has(network) && !fromRuntimeEnv(import.meta.env.VITE_EMULATOR_PUBKEY)
+    ? undefined
+    : getEmulatorPubkeyOverrideForNetwork(network)
 
 // The Executor is always on unless the build switches it off (VITE_EXECUTOR_ENABLED=false, e.g. Playwright).
 // fromRuntimeEnv keeps Docker's __VITE_EXECUTOR_ENABLED__ placeholder from being constant-folded away by the minifier.
@@ -174,22 +196,3 @@ const RECEIVER_TAXI_URL: Record<NetworkName, string | null> = {
 
 export const getReceiverTaxiUrlForNetwork = (network: NetworkName): string | undefined =>
   serviceUrlForNetwork(import.meta.env.VITE_TAXI_URL, RECEIVER_TAXI_URL, network)
-
-// covclaimd — the service that could claim a Lightning-receive lockup for an OFFLINE wallet
-
-const COVCLAIMD_PUBKEY: Record<NetworkName, string | null> = {
-  bitcoin: null,
-  // comes from GET https://covclaimd.mutinynet.arkade.sh/v1/preimage/covclaimd-pubkey
-  mutinynet: '034eb1f33220c697a5eab424e9f3b053760fa635f7bd9cc39c15bcecd30b5bf59d',
-  // comes from GET http://localhost:7271/v1/preimage/covclaimd-pubkey
-  regtest: '037af11787d87ee1d23ff47b61456d0159572abf1ae6f43ec816a9d605199b0b49',
-  signet: null,
-  testnet: null,
-}
-
-// Undefined where no covclaimd is configured, so nothing is sealed and no
-// claim_packet is sent. A stand-in key seals a packet nobody can ever open.
-export const getCovclaimdPubkeyForNetwork = (network: NetworkName): string | undefined => {
-  const pubkey = fromRuntimeEnv(import.meta.env.VITE_COVCLAIMD_PUBKEY) ?? COVCLAIMD_PUBKEY[network]
-  return pubkey && COMPRESSED_PUBKEY_HEX.test(pubkey) ? pubkey : undefined
-}

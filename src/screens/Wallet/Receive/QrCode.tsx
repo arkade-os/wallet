@@ -17,7 +17,7 @@ import LoadingLogo from '../../../components/LoadingLogo'
 import { encodeBip21, encodeBip21Asset, type Bip21Taxi } from '../../../lib/bip21'
 import { atomicToUnits, unitsToAtomic } from '../../../lib/assets'
 import ErrorMessage from '../../../components/Error'
-import { getDisplayAddresses } from '../../../lib/asp'
+import { getDisplayAddresses } from '../../../lib/operator'
 import { extractError } from '../../../lib/error'
 import InputAmount, { type InputAmountMode } from '../../../components/InputAmount'
 import Keyboard, { KeyboardInputMode } from '../../../components/Keyboard'
@@ -42,7 +42,7 @@ import { EASE_OUT_QUINT } from '../../../lib/animations'
 import { walletAssetPresentationForId } from '../../../lib/accountAssets'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { AssetsContext } from '../../../providers/assets'
 import { useSwapRail } from '../../../lib/receive/swapRail'
 import SwapRailStatus from './SwapRail'
@@ -108,7 +108,7 @@ const CloseIcon = () => (
 )
 
 export default function ReceiveQRCode() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { isRegistered } = useContext(AssetsContext)
   const { config, useFiat } = useContext(ConfigContext)
   const { fromFiat, toFiat, toFiatAmount, fiatDecimals } = useContext(FiatContext)
@@ -143,12 +143,11 @@ export default function ReceiveQRCode() {
 
   const [sharing, setSharing] = useState(false)
   const [addressesLoaded, setAddressesLoaded] = useState(false)
-  // `offchainAddr` is the wallet's own Ark address, which the LNURL receiver binds. `displayAddr` is what Receive shows:
-  // the Executor renewal contract on a registered static wallet, else the same address.
+  // `offchainAddr` is `getAddress()`, which Receive shows and the LNURL receiver binds: the Executor renewal contract on
+  // any wallet with renewal registered, else the wallet's own address.
   const [addresses, setAddresses] = useState<{
     wallet: typeof svcWallet
     offchainAddr: string
-    displayAddr: string
     boardingAddr: string
     settledCount: number
   }>()
@@ -181,9 +180,9 @@ export default function ReceiveQRCode() {
   const [arkAddress, setArkAddress] = useState(offchainAddr)
   const [btcAddress, setBtcAddress] = useState(boardingAddr)
   const [bip21Uri, setBip21Uri] = useState('')
-  const bitcoinTaxiRequest = !isAssetReceive && (satoshis ?? 0) >= 0 && (satoshis ?? 0) < Number(aspInfo.dust)
+  const bitcoinTaxiRequest = !isAssetReceive && (satoshis ?? 0) >= 0 && (satoshis ?? 0) < Number(operatorInfo.dust)
   // Keyed to the address the QR and TaxiChoice both read, so a choice never outlives it.
-  const taxiRequestId = `${aspInfo.network}:${assetId ?? ''}:${satoshis}:${arkAddress}`
+  const taxiRequestId = `${operatorInfo.network}:${assetId ?? ''}:${satoshis}:${arkAddress}`
   const taxi = taxiSelection?.requestId === taxiRequestId ? taxiSelection.value : undefined
   const setTaxi = (value?: Bip21Taxi) => setTaxiSelection(value ? { requestId: taxiRequestId, value } : undefined)
 
@@ -191,21 +190,20 @@ export default function ReceiveQRCode() {
   // the wallet's own boarding address, which the Executor does not watch. The read waits (bounded) for it.
   useEffect(() => {
     if (!svcWallet) return
-    const current = ownAddresses?.displayAddr === offchainAddr && ownAddresses?.boardingAddr === boardingAddr
+    const current = ownAddresses?.offchainAddr === offchainAddr && ownAddresses?.boardingAddr === boardingAddr
     // An Executor settle since the last read: read again in place, keeping the QR up.
     const settleOnly = current && ownAddresses?.settledCount !== executorSettledCount
     if (current && !settleOnly) return
     let stale = false
     if (!settleOnly) setAddressesLoaded(false)
     getDisplayAddresses(svcWallet, { settled: executorSettled })
-      .then(({ ownAddr, displayOffchainAddr, boardingAddr }) => {
+      .then(({ displayOffchainAddr, boardingAddr }) => {
         if (stale) return
         if (!displayOffchainAddr) throw 'Unable to get offchain address'
         if (!boardingAddr) throw 'Unable to get boarding address'
         setAddresses({
           wallet: svcWallet,
-          offchainAddr: ownAddr,
-          displayAddr: displayOffchainAddr,
+          offchainAddr: displayOffchainAddr,
           boardingAddr,
           settledCount: executorSettledCount,
         })
@@ -230,7 +228,7 @@ export default function ReceiveQRCode() {
   const lnurlRail = useLnurlRail({
     enabled: lnurlConfigured && !isAssetReceive,
     identity: svcWallet?.identity,
-    // The wallet's own address, never the display renewal address: the bound arkadeAddress must not change
+    // `getAddress()`: when it changes, the rail's refresh rebinds the handle to the new address
     arkadeAddress: ownAddresses?.offchainAddr,
     boardingAddress: ownAddresses?.boardingAddr,
     primary: config.lnurlPrimary,
@@ -302,7 +300,7 @@ export default function ReceiveQRCode() {
   const qrCodeValue = addressesCurrent ? (target?.qr ?? '') : ''
   const generating = shown === 'token' ? tokenRails.quoting : generatingInvoice
   const createBip21 = (): { ark: string; btc: string; bip21: string } => {
-    const ark = vtxoTxsAllowed() ? ownAddresses?.displayAddr || '' : ''
+    const ark = vtxoTxsAllowed() ? ownAddresses?.offchainAddr || '' : ''
     const btc = utxoTxsAllowed() ? ownAddresses?.boardingAddr || '' : ''
     const bip21 = isAssetReceive
       ? encodeBip21Asset(ark, assetId, assetAmount, assetMeta?.metadata?.decimals, ark ? requestTaxi : undefined)
@@ -337,8 +335,17 @@ export default function ReceiveQRCode() {
 
   useEffect(() => {
     if (addressesCurrent && taxiShown && (isAssetReceive || bitcoinTaxiRequest) && arkAddress && taxi?.operatorKey)
-      remember({ network: aspInfo.network, url: taxi.url, operatorKey: taxi.operatorKey })
-  }, [addressesCurrent, taxiShown, isAssetReceive, bitcoinTaxiRequest, arkAddress, taxi, aspInfo.network, remember])
+      remember({ network: operatorInfo.network, url: taxi.url, operatorKey: taxi.operatorKey })
+  }, [
+    addressesCurrent,
+    taxiShown,
+    isAssetReceive,
+    bitcoinTaxiRequest,
+    arkAddress,
+    taxi,
+    operatorInfo.network,
+    remember,
+  ])
 
   // Payment listener
   useEffect(() => {
@@ -513,7 +520,7 @@ export default function ReceiveQRCode() {
   }
 
   const assetPresentation = walletAssetPresentationForId(
-    aspInfo.network,
+    operatorInfo.network,
     assetId,
     isRegistered,
     assetMeta?.metadata,
@@ -546,13 +553,15 @@ export default function ReceiveQRCode() {
   // Whether an amount is currently requested. Keyed off assetMeta to match how
   // handleAmountConfirm/handleAmountClear decide between asset units and sats.
   const hasAmount = assetMeta ? assetAmount > BigInt(0) : satoshis > 0
+  const prettySats = (sats: number) =>
+    useFiat && currencyConversionUseful
+      ? prettyFiatAmount(toFiat(sats), config.currency, { bitcoinUnit: config.unit })
+      : prettyAmount(sats)
   const amountHeadline = !hasAmount
     ? ''
     : assetMeta
       ? `${atomicToUnits(assetAmount, assetOption.decimals)} ${assetPresentation.ticker}`
-      : useFiat && currencyConversionUseful
-        ? prettyFiatAmount(toFiat(satoshis), config.currency, { bitcoinUnit: config.unit })
-        : prettyAmount(satoshis)
+      : prettySats(satoshis)
 
   // Mobile keyboard — bypass sheet on save, go straight to QR
   if (showKeys) {
@@ -666,10 +675,15 @@ export default function ReceiveQRCode() {
         btc: t('receive.bitcoinSub'),
         token: '',
       }[shown]
+  // Where a Lightning wallet can pay, the fee follows the caption on the same line.
+  const feeNote =
+    lnurlRails.lightningFee && lnurlRails.lightningFee > 0 && (shown === 'lightning' || shown === 'full')
+      ? t('receive.lightningDepositFee', { fee: prettySats(lnurlRails.lightningFee) })
+      : ''
   // Only a registered asset gets an official logo: a self-reported ticker could claim any.
   const assetRow = (id: string): FormatRow => {
     const p = id
-      ? walletAssetPresentationForId(aspInfo.network, id, isRegistered, assetMetadataCache.get(id)?.metadata, '')
+      ? walletAssetPresentationForId(operatorInfo.network, id, isRegistered, assetMetadataCache.get(id)?.metadata, '')
       : { name: t('send.bitcoin'), ticker: 'BTC' }
     const logo = !id ? 'BTC' : isRegistered(id) ? tokenLogoTickerForTicker(p.ticker) : undefined
     return {
@@ -860,7 +874,7 @@ export default function ReceiveQRCode() {
                     <TokenQuoteNote rail={activeToken} quote={tokenRails.quote} copied={copied} onCopy={handleCopy} />
                   ) : caption ? (
                     <Text small color='neutral-500' wrap centered>
-                      {caption}
+                      {feeNote ? `${caption}. ${feeNote}` : caption}
                     </Text>
                   ) : null}
                 </div>

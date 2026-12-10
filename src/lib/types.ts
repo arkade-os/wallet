@@ -15,7 +15,7 @@ export type Config = {
     }
   }
   autoClaimFreeTaxi?: boolean
-  aspUrl: string
+  operatorUrl: string
   currency: Currencies
   /** Board deposits and renew them through the network's Executor while the wallet is offline. Not exposed in the UI: VITE_EXECUTOR_ENABLED sets it. */
   executor: boolean
@@ -83,7 +83,7 @@ export enum SettingsOptions {
   Notes = 'notes',
   Password = 'change password',
   Reset = 'reset wallet',
-  Server = 'server',
+  Operator = 'operator',
   Solvers = 'solvers',
   Support = 'support',
   Theme = 'theme',
@@ -208,8 +208,13 @@ export type Wallet = {
   thresholdMs?: number
   lockedByBiometrics?: boolean
   network?: NetworkName | ''
+  operatorUrl?: string
   nextRollover: number
   passkeyId?: string
+  /** Words derived from the passkey's PRF on each unlock; nothing secret is stored. */
+  passkeyPrf?: boolean
+  /** The site the passkey belongs to; the biometrics screens store none, and unlock falls back to the page's host. */
+  passkeyRpId?: string
   pubkey?: string
 }
 

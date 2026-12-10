@@ -6,7 +6,7 @@ import {
   ProviderUnavailableError,
   SingleKey,
   Wallet,
-  type ArkadeInfo,
+  type OperatorInfo,
   type ExtendedVirtualCoin,
   type IndexerProvider,
   type OnchainProvider,
@@ -15,7 +15,7 @@ import {
   type VtxoReservationRepository,
 } from '@arkade-os/sdk'
 import type { RecyclePlan, VerifiedClaim } from '@arkade-taxi/client/wallet'
-import { sendOffChain } from '../../lib/asp'
+import { sendOffChain } from '../../lib/operator'
 import { reconcileTaxiInputReservations, reserveTaxiClaim } from '../../lib/taxiInputReservations'
 
 const SERVER_KEY = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
@@ -24,7 +24,7 @@ const HOUR = 3_600_000
 const LOADED = { timeout: 10_000 }
 const key = ({ txid, vout }: Outpoint) => `${txid}:${vout}`
 
-const arkInfo = (): ArkadeInfo => ({
+const arkInfo = (): OperatorInfo => ({
   boardingExitDelay: 144n,
   checkpointTapscript: '039d0440b2752079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ac',
   deprecatedSigners: [],

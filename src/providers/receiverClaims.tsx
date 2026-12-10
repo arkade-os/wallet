@@ -17,7 +17,7 @@ import ErrorBoundary from '../components/ErrorBoundary'
 import SheetModal from '../components/SheetModal'
 import ClaimSheet from '../screens/Wallet/Receive/ClaimSheet'
 import { ConfigContext } from './config'
-import { AspContext } from './asp'
+import { OperatorContext } from './operator'
 import { WalletContext } from './wallet'
 import { useTranslation } from './language'
 import { extractError } from '../lib/error'
@@ -73,15 +73,14 @@ const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => {
  * charging a receiver. Free claims are processed sequentially. */
 export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) => {
   const { t } = useTranslation()
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { config, configLoaded } = useContext(ConfigContext)
   const autoClaims = configLoaded && config.autoClaimFreeTaxi !== false && Boolean(navigator.locks)
   const autoClaimsRef = useRef(autoClaims)
   useLayoutEffect(() => {
     autoClaimsRef.current = autoClaims
   }, [autoClaims])
-  const { svcWallet, reloadWallet, initialized, authState, vtxos, executorSettledCount, executorRenewalAddress } =
-    useContext(WalletContext)
+  const { svcWallet, reloadWallet, initialized, authState, vtxos, executorSettledCount } = useContext(WalletContext)
   // As App routes it, only 'locked' is locked ('passwordless' counts); svcWallet survives locking, so it can't tell.
   const unlocked = Boolean(initialized) && authState !== 'locked'
   const unlockedRef = useRef(unlocked)
@@ -99,27 +98,27 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   const [queue, setQueue] = useState<TaxiClaimQueue>()
   const activeQueue = useRef<TaxiClaimQueue>()
   useLayoutEffect(() => {
-    if (!svcWallet || !identity || !aspInfo.url) {
+    if (!svcWallet || !identity || !operatorInfo.url) {
       setQueue(undefined)
       return
     }
-    const network = aspInfo.network
+    const network = operatorInfo.network
     const next = new TaxiClaimQueue({
       identity,
       automatic: autoClaimsRef.current,
       allowed: () => unlockedRef.current,
       getCoins: async () => {
-        await reconcileTaxiInputReservations(svcWallet, network, aspInfo.url)
+        await reconcileTaxiInputReservations(svcWallet, network, operatorInfo.url)
         const [coins, pending] = await Promise.all([
           unreservedCoins(svcWallet),
-          getPendingDirectTaxi(svcWallet, network, aspInfo.url),
+          getPendingDirectTaxi(svcWallet, network, operatorInfo.url),
         ])
         const held = new Set(pending?.record.attempt?.senderInputs?.map(({ txid, vout }) => `${txid}:${vout}`) ?? [])
         return coins.filter((coin) => !held.has(`${coin.txid}:${coin.vout}`))
       },
       coordinate: navigator.locks ? (run) => withTaxiPaymentLock(svcWallet, network, run) : undefined,
       reserve: navigator.locks
-        ? (offer, plan) => reserveTaxiClaim(svcWallet, network, aspInfo.url, offer, plan)
+        ? (offer, plan) => reserveTaxiClaim(svcWallet, network, operatorInfo.url, offer, plan)
         : undefined,
       reload: () => reloadRef.current().catch(consoleError),
       recordClaim: (offer, plan, claimTxid) => {
@@ -143,7 +142,14 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       activeQueue.current = undefined
       next.dispose()
     }
-  }, [svcWallet, identity, aspInfo.url, aspInfo.network, aspInfo.signerPubkey, aspInfo.checkpointTapscript])
+  }, [
+    svcWallet,
+    identity,
+    operatorInfo.url,
+    operatorInfo.network,
+    operatorInfo.signerPubkey,
+    operatorInfo.checkpointTapscript,
+  ])
   useLayoutEffect(() => {
     queue?.setActive(unlocked)
   }, [queue, unlocked])
@@ -161,17 +167,20 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   }, [])
 
   useEffect(() => {
-    const network = aspInfo.network as NetworkName
+    const network = operatorInfo.network as NetworkName
     const url = getReceiverTaxiUrlForNetwork(network)
     const emulatorKey = getEmulatorPubkeyForNetwork(network)
-    if (!unlocked || !aspInfo.url || !url || !emulatorKey) return
+    if (!unlocked || !operatorInfo.url || !url || !emulatorKey) return
     if (readReceiverTaxis().some((taxi) => taxi.network === network && taxi.url === url)) return
     let stopped = false
     taxiClient(url)
       .info()
       .then((info) => {
         if (stopped) return
-        if (info.serverKey !== toXOnlySignerHex(aspInfo.signerPubkey) || info.emulatorKey !== hex.encode(emulatorKey))
+        if (
+          info.serverKey !== toXOnlySignerHex(operatorInfo.signerPubkey) ||
+          info.emulatorKey !== hex.encode(emulatorKey)
+        )
           throw new Error('Configured Taxi uses a different Arkade server or co-signer')
         remember({ network, url, operatorKey: info.operatorKey })
       })
@@ -179,12 +188,11 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
     return () => {
       stopped = true
     }
-  }, [unlocked, aspInfo.url, aspInfo.network, aspInfo.signerPubkey, remember])
+  }, [unlocked, operatorInfo.url, operatorInfo.network, operatorInfo.signerPubkey, remember])
 
-  const watchShownRef = useRef<((address: string) => void) | undefined>(undefined)
   useEffect(() => {
-    if (!queue || !unlocked || !svcWallet || !aspInfo.url) return
-    const taxis = readReceiverTaxis().filter((taxi) => taxi.network === aspInfo.network)
+    if (!queue || !unlocked || !svcWallet || !operatorInfo.url) return
+    const taxis = readReceiverTaxis().filter((taxi) => taxi.network === operatorInfo.network)
     if (taxis.length === 0) return
     const stops: (() => void)[] = []
     const watched = new Set<string>()
@@ -196,7 +204,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       stops.push(
         watchReceiverClaims(
           walletClaimWatch({
-            aspInfo,
+            operatorInfo,
             taxis,
             receiverAddress,
             initialOffers: queue.snapshot().offers,
@@ -214,7 +222,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
             onGone: (key) => {
               if (stopped) return
               queue.withdraw(key)
-              const record = readTaxiActivity(aspInfo.network).find(
+              const record = readTaxiActivity(operatorInfo.network).find(
                 (r) => r.role === 'receiver' && claimKey(r.taxiUrl, r.transferId) === key,
               )
               if (record) refreshTaxiActivity(record).catch((err) => consoleError(err, `could not re-read ${key}`))
@@ -223,43 +231,35 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
         ),
       )
     }
+    // The contract shown now (the renewal twin once registered), whatever its key; the rows cover earlier sessions.
     svcWallet
       .getAddress()
       .then(watch)
       .catch((err) => consoleError(err, 'could not watch Taxi claims'))
-    // The contract shown now, whatever its key; the rows cover what earlier sessions showed.
-    if (executorRenewalAddress) watch(executorRenewalAddress)
-    watchShownRef.current = watch
     renewalAddresses(svcWallet)
       .then((addresses) => addresses.forEach(watch))
       .catch((err) => consoleError(err, 'could not watch Taxi claims at Executor renewal contracts'))
     return () => {
       stopped = true
-      watchShownRef.current = undefined
       for (const stop of stops) stop()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queue, unlocked, svcWallet, aspInfo.url, aspInfo.network, taxisVersion, executorSettledCount])
-
-  // Lock clears the shown contract before disposing the wallet: join the running watch rather than restart it.
-  useEffect(() => {
-    if (executorRenewalAddress) watchShownRef.current?.(executorRenewalAddress)
-  }, [executorRenewalAddress])
+  }, [queue, unlocked, svcWallet, operatorInfo.url, operatorInfo.network, taxisVersion, executorSettledCount])
 
   useEffect(() => {
     if (!unlocked || !svcWallet) return
-    const network = aspInfo.network
+    const network = operatorInfo.network
     let stopped = false
     const poll = () => {
       if (!stopped && document.visibilityState === 'visible') {
         pollTaxiActivity(network).catch(consoleError)
         withTaxiPaymentLock(svcWallet, network, () =>
-          reconcileTaxiInputReservations(svcWallet, network, aspInfo.url),
+          reconcileTaxiInputReservations(svcWallet, network, operatorInfo.url),
         ).catch(consoleError)
       }
     }
     // A journal written before this store existed has no record yet; the rank rule keeps a newer one as it is.
-    getPendingDirectTaxi(svcWallet, network, aspInfo.url)
+    getPendingDirectTaxi(svcWallet, network, operatorInfo.url)
       .then((pending) => {
         const createdAt = pending?.record.attempt?.quote.expiresAt ?? Math.floor(Date.now() / 1000)
         if (pending) recordTaxiActivity(taxiActivityFromPending(pending.record, createdAt))
@@ -275,7 +275,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       window.removeEventListener('focus', poll)
       document.removeEventListener('visibilitychange', poll)
     }
-  }, [unlocked, svcWallet, aspInfo.network, aspInfo.url])
+  }, [unlocked, svcWallet, operatorInfo.network, operatorInfo.url])
 
   useEffect(() => {
     const reoffer = () => {

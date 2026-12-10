@@ -1,4 +1,4 @@
-import { type ArkadeInfo, type NetworkName } from '@arkade-os/sdk'
+import { type OperatorInfo, type NetworkName } from '@arkade-os/sdk'
 import { electrumProvider } from './electrum'
 import { arkadeContextOf as contextOf, type ArkadeContext, type ProbeRefusal } from '@arkade-taxi/client/wallet'
 import { getEmulatorPubkeyForNetwork } from './constants'
@@ -36,13 +36,13 @@ export const TAXI_REFUSAL_TEXT: Record<ProbeRefusal | 'no-receiver-fare' | 'unve
 }
 
 export const arkadeContextOf = (
-  info: Pick<ArkadeInfo, 'network' | 'signerPubkey' | 'dust' | 'vtxoMinAmount' | 'vtxoTreeExpiry'>,
+  info: Pick<OperatorInfo, 'network' | 'signerPubkey' | 'dust' | 'vtxoMinAmount' | 'vtxoTreeExpiry'>,
   tipHeight: () => Promise<number>,
 ): ArkadeContext =>
   contextOf(info, tipHeight, getEmulatorPubkeyForNetwork(info.network as NetworkName) ?? new Uint8Array())
 
 export const walletArkadeContext = (
-  info: Pick<ArkadeInfo, 'network' | 'signerPubkey' | 'dust' | 'vtxoMinAmount' | 'vtxoTreeExpiry'>,
+  info: Pick<OperatorInfo, 'network' | 'signerPubkey' | 'dust' | 'vtxoMinAmount' | 'vtxoTreeExpiry'>,
 ): ArkadeContext => {
   return arkadeContextOf(info, async () => (await electrumProvider(info.network as NetworkName).getChainTip()).height)
 }

@@ -70,7 +70,7 @@ import {
   type DiscoveredMarket,
   type OfferPlan,
 } from '@arkade-os/solver-discovery'
-import { AspContext } from './asp'
+import { OperatorContext } from './operator'
 import { WalletContext } from './wallet'
 import { discoverMarkets, marketAssetDisplay, marketLegId, watchSwapMarkets } from '../lib/swapMarkets'
 import { getSolverCardsVersion, subscribeSolverCards } from '../lib/solverCards'
@@ -258,7 +258,7 @@ const ENDED: Partial<Record<Outcome, 'received' | 'returned' | 'lost'>> = {
 }
 
 export const SwapsProvider = ({ children }: { children: ReactNode }) => {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const {
     dataReady,
     svcWallet,
@@ -269,15 +269,20 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     availableBalance,
     assetMetadataCache,
     setCacheEntry,
+    revalidatingOperator,
   } = useContext(WalletContext)
+  const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
 
   const [markets, setMarkets] = useState<DiscoveredMarket[]>([])
   const cardsVersion = useSyncExternalStore(subscribeSolverCards, getSolverCardsVersion, getSolverCardsVersion)
-  const discoveryScope = useMemo(() => ({ network: aspInfo.network, cardsVersion }), [aspInfo.network, cardsVersion])
+  const discoveryScope = useMemo(
+    () => ({ network: operatorInfo.network, cardsVersion }),
+    [operatorInfo.network, cardsVersion],
+  )
   const discoveryScopeRef = useRef(discoveryScope)
   discoveryScopeRef.current = discoveryScope
   const [settledDiscoveryScope, setSettledDiscoveryScope] = useState<typeof discoveryScope>()
-  const discoveryReady = Boolean(aspInfo.network && settledDiscoveryScope === discoveryScope)
+  const discoveryReady = Boolean(operatorInfo.network && settledDiscoveryScope === discoveryScope)
   const [emulatorPubkey, setEmulatorPubkey] = useState<Uint8Array>()
   const [swaps, setSwaps] = useState<WalletAssetSwap[]>([])
   const [outcomes, setOutcomes] = useState<Map<string, Outcome>>(new Map())
@@ -317,16 +322,22 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   const scope =
     identifiedContext &&
     identifiedContext.wallet === svcWallet &&
-    identifiedContext.url === aspInfo.url &&
-    identifiedContext.network === aspInfo.network &&
+    identifiedContext.url === operatorInfo.url &&
+    identifiedContext.network === operatorInfo.network &&
     identifiedContext.cardsVersion === cardsVersion
       ? identifiedContext.scope
       : undefined
-  renderContext.current = { wallet: svcWallet, url: aspInfo.url, network: aspInfo.network, cardsVersion, scope }
+  renderContext.current = {
+    wallet: svcWallet,
+    url: operatorInfo.url,
+    network: operatorInfo.network,
+    cardsVersion,
+    scope,
+  }
   const channel = useMemo(() => openDriverChannel(scope), [scope])
   useEffect(() => () => channel.close(), [channel])
   useEffect(() => {
-    if (!svcWallet || !aspInfo.url || !aspInfo.network) return
+    if (!svcWallet || !operatorInfo.url || !operatorInfo.network) return
     let cancelled = false
     void (async () => {
       const pubkey = await svcWallet.identity.xOnlyPublicKey()
@@ -335,16 +346,20 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
         cancelled ||
         !current ||
         current.wallet !== svcWallet ||
-        current.url !== aspInfo.url ||
-        current.network !== aspInfo.network ||
+        current.url !== operatorInfo.url ||
+        current.network !== operatorInfo.network ||
         current.cardsVersion !== cardsVersion
       )
         return
       if (pubkey.length !== 32) throw new Error('The swap wallet identity is unavailable')
-      const url = new URL(aspInfo.url)
+      const url = new URL(operatorInfo.url)
       setIdentifiedContext({
         ...current,
-        scope: JSON.stringify([aspInfo.network, `${url.origin}${url.pathname.replace(/\/$/, '')}`, hex.encode(pubkey)]),
+        scope: JSON.stringify([
+          operatorInfo.network,
+          `${url.origin}${url.pathname.replace(/\/$/, '')}`,
+          hex.encode(pubkey),
+        ]),
       })
     })().catch((error) => {
       if (!cancelled) consoleError(extractError(error), 'could not identify swap wallet')
@@ -352,7 +367,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       cancelled = true
     }
-  }, [svcWallet, aspInfo.url, aspInfo.network, cardsVersion])
+  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion])
 
   /**
    * Quotes this tab has issued, for the accept that follows.
@@ -377,7 +392,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       auctions.current.clear()
       issued.current.clear()
     },
-    [aspInfo.network, svcWallet],
+    [operatorInfo.network, svcWallet],
   )
 
   /** Re-read the client's records. Cheap, and the only way a record written
@@ -434,8 +449,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const runDiscovery = (useCache = true) => {
-    if (!aspInfo.network) return
-    const network = aspInfo.network as NetworkName
+    if (!operatorInfo.network) return
+    const network = operatorInfo.network as NetworkName
     const scope = discoveryScope
     const request = ++discoveryRequest.current
     setSettledDiscoveryScope(undefined)
@@ -450,13 +465,13 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   }
 
   useEffect(() => {
-    if (discoveryNetworkRef.current !== aspInfo.network) {
-      discoveryNetworkRef.current = aspInfo.network
+    if (discoveryNetworkRef.current !== operatorInfo.network) {
+      discoveryNetworkRef.current = operatorInfo.network
       setEmulatorPubkey(undefined)
       setAllMarkets([])
     }
-    if (!aspInfo.network) return
-    const network = aspInfo.network as NetworkName
+    if (!operatorInfo.network) return
+    const network = operatorInfo.network as NetworkName
     const scope = discoveryScope
     let active = true
     setEmulatorPubkey(getEmulatorPubkeyForNetwork(network))
@@ -502,7 +517,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     const unknown = { id: display, name: display.slice(0, 8), ticker: display.slice(0, 8), decimals: 0 }
     return marketAssetDisplay(
       leg ?? unknown,
-      aspInfo.network,
+      operatorInfo.network,
       (id) => assetMetadataCache.get(id)?.metadata,
       isVerifiedAsset,
     ).ticker
@@ -587,8 +602,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   // ------------------------------------------------------------ the client
 
   useEffect(() => {
-    if (!svcWallet || !aspInfo.url || !aspInfo.network || !scope) return
-    const network = aspInfo.network as NetworkName
+    if (!svcWallet || !operatorInfo.url || !operatorInfo.network || !scope) return
+    const network = operatorInfo.network as NetworkName
     let stopped = false
     // The lock is released by RETURNING from the callback, never by aborting:
     // per the spec a signal drops a lock request only while it is still
@@ -644,7 +659,13 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       })()
 
       held.current = started
-      heldContext.current = { wallet: svcWallet, url: aspInfo.url, network: aspInfo.network, cardsVersion, scope }
+      heldContext.current = {
+        wallet: svcWallet,
+        url: operatorInfo.url,
+        network: operatorInfo.network,
+        cardsVersion,
+        scope,
+      }
       grant()
       started.catch((err) => consoleError(extractError(err), 'error starting the swap client'))
 
@@ -702,7 +723,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     // and its cache writes overwrite the entry the market read above serves
     // from. Rebuilding is the same stop and restore an unlock goes through.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [svcWallet, aspInfo.url, aspInfo.network, cardsVersion, channel, scope])
+  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion, channel, scope])
 
   /**
    * The client, for the tab that holds it.
@@ -758,6 +779,9 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
    * does not. Everything else runs from `args` either way.
    */
   const runOnDriver = async <T,>(op: DriverOp, args: unknown[], here?: () => Promise<T>): Promise<T> => {
+    if (operatorUnavailable && op !== 'cancelOpenSwapQuotes' && op !== 'cancelSwap' && op !== 'recoverSwap') {
+      throw new Error('Operator unreachable')
+    }
     const requestScope = assertScope(scope)
     const locally = async () => {
       assertScope(requestScope)
@@ -892,7 +916,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     try {
       const client = await driving()
       controller.signal.throwIfAborted()
-      const network = aspInfo.network as NetworkName
+      const network = operatorInfo.network as NetworkName
       const serves = (market: DiscoveredMarket) => Boolean(findMarket([market], from, to)?.market)
       // The pair's own cards go first so unrelated ones cannot use up the 16 slots.
       const cards = [...allMarketsRef.current.filter(serves), ...allMarketsRef.current.filter((m) => !serves(m))]
@@ -982,7 +1006,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   // deadline. Reuse live quotes because older solvers can refuse duplicate terms.
   const quoteExchangeHere = async (plan: OfferPlan): Promise<Quote> => {
     if (!emulatorPubkey) throw new Error('swap service unavailable')
-    const network = aspInfo.network as NetworkName
+    const network = operatorInfo.network as NetworkName
     const issuer = held.current
     const client = await driving()
     const give = assetIdFor(network, plan.deposit.asset.id)
@@ -1058,7 +1082,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   const assertWithinBounds = (sats: number, payout: 'bolt11' | 'arkade') => {
     const bounds = allMarketsRef.current.filter(isLightningMarket).flatMap((market) => {
       const side = marketCorridor(market, 'base') === payout ? 'base' : 'quote'
-      if (!isSolverEnabled(market, side === 'base' ? 'quote' : 'base', aspInfo.network)) return []
+      if (!isSolverEnabled(market, side === 'base' ? 'quote' : 'base', operatorInfo.network)) return []
       const limits = sideLimits(market, side)
       return limits ? [limits] : []
     })
@@ -1076,7 +1100,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
    */
   const quotePay = (destination: string): Promise<Quote> => {
     if (destination.toLowerCase().startsWith('ln')) {
-      assertWithinBounds(toInvoiceFacts(destination, aspInfo.network as NetworkName).amountSats, 'bolt11')
+      assertWithinBounds(toInvoiceFacts(destination, operatorInfo.network as NetworkName).amountSats, 'bolt11')
     }
     return runOnDriver('quotePay', [destination])
   }
@@ -1089,7 +1113,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     // override — and they are what the bounds check reads the amount from,
     // which is why an invoice is decoded here and nowhere else.
     if (destination.toLowerCase().startsWith('ln')) {
-      assertWithinBounds(toInvoiceFacts(destination, aspInfo.network as NetworkName).amountSats, 'bolt11')
+      assertWithinBounds(toInvoiceFacts(destination, operatorInfo.network as NetworkName).amountSats, 'bolt11')
     }
     const quote = await client.quote({ to: destination })
     remember(quote)
@@ -1126,12 +1150,12 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     runOnDriver('quoteAssetPayment', [request, payment])
 
   const quoteAssetPaymentHere = async (request: AssetPaymentRequest, payment: AssetPayment): Promise<Quote> =>
-    withTaxiPaymentLock(svcWallet!, aspInfo.network, async (sender) => {
-      if (readAssetPayment(sender, aspInfo.network)) throw new Error('Check asset payment before starting another')
-      if (await getPendingDirectTaxi(svcWallet!, aspInfo.network, aspInfo.url))
+    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) => {
+      if (readAssetPayment(sender, operatorInfo.network)) throw new Error('Check asset payment before starting another')
+      if (await getPendingDirectTaxi(svcWallet!, operatorInfo.network, operatorInfo.url))
         throw new Error('Check Taxi payment before starting another')
       const client = await driving()
-      const network = aspInfo.network as NetworkName
+      const network = operatorInfo.network as NetworkName
       const quote = await client.quote({
         give: assetIdFor(network, BTC_ASSET_ID),
         take: assetIdFor(network, request.assetId),
@@ -1153,27 +1177,27 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     runOnDriver('acceptAssetPayment', [quote.id], () => acceptAssetPaymentHere(quote))
 
   const fundedAssetPayment = async (client: SwapClient, sender: string): Promise<Swap> => {
-    const pending = readAssetPayment(sender, aspInfo.network)
+    const pending = readAssetPayment(sender, operatorInfo.network)
     if (!pending) throw new Error('No asset payment to check')
     const swap = (await client.swaps()).find((swap) => swap.id === assetSwapIdOf('offer', pending.quoteId))
     if (!swap?.fundingTxid) {
       const record = await assetSwapRepository.getSwapRecord(pending.quoteId)
       if (record?.id === pending.quoteId && record.family === 'offer' && fundingWasNotSubmitted(record)) {
-        clearAssetPayment(sender, aspInfo.network, pending.quoteId)
+        clearAssetPayment(sender, operatorInfo.network, pending.quoteId)
         throw new Error('The payment was not sent. Please try again.')
       }
       throw new Error('Check asset payment: its funding is still unresolved')
     }
     announceHere(swap)
     await refreshSwaps()
-    clearAssetPayment(sender, aspInfo.network, pending.quoteId)
+    clearAssetPayment(sender, operatorInfo.network, pending.quoteId)
     reloadRef.current().catch(consoleError)
     return swap
   }
 
   const checkAssetPayment = (): Promise<Swap> => runOnDriver('checkAssetPayment', [])
   const checkAssetPaymentHere = async (): Promise<Swap> =>
-    withTaxiPaymentLock(svcWallet!, aspInfo.network, async (sender) => fundedAssetPayment(await driving(), sender))
+    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) => fundedAssetPayment(await driving(), sender))
 
   // Swap writes a quote's record before it funds, so a refusal that left none sent nothing. A failed read proves nothing.
   const refusedBeforeRecord = async (error: unknown, quote: Quote): Promise<boolean> => {
@@ -1188,9 +1212,9 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const acceptAssetPaymentHere = async (ref: Quote | string): Promise<Swap> =>
-    withTaxiPaymentLock(svcWallet!, aspInfo.network, async (sender) => {
+    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) => {
       const client = await driving()
-      const pending = readAssetPayment(sender, aspInfo.network)
+      const pending = readAssetPayment(sender, operatorInfo.network)
       const id = typeof ref === 'string' ? ref : ref.id
       if (pending) {
         if (pending.quoteId !== id) throw new Error('Check asset payment before starting another')
@@ -1199,9 +1223,9 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       const quote = typeof ref === 'string' ? issued.current.get(ref) : ref
       const request = assetPaymentRequests.current.get(id)
       if (!quote || !request) throw new Error('This quote is no longer available — go back and try again')
-      if (await getPendingDirectTaxi(svcWallet!, aspInfo.network, aspInfo.url))
+      if (await getPendingDirectTaxi(svcWallet!, operatorInfo.network, operatorInfo.url))
         throw new Error('Check Taxi payment before starting another')
-      storeAssetPayment(sender, aspInfo.network, {
+      storeAssetPayment(sender, operatorInfo.network, {
         quoteId: quote.id,
         arkAddress: request.arkAddress,
         assetId: request.assetId,
@@ -1212,14 +1236,14 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       try {
         swap = await client.accept(quote)
       } catch (error) {
-        if (await refusedBeforeRecord(error, quote)) clearAssetPayment(sender, aspInfo.network, quote.id)
+        if (await refusedBeforeRecord(error, quote)) clearAssetPayment(sender, operatorInfo.network, quote.id)
         throw error
       }
       if (!swap.fundingTxid || swap.id !== assetSwapIdOf('offer', quote.id))
         throw new Error('Check asset payment: its funding is still unresolved')
       announceHere(swap)
       await refreshSwaps()
-      clearAssetPayment(sender, aspInfo.network, quote.id)
+      clearAssetPayment(sender, operatorInfo.network, quote.id)
       reloadRef.current().catch(consoleError)
       return swap
     })
@@ -1270,12 +1294,12 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       return createSendRouter({ wallet: svcWallet!, client, ...deps })
     }
     const client = await driving()
-    const claimFeeRateSatVb = await claimFeeRate(onchainClaimEndpoint(aspInfo.network as NetworkName))
+    const claimFeeRateSatVb = await claimFeeRate(onchainClaimEndpoint(operatorInfo.network as NetworkName))
     return createSendRouter({
       wallet: svcWallet!,
       client,
       claimFeeRateSatVb,
-      dust: () => Number(aspInfo.dust),
+      dust: () => Number(operatorInfo.dust),
       ...deps,
     })
   }
@@ -1287,12 +1311,13 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     const side = marketCorridor(card, 'base') === 'arkade' ? 'base' : 'quote'
     if (marketCorridor(card, side) !== 'arkade') return false
     const from = side === 'base' ? card.base_asset.id : card.quote_asset.id
-    return Boolean(findMarket([card], from, btcOn('bitcoin', aspInfo.network as NetworkName))?.market)
+    return Boolean(findMarket([card], from, btcOn('bitcoin', operatorInfo.network as NetworkName))?.market)
   })
   const hasAssetToDiscover = availableAssetBalances?.some(
     ({ assetId, amount }) => /^[0-9a-f]{68}$/.test(assetId) && BigInt(amount) > 0n,
   )
   const swapAvailable =
+    !operatorUnavailable &&
     (markets.length > 0 || hasOnchainPayout || Boolean(hasAssetToDiscover) || availableBalance > 0) &&
     Boolean(emulatorPubkey) &&
     Boolean(scope)
@@ -1333,9 +1358,10 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       scope,
       channel,
       emulatorPubkey,
-      aspInfo.url,
-      aspInfo.network,
-      aspInfo.dust,
+      operatorUnavailable,
+      operatorInfo.url,
+      operatorInfo.network,
+      operatorInfo.dust,
       outcomeOf,
       errorOf,
     ],

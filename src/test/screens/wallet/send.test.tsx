@@ -53,7 +53,7 @@ import createFetchMock from 'vitest-fetch-mock'
 import { emptySendInfo, FlowContext, type SendInfo } from '../../../providers/flow'
 import { LimitsContext } from '../../../providers/limits'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -63,7 +63,7 @@ import {
   mockSvcWallet,
   mockWalletContextValue,
 } from '../mocks'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { redirectToCallback } from '../../../lib/appIntent'
@@ -80,7 +80,7 @@ import { saveContact, sendDestination } from '../../../lib/contacts'
 import { fromSatoshis, prettyNumber } from '@/lib/format'
 
 type TreeOptions = {
-  aspContext?: typeof mockAspContextValue
+  operatorContext?: typeof mockOperatorContextValue
   configContext?: unknown
   fiatContext?: unknown
   flowContext?: unknown
@@ -91,7 +91,7 @@ type TreeOptions = {
 }
 
 const sendFormTree = ({
-  aspContext = mockAspContextValue,
+  operatorContext = mockOperatorContextValue,
   configContext = mockConfigContextValue,
   fiatContext = mockFiatContextValue,
   flowContext = mockFlowContextValue,
@@ -101,7 +101,7 @@ const sendFormTree = ({
   outcomeOf,
 }: TreeOptions = {}) => (
   <NavigationContext.Provider value={navigationContext}>
-    <AspContext.Provider value={aspContext}>
+    <OperatorContext.Provider value={operatorContext}>
       <ConfigContext.Provider value={configContext as any}>
         <FiatContext.Provider value={fiatContext as any}>
           <OptionsContext.Provider value={mockOptionsContextValue as any}>
@@ -125,7 +125,7 @@ const sendFormTree = ({
           </OptionsContext.Provider>
         </FiatContext.Provider>
       </ConfigContext.Provider>
-    </AspContext.Provider>
+    </OperatorContext.Provider>
   </NavigationContext.Provider>
 )
 
@@ -1505,9 +1505,9 @@ describe('Send screen', () => {
       })
       recordSendInfo.mockImplementation(setSendInfo)
       return sendForm({
-        aspContext: {
-          ...mockAspContextValue,
-          aspInfo: { ...mockAspContextValue.aspInfo, signerPubkey: '11'.repeat(32) },
+        operatorContext: {
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, signerPubkey: '11'.repeat(32) },
         },
         flowContext: { ...mockFlowContextValue, sendInfo, setSendInfo: recordSendInfo },
         walletContext: {
@@ -1889,7 +1889,7 @@ describe('a changed recipient', () => {
     type(LNURL)
     await waitFor(() => screen.getByDisplayValue(String(SATS)), settle)
     await clickContinue()
-    await waitFor(() => screen.getByText('Arkade server key mismatch'), settle)
+    await waitFor(() => screen.getByText('Operator key mismatch'), settle)
     expect(continueButton()).toBeDisabled()
 
     type(ARK)

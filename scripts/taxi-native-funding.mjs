@@ -335,9 +335,9 @@ export async function runFundingProof(
             originalTxid = await target.send(...args)
             throw new Error('Injected lost successful funding return')
           }
-        if (name === 'getArkadeReader')
+        if (name === 'getOutputIndexer')
           return async () => {
-            const reader = await target.getArkadeReader()
+            const reader = await target.getOutputIndexer()
             return new Proxy(reader, {
               get(target, name) {
                 if (name === 'getVtxos')

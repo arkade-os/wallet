@@ -1,4 +1,4 @@
-import { type ArkadeInfo, type IWallet } from '@arkade-os/sdk'
+import { type OperatorInfo, type IWallet } from '@arkade-os/sdk'
 import { createClaimWatch, type ClaimWatch, type RememberedTaxi } from '@arkade-taxi/client/wallet'
 import { consoleError } from './logs'
 import { walletArkadeContext } from './receiverTaxi'
@@ -25,8 +25,8 @@ export const renewalAddresses = async (wallet: Pick<IWallet, 'getContractManager
 }
 
 export const walletClaimWatch = (args: {
-  aspInfo: Pick<
-    ArkadeInfo,
+  operatorInfo: Pick<
+    OperatorInfo,
     'network' | 'signerPubkey' | 'dust' | 'vtxoMinAmount' | 'vtxoTreeExpiry' | 'checkpointTapscript'
   > & { url: string }
   taxis: readonly RememberedTaxi[]
@@ -35,13 +35,13 @@ export const walletClaimWatch = (args: {
   onOffer: ClaimWatch['onOffer']
   onGone: ClaimWatch['onGone']
 }): ClaimWatch => {
-  const { aspInfo, ...rest } = args
+  const { operatorInfo, ...rest } = args
   return createClaimWatch({
     ...rest,
-    context: walletArkadeContext(aspInfo),
-    network: aspInfo.network,
-    arkdUrl: aspInfo.url,
-    serverUnrollScript: aspInfo.checkpointTapscript,
+    context: walletArkadeContext(operatorInfo),
+    network: operatorInfo.network,
+    arkdUrl: operatorInfo.url,
+    serverUnrollScript: operatorInfo.checkpointTapscript,
     onError: consoleError,
   })
 }
