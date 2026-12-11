@@ -53,10 +53,6 @@ try {
     !config.assetRfqTokens.some((token) => token.symbol === 'ARFQ' && token.assetId === assetId)
   )
     throw new Error('Solver config must enable the local Taxi and name ARFQ for this exact asset')
-  if (config.assetQuoteValiditySeconds <= 30)
-    throw new Error(
-      'Set offers.quoteValiditySeconds above 30 so the native safety margin leaves a funding window',
-    )
   context = await createArkadeContext(config.arkade)
   const details = await context.wallet.indexerProvider.getAssetDetails(assetId)
   const decimals = details.metadata?.decimals

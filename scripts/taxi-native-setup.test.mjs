@@ -55,7 +55,7 @@ it.each([false, true])(
       await write('solver/node_modules/@arkade-os/sdk/dist/index.js', '')
       await write(
         'solver/packages/solver-app/dist/config/load.js',
-        `export const loadConfig = () => ({ network: 'regtest', taxiUrl: 'http://localhost:8083', assetQuoteValiditySeconds: 60, arkade: { operatorUrl: 'http://localhost:8082' }, assetRfqTokens: [{ symbol: 'ARFQ', assetId: '${assetId}' }] }); export const readDocument = () => ({}); export const legacyEnvNames = () => []`,
+        `export const loadConfig = () => ({ network: 'regtest', taxiUrl: 'http://localhost:8083', arkade: { operatorUrl: 'http://localhost:8082' }, assetRfqTokens: [{ symbol: 'ARFQ', assetId: '${assetId}' }] }); export const readDocument = () => ({}); export const legacyEnvNames = () => []`,
       )
       await write('solver/packages/solver-app/dist/admin/db.js', 'export const AdminStore = {}')
       await write('solver/packages/solver-corridors/dist/db/layout.js', 'export const resolveDbLayout = () => ({})')
