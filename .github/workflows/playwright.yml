@@ -53,8 +53,14 @@ jobs:
           node-version-file: '.nvmrc'
       - name: Install pnpm
         uses: pnpm/action-setup@v6
+      - name: Verify carrier artifacts
+        run: node scripts/carrier-artifacts/verify.mjs
+
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify the installed carrier packages
+        run: node scripts/carrier-artifacts/verify.mjs --installed
       - name: Install Playwright Browsers
         run: pnpm exec playwright install chrome chromium --with-deps
       - name: Start regtest environment
@@ -72,15 +78,87 @@ jobs:
           docker ps --format "table {{.Names}}\t{{.Status}}" || true
           echo "=== arkd logs (last 50) ==="
           docker logs arkd 2>&1 | tail -50 || true
-          echo "=== mempool_api logs (last 50) ==="
-          docker logs --tail 50 mempool_api || true
-          echo "=== mempool_mariadb logs (last 50) ==="
-          docker logs --tail 50 mempool_mariadb || true
-          echo "=== fulcrum logs (last 50) ==="
-          docker logs --tail 50 fulcrum || true
-          echo "=== executor logs (last 100) ==="
-          docker logs --tail 100 executor || true
+          echo "=== mempool API process state ==="
+          docker inspect --format '{{json .State}} restarts={{.RestartCount}}' mempool_api || true
+          for service in mempool_api mempool_mariadb bitcoin fulcrum executor; do
+            echo "=== $service logs (last 100) ==="
+            docker logs "$service" 2>&1 | tail -100 || true
+          done
       - name: Cleanup
         if: always()
         run: |
           node regtest/regtest.mjs clean --env .env.regtest
+
+  taxi-native:
+    name: Native Taxi (${{ matrix.project }})
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ['Mobile Chrome', 'Google Chrome']
+    env:
+      ARKD_IMAGE: ghcr.io/arkade-os/arkd:v0.9.27@sha256:34ffd4d7e12bb870b2f71cf79af9769b4999e8afe2197e9d00d251210aa93a13
+      ARKD_WALLET_IMAGE: ghcr.io/arkade-os/arkd-wallet:v0.9.27@sha256:f1f674cce066bec11329c6784a55d373a05269d5e2a91a7080c8b35627575f51
+      ARKD_SIGNER_IMAGE: ghcr.io/arkade-os/arkd-signer:v0.9.27@sha256:d6d1e008a0f51ed510b8924fb6175e93c83d1c0c96d9943f4656e7eb95aac185
+      EMULATOR_IMAGE: ghcr.io/arkade-os/emulator:v0.0.10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ArkLabsHQ/arkade-regtest
+          ref: 206768d2ca85068d460f6ae8316c8d5d2cf9e8bf
+          path: regtest
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: arkade-os/intent-solver
+          ref: 506c39ce83ecb84089d06bd6b015c933a83070ea
+          path: .local-tests/native-solver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ArkLabsHQ/arkade-taxi
+          ref: a946f8ff30802c7d00012383164cffe261b82742
+          path: .local-tests/native-taxi
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - uses: pnpm/action-setup@v4
+      - name: Verify native wallet archives
+        run: node scripts/carrier-artifacts/verify.mjs
+      - name: Install native wallet
+        run: pnpm install --frozen-lockfile
+      - name: Verify installed native wallet packages
+        run: node scripts/carrier-artifacts/verify.mjs --installed
+      - name: Verify the native solver vendors the wallet's archives
+        run: diff <(cd vendor/carrier && sha256sum *.tgz) <(cd .local-tests/native-solver/packages/solver-app/vendor/carrier && sha256sum *.tgz)
+      - name: Install native solver
+        working-directory: .local-tests/native-solver
+        run: pnpm install --frozen-lockfile
+      - name: Build native solver
+        working-directory: .local-tests/native-solver
+        run: pnpm build
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install chrome chromium --with-deps
+      - name: Run all native Taxi browser cases
+        run: node --experimental-eventsource scripts/taxi-native-ci.mjs "${{ matrix.project }}"
+        env:
+          CI: true
+      - name: Clean owned native Taxi infrastructure
+        if: always()
+        run: node scripts/taxi-native-ci.mjs --cleanup
+      - name: Preserve native Taxi evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: taxi-native-${{ matrix.project }}
+          path: |
+            test-results/
+            .local-tests/native-evidence/
+          retention-days: 7

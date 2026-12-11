@@ -1,0 +1,84 @@
+{
+  "note": "Unreleased Taxi client, covenant and protocol (0.0.0) from arkade-taxi a946f8ff, which pin npm @arkade-os/sdk 0.5.21 exactly. Built on Linux in node:24.22.2-bookworm. The SDK and swap themselves come from npm. Archive bytes are immutable.",
+  "assembledAtUtc": "2026-12-11T10:00:03.475Z",
+  "sourceTreeMeaning": "tree and directoryTree identify the package directory; repositoryTree identifies the complete source commit tree.",
+  "artifacts": [
+    {
+      "package": "@arkade-taxi/client",
+      "version": "0.0.0",
+      "file": "arkade-taxi-client-0.0.0-a946f8ff.tgz",
+      "sha256": "43be3fd1f850c74fa1c82819cd5da0544c1868cdcc27040dadf5ec5579b127c0",
+      "integrity": "sha512-Tb//RTGVByZz7H26FqROIvCAgPu8YRAdg+gc/nLMMQ+pNWUPmBkxAyNmxu76KmSCNF5hbQ3evefNlHCpRQhafQ==",
+      "bytes": 206910,
+      "license": "MIT",
+      "source": {
+        "repository": "https://github.com/ArkLabsHQ/arkade-taxi.git",
+        "commit": "a946f8ff30802c7d00012383164cffe261b82742",
+        "directory": "packages/client",
+        "tree": "0d38af961cc3d809427219e27cc2ea786b36f8c1",
+        "directoryTree": "0d38af961cc3d809427219e27cc2ea786b36f8c1",
+        "repositoryTree": "1dc19294ae1d60ab1311e54d8d4d20dc07381339"
+      },
+      "toolchain": {
+        "node": "v24.22.2",
+        "pnpm": "10.34.5",
+        "typescript": "5.9.3",
+        "platform": "linux-x64",
+        "command": "pnpm -C packages/client pack in node:24.22.2-bookworm from git archive a946f8ff30802c7d00012383164cffe261b82742"
+      },
+      "sdkDependency": "0.5.21",
+      "registryPublished": false
+    },
+    {
+      "package": "@arkade-taxi/covenant",
+      "version": "0.0.0",
+      "file": "arkade-taxi-covenant-0.0.0-a946f8ff.tgz",
+      "sha256": "852a4a0366421c48d0d463ea2e2ecceccc83d6216dc3b7da2d0c7721b768fc30",
+      "integrity": "sha512-JrJJRjSMVz/9Iji6IJU/TmxWu/xW4nnQm3igovnMGWsGzFn7q/JuA7Bfk7H7QgqYuSjwrowXg8/bv3QmjYsgJw==",
+      "bytes": 21394,
+      "license": "MIT",
+      "source": {
+        "repository": "https://github.com/ArkLabsHQ/arkade-taxi.git",
+        "commit": "a946f8ff30802c7d00012383164cffe261b82742",
+        "directory": "packages/covenant",
+        "tree": "48361729b72c588759c04ceefefebbf8d8a967b5",
+        "directoryTree": "48361729b72c588759c04ceefefebbf8d8a967b5",
+        "repositoryTree": "1dc19294ae1d60ab1311e54d8d4d20dc07381339"
+      },
+      "toolchain": {
+        "node": "v24.22.2",
+        "pnpm": "10.34.5",
+        "typescript": "5.9.3",
+        "platform": "linux-x64",
+        "command": "pnpm -C packages/covenant pack in node:24.22.2-bookworm from git archive a946f8ff30802c7d00012383164cffe261b82742"
+      },
+      "sdkDependency": "0.5.21",
+      "registryPublished": false
+    },
+    {
+      "package": "@arkade-taxi/protocol",
+      "version": "0.0.0",
+      "file": "arkade-taxi-protocol-0.0.0-a946f8ff.tgz",
+      "sha256": "799fa2417e9bf3b08567e1ac1304cfa1249aa16a6877466c027019e83dd85dd6",
+      "integrity": "sha512-hEtYeJeH8TkgHnerjbRqRQWOTf5kpxv4TEZv5shVO/NY3E/g9CzZs/HggWYoVSHh4oP/5TNVT6m4tMrvO31a5g==",
+      "bytes": 21198,
+      "license": "MIT",
+      "source": {
+        "repository": "https://github.com/ArkLabsHQ/arkade-taxi.git",
+        "commit": "a946f8ff30802c7d00012383164cffe261b82742",
+        "directory": "packages/protocol",
+        "tree": "95201e1d914d1a18b84f098dcca11cd121293006",
+        "directoryTree": "95201e1d914d1a18b84f098dcca11cd121293006",
+        "repositoryTree": "1dc19294ae1d60ab1311e54d8d4d20dc07381339"
+      },
+      "toolchain": {
+        "node": "v24.22.2",
+        "pnpm": "10.34.5",
+        "typescript": "5.9.3",
+        "platform": "linux-x64",
+        "command": "pnpm -C packages/protocol pack in node:24.22.2-bookworm from git archive a946f8ff30802c7d00012383164cffe261b82742"
+      },
+      "registryPublished": false
+    }
+  ]
+}

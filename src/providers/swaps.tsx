@@ -48,9 +48,13 @@ import {
 import { asset, type Asset, type IntentFeeConfig, type NetworkName, type PaymentRouter } from '@arkade-os/sdk'
 import { generateSecretKey } from 'nostr-tools'
 import { BTC_ASSET_ID, findMarket } from '@arkade-os/swap/protocol'
+import { fundingWasNotSubmitted } from '@arkade-os/swap/advanced'
 import {
   arkadeAsset,
+  assetSwapIdOf,
   btcOn,
+  parseAssetId,
+  InsufficientFunds,
   type AssetId,
   type AssetSwapId,
   type Outcome,
@@ -72,6 +76,10 @@ import { WalletContext } from './wallet'
 import { discoverMarkets, marketAssetDisplay, marketLegId, watchSwapMarkets } from '../lib/swapMarkets'
 import { getSolverCardsVersion, subscribeSolverCards } from '../lib/solverCards'
 import { createSendRouter, isLightningMarket } from '../lib/sendRouter'
+import type { AssetPayment, AssetPaymentRequest } from '../lib/assetRfqWorkflow'
+import { withTaxiPaymentLock, getPendingDirectTaxi } from '../lib/directTaxiSend'
+import { hex } from '@scure/base'
+import { readAssetPayment, storeAssetPayment, clearAssetPayment } from '../lib/pendingAssetPayment'
 import { claimFeeRate } from '../lib/claimFee'
 import { onchainClaimEndpoint } from '../lib/onchainPayout'
 import { toInvoiceFacts } from '../lib/lnSwap'
@@ -83,11 +91,16 @@ import {
   DriverPromoted,
   DriverUnavailable,
   openDriverChannel,
-  type DriverChannel,
   type DriverOp,
   type DriverUpdate,
 } from '../lib/swapDriverChannel'
-import { saveQuoteSnapshot, type AssetSwapQuoteSnapshot, type WalletAssetSwap } from '../lib/swapRepository'
+import {
+  assetSwapRepository,
+  quoteSnapshotOf,
+  saveQuoteSnapshot,
+  type AssetSwapQuoteSnapshot,
+  type WalletAssetSwap,
+} from '../lib/swapRepository'
 import { displayAssetOf, offerSwaps } from '../lib/swapRecords'
 import { isValidAssetId } from '../lib/assets'
 import { getEmulatorPubkeyForNetwork, getExecutorUrlForNetwork } from '../lib/constants'
@@ -140,6 +153,9 @@ interface SwapsContextProps {
   quotePay: (destination: string) => Promise<Quote>
   /** Fund it — which IS the acceptance. Resolves with the funding txid. */
   acceptPay: (quote: Quote) => Promise<string>
+  quoteAssetPayment: (request: AssetPaymentRequest, payment: AssetPayment) => Promise<Quote>
+  acceptAssetPayment: (quote: Quote) => Promise<Swap>
+  checkAssetPayment: () => Promise<Swap>
   /** Negotiate a Lightning receive and begin driving it, in that order. */
   receiveLightning: (amountSats: number) => Promise<AcceptedLnReceive>
   /** The send path's router. Throws `SwapsHeldElsewhere` rather than dropping
@@ -180,6 +196,9 @@ export const SwapsContext = createContext<SwapsContextProps>({
   recoverSwap: notInitialized,
   quotePay: notInitialized,
   acceptPay: notInitialized,
+  quoteAssetPayment: notInitialized,
+  acceptAssetPayment: notInitialized,
+  checkAssetPayment: notInitialized,
   receiveLightning: notInitialized,
   sendRouter: notInitialized,
   outcomeOf: () => undefined,
@@ -301,16 +320,63 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   // Assigned only once the Web Lock is HELD, which is what lets an action tell
   // "another tab owns this" from "the client is not running" — see `driving`.
   const held = useRef<Promise<SwapClient>>()
+  type DriverContext = { wallet: typeof svcWallet; url: string; network: string; cardsVersion: number; scope?: string }
+  const heldContext = useRef<DriverContext>()
+  const renderContext = useRef<typeof heldContext.current>()
+  const [identifiedContext, setIdentifiedContext] = useState<DriverContext>()
   // Resolves when this tab's own request is granted, so an action can wait out
   // the grant rather than mistake it for a lock held elsewhere.
   const granted = useRef<Promise<void>>()
 
-  // One channel per provider, not per module: a BroadcastChannel never delivers
-  // to the instance that posted, so two providers standing in for two tabs need
-  // two of them. Lazily built, and closed with the provider.
-  const channelRef = useRef<DriverChannel>()
-  const channel = (channelRef.current ??= openDriverChannel())
+  const scope =
+    identifiedContext &&
+    identifiedContext.wallet === svcWallet &&
+    identifiedContext.url === operatorInfo.url &&
+    identifiedContext.network === operatorInfo.network &&
+    identifiedContext.cardsVersion === cardsVersion
+      ? identifiedContext.scope
+      : undefined
+  renderContext.current = {
+    wallet: svcWallet,
+    url: operatorInfo.url,
+    network: operatorInfo.network,
+    cardsVersion,
+    scope,
+  }
+  const channel = useMemo(() => openDriverChannel(scope), [scope])
   useEffect(() => () => channel.close(), [channel])
+  useEffect(() => {
+    if (!svcWallet || !operatorInfo.url || !operatorInfo.network) return
+    let cancelled = false
+    void (async () => {
+      const pubkey = await svcWallet.identity.xOnlyPublicKey()
+      const current = renderContext.current
+      if (
+        cancelled ||
+        !current ||
+        current.wallet !== svcWallet ||
+        current.url !== operatorInfo.url ||
+        current.network !== operatorInfo.network ||
+        current.cardsVersion !== cardsVersion
+      )
+        return
+      if (pubkey.length !== 32) throw new Error('The swap wallet identity is unavailable')
+      const url = new URL(operatorInfo.url)
+      setIdentifiedContext({
+        ...current,
+        scope: JSON.stringify([
+          operatorInfo.network,
+          `${url.origin}${url.pathname.replace(/\/$/, '')}`,
+          hex.encode(pubkey),
+        ]),
+      })
+    })().catch((error) => {
+      if (!cancelled) consoleError(extractError(error), 'could not identify swap wallet')
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion])
 
   /**
    * Quotes this tab has issued, for the accept that follows.
@@ -545,7 +611,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   // ------------------------------------------------------------ the client
 
   useEffect(() => {
-    if (!svcWallet || !operatorInfo.url || !operatorInfo.network) return
+    if (!svcWallet || !operatorInfo.url || !operatorInfo.network || !scope) return
     const network = operatorInfo.network as NetworkName
     let stopped = false
     // The lock is released by RETURNING from the callback, never by aborting:
@@ -580,6 +646,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       const started = (async () => {
         const client = makeSwapClient(svcWallet, network, executorUrl)
         client.onUpdate(({ swap, outcome }) => {
+          if (stopped || renderContext.current?.scope !== scope) return
           const replay = !restoredRef.current
           applyRef.current({ swap, outcome, replay })
           // Only the holder has a client, so this is the only place the other
@@ -593,14 +660,21 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
         // so a failed restore cannot pin the app on the loading screen.
         try {
           await client.ready
-          restoredRef.current = true
+          if (!stopped && renderContext.current?.scope === scope) restoredRef.current = true
         } finally {
-          await reloadRef.current().catch(consoleError)
+          if (!stopped && renderContext.current?.scope === scope) await reloadRef.current().catch(consoleError)
         }
         return client
       })()
 
       held.current = started
+      heldContext.current = {
+        wallet: svcWallet,
+        url: operatorInfo.url,
+        network: operatorInfo.network,
+        cardsVersion,
+        scope,
+      }
       grant()
       started.catch((err) => consoleError(extractError(err), 'error starting the swap client'))
 
@@ -609,7 +683,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       // exists, and it must not be gated on how long this tab takes to restore
       // its records. The action itself still awaits the client through
       // `driving()`, so an early request waits rather than races.
-      stopServing = channel.serve((op, args) => serveRef.current(op, args))
+      stopServing = channel.serve((op, args, requestScope) => serveRef.current(op, args, requestScope))
 
       await holding
       // Terminal cleanup: drops timers, streams, listeners and loop state while
@@ -641,6 +715,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       auctions.current.clear()
       issued.current.clear()
       held.current = undefined
+      heldContext.current = undefined
       granted.current = undefined
       // Stop answering BEFORE the lock is released, so the window where this
       // tab has given up the client but would still ack for a new request does
@@ -657,7 +732,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     // and its cache writes overwrite the entry the market read above serves
     // from. Rebuilding is the same stop and restore an unlock goes through.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion, executorUrl])
+  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion, executorUrl, channel, scope])
 
   /**
    * The client, for the tab that holds it.
@@ -672,6 +747,21 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     if (!pending) throw new Error('the swap client is not running')
     return pending
   }, [])
+
+  const currentDriverContext = () => {
+    const context = heldContext.current
+    const current = renderContext.current
+    return Boolean(
+      context &&
+        current &&
+        context.wallet === current.wallet &&
+        context.url === current.url &&
+        context.network === current.network &&
+        context.cardsVersion === current.cardsVersion &&
+        Boolean(context.scope) &&
+        context.scope === current.scope,
+    )
+  }
 
   // ------------------------------------------------------- who runs an action
 
@@ -701,16 +791,26 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     if (operatorUnavailable && op !== 'cancelOpenSwapQuotes' && op !== 'cancelSwap' && op !== 'recoverSwap') {
       throw new Error('Operator unreachable')
     }
-    const locally = () => (here ? here() : (runHere(op, args) as Promise<T>))
+    const requestScope = assertScope(scope)
+    const locally = async () => {
+      assertScope(requestScope)
+      const result = await (here ? here() : (runHere(op, args, requestScope) as Promise<T>))
+      assertScope(requestScope)
+      return result
+    }
     if (!navigator.locks) return locally()
     if (!held.current && granted.current) {
       await Promise.race([granted.current, new Promise((resolve) => setTimeout(resolve, LOCK_GRACE_MS))])
     }
+    assertScope(requestScope)
     if (held.current) return locally()
     if (!granted.current) throw new Error('the swap client is not running')
     try {
-      return await channel.ask<T>(op, args, granted.current)
+      const result = await channel.ask<T>(op, args, granted.current)
+      assertScope(requestScope)
+      return result
     } catch (err) {
+      assertScope(requestScope)
       if (err instanceof DriverPromoted) return locally()
       // The one case left: no tab answered at all. Nothing is driving these
       // swaps, which is the only thing `SwapsHeldElsewhere` still means.
@@ -721,7 +821,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
 
   /** The other side of the same seam: what the holder does with a request,
    * whether it came from this tab or over the channel. */
-  const runHere = (op: DriverOp, args: unknown[]): Promise<unknown> => {
+  const dispatch = (op: DriverOp, args: unknown[]): Promise<unknown> => {
     switch (op) {
       case 'quoteExchange':
         return quoteExchangeHere(args[0] as OfferPlan)
@@ -748,6 +848,12 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
         return quotePayHere(args[0] as string)
       case 'acceptPay':
         return acceptPayHere(args[0] as string)
+      case 'quoteAssetPayment':
+        return quoteAssetPaymentHere(args[0] as AssetPaymentRequest, args[1] as AssetPayment)
+      case 'acceptAssetPayment':
+        return acceptAssetPaymentHere(args[0] as string)
+      case 'checkAssetPayment':
+        return checkAssetPaymentHere()
       case 'receiveLightning':
         return receiveLightningHere(args[0] as number)
       default:
@@ -759,6 +865,19 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     }
   }
 
+  const assertScope = (expected: string | undefined): string => {
+    if (!expected || expected !== renderContext.current?.scope)
+      throw new Error('The swap wallet changed — reload and try again')
+    return expected
+  }
+
+  const runHere = async (op: DriverOp, args: unknown[], requestScope: string): Promise<unknown> => {
+    assertScope(requestScope)
+    const result = await dispatch(op, args)
+    assertScope(requestScope)
+    return result
+  }
+
   // The serving handler is installed once, inside the lock, and must reach the
   // current actions rather than the ones the first render closed over.
   const serveRef = useRef(runHere)
@@ -766,13 +885,18 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
 
   // ----------------------------------------------------------- asset swaps
 
-  /** The composer's asset ids are discovery's; the client's are CAIP-19. */
-  const assetIdFor = (network: NetworkName, discoveryId: string): AssetId =>
-    discoveryId.includes('/')
-      ? (discoveryId as AssetId)
-      : discoveryId === BTC_ASSET_ID
-        ? btcOn('arkade', network)
-        : arkadeAsset(network, asset.AssetId.fromString(discoveryId))
+  /** Keep canonical market identities; translate legacy wallet asset ids at this boundary. */
+  const assetIdFor = (network: NetworkName, discoveryId: string): AssetId => {
+    if (discoveryId.includes('/')) {
+      const parsed = parseAssetId(discoveryId)
+      if (parsed.rail !== 'arkade' || parsed.reference !== network)
+        throw new Error('Swap asset belongs to a different network or rail')
+      return discoveryId as AssetId
+    }
+    return discoveryId === BTC_ASSET_ID
+      ? btcOn('arkade', network)
+      : arkadeAsset(network, asset.AssetId.fromString(discoveryId))
+  }
 
   /** The market is the client's to select, so only the plan reaches the tab that will fund this. */
   const quoteExchange = (plan: OfferPlan): Promise<Quote> => runOnDriver('quoteExchange', [plan])
@@ -862,16 +986,18 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     runOnDriver('acceptSwapQuote', [quote.id, snapshot])
 
   const acceptSwapQuoteHere = async (id: string, snapshot?: AssetSwapQuoteSnapshot): Promise<Swap> => {
+    const owner = held.current
     const client = await driving()
     const quote = issued.current.get(id)
     // Deliberate: a quote lives only in the client that derived it, which refuses to accept
     // another's. After a lock handoff the user quotes again; it is short-lived, so little is lost.
-    if (!quote) throw new QuoteUnavailable()
+    if (!quote || owner !== held.current || !currentDriverContext()) throw new QuoteUnavailable()
     const swap = await client.accept(quote, { validUntil: quote.expiresAt })
     issued.current.delete(id)
     if (snapshot) {
       try {
-        saveQuoteSnapshot(swap.id, snapshot)
+        // Keyed by quote id: offer records carry it, and swapRecords reads the snapshot by record id.
+        saveQuoteSnapshot(quote.id, snapshot)
       } catch (err) {
         consoleError(err, 'failed to store the swap quote snapshot')
       }
@@ -896,7 +1022,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     const take = assetIdFor(network, plan.receive.asset.id)
     const quoted = await client.quote({ give, take, amount: plan.deposit.atomic, amountOn: 'give' })
     // A client replaced mid-quote was disposed with this quote's preparation.
-    if (held.current !== issuer) throw new QuoteUnavailable()
+    if (held.current !== issuer || !currentDriverContext()) throw new QuoteUnavailable()
     remember(quoted)
     return quoted
   }
@@ -1028,6 +1154,113 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     return swap.fundingTxid
   }
 
+  const assetPaymentRequests = useRef(new Map<string, AssetPaymentRequest>())
+  const quoteAssetPayment = (request: AssetPaymentRequest, payment: AssetPayment): Promise<Quote> =>
+    runOnDriver('quoteAssetPayment', [request, payment])
+
+  const quoteAssetPaymentHere = async (request: AssetPaymentRequest, payment: AssetPayment): Promise<Quote> =>
+    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) => {
+      if (readAssetPayment(sender, operatorInfo.network)) throw new Error('Check asset payment before starting another')
+      if (await getPendingDirectTaxi(svcWallet!, operatorInfo.network, operatorInfo.url))
+        throw new Error('Check Taxi payment before starting another')
+      const client = await driving()
+      const network = operatorInfo.network as NetworkName
+      const quote = await client.quote({
+        give: assetIdFor(network, BTC_ASSET_ID),
+        take: assetIdFor(network, request.assetId),
+        amount: request.amount,
+        amountOn: 'take',
+        assetPayment: payment,
+      })
+      assetPaymentRequests.current.set(quote.id, { ...request })
+      remember(quote)
+      try {
+        saveQuoteSnapshot(quote.id, { ...quoteSnapshotOf(quote.id), payee: request.arkAddress })
+      } catch (err) {
+        consoleError(err, 'failed to store the asset payment payee')
+      }
+      return quote
+    })
+
+  const acceptAssetPayment = (quote: Quote): Promise<Swap> =>
+    runOnDriver('acceptAssetPayment', [quote.id], () => acceptAssetPaymentHere(quote))
+
+  const fundedAssetPayment = async (client: SwapClient, sender: string): Promise<Swap> => {
+    const pending = readAssetPayment(sender, operatorInfo.network)
+    if (!pending) throw new Error('No asset payment to check')
+    const swap = (await client.swaps()).find((swap) => swap.id === assetSwapIdOf('offer', pending.quoteId))
+    if (!swap?.fundingTxid) {
+      const record = await assetSwapRepository.getSwapRecord(pending.quoteId)
+      // None means a crash before accept wrote it, so nothing was sent (see refusedBeforeRecord).
+      if (
+        record === undefined ||
+        (record.id === pending.quoteId && record.family === 'offer' && fundingWasNotSubmitted(record))
+      ) {
+        clearAssetPayment(sender, operatorInfo.network, pending.quoteId)
+        throw new Error('The payment was not sent. Please try again.')
+      }
+      throw new Error('Check asset payment: its funding is still unresolved')
+    }
+    announceHere(swap)
+    await refreshSwaps()
+    clearAssetPayment(sender, operatorInfo.network, pending.quoteId)
+    reloadRef.current().catch(consoleError)
+    return swap
+  }
+
+  const checkAssetPayment = (): Promise<Swap> => runOnDriver('checkAssetPayment', [])
+  const checkAssetPaymentHere = async (): Promise<Swap> =>
+    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) => fundedAssetPayment(await driving(), sender))
+
+  // Swap writes a quote's record before it funds, so a refusal that left none sent nothing. A failed read proves nothing.
+  const refusedBeforeRecord = async (error: unknown, quote: Quote): Promise<boolean> => {
+    if (error instanceof InsufficientFunds && error.asset === quote.give.asset && error.required === quote.give.amount)
+      return true
+    try {
+      return (await assetSwapRepository.getSwapRecord(quote.id)) === undefined
+    } catch (readError) {
+      consoleError(readError, `could not read swap record ${quote.id} after its acceptance failed`)
+      return false
+    }
+  }
+
+  const acceptAssetPaymentHere = async (ref: Quote | string): Promise<Swap> =>
+    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) => {
+      const client = await driving()
+      const pending = readAssetPayment(sender, operatorInfo.network)
+      const id = typeof ref === 'string' ? ref : ref.id
+      if (pending) {
+        if (pending.quoteId !== id) throw new Error('Check asset payment before starting another')
+        return fundedAssetPayment(client, sender)
+      }
+      const quote = typeof ref === 'string' ? issued.current.get(ref) : ref
+      const request = assetPaymentRequests.current.get(id)
+      if (!quote || !request) throw new Error('This quote is no longer available — go back and try again')
+      if (await getPendingDirectTaxi(svcWallet!, operatorInfo.network, operatorInfo.url))
+        throw new Error('Check Taxi payment before starting another')
+      storeAssetPayment(sender, operatorInfo.network, {
+        quoteId: quote.id,
+        arkAddress: request.arkAddress,
+        assetId: request.assetId,
+        amount: request.amount.toString(),
+        payAmountSats: quote.give.amount.toString(),
+      })
+      let swap: Swap
+      try {
+        swap = await client.accept(quote)
+      } catch (error) {
+        if (await refusedBeforeRecord(error, quote)) clearAssetPayment(sender, operatorInfo.network, quote.id)
+        throw error
+      }
+      if (!swap.fundingTxid || swap.id !== assetSwapIdOf('offer', quote.id))
+        throw new Error('Check asset payment: its funding is still unresolved')
+      announceHere(swap)
+      await refreshSwaps()
+      clearAssetPayment(sender, operatorInfo.network, quote.id)
+      reloadRef.current().catch(consoleError)
+      return swap
+    })
+
   const receiveLightning = (amountSats: number): Promise<AcceptedLnReceive> => {
     assertWithinBounds(amountSats, 'arkade')
     return runOnDriver('receiveLightning', [amountSats])
@@ -1099,7 +1332,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   const swapAvailable =
     !operatorUnavailable &&
     (markets.length > 0 || hasOnchainPayout || Boolean(hasAssetToDiscover) || availableBalance > 0) &&
-    Boolean(emulatorPubkey)
+    Boolean(emulatorPubkey) &&
+    Boolean(scope)
   const value = useMemo(
     () => ({
       allMarkets: allMarketsRef.current,
@@ -1117,6 +1351,9 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       recoverSwap,
       quotePay,
       acceptPay,
+      quoteAssetPayment,
+      acceptAssetPayment,
+      checkAssetPayment,
       receiveLightning,
       sendRouter,
       outcomeOf,
@@ -1131,6 +1368,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       swapAvailable,
       swaps,
       svcWallet,
+      scope,
+      channel,
       emulatorPubkey,
       operatorUnavailable,
       operatorInfo.url,
