@@ -44,4 +44,4 @@ and `vite build` strips types without checking them.
 ## Removing this
 
 When both packages are on npm, replace the `file:` references with versions, drop the two
-`@arkade-os/sdk` overrides, and delete this directory.
+`@arkade-os/sdk` overrides and the Dockerfile's `COPY vendor/` line, and delete this directory.
