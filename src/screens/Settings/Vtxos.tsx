@@ -42,7 +42,9 @@ export default function Vtxos() {
   const { operatorInfo, calcBestMarketHour } = useContext(OperatorContext)
   const { config } = useContext(ConfigContext)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
-  const { assetMetadataCache, reloadWallet, vtxos, vtxoManager, wallet, svcWallet } = useContext(WalletContext)
+  const { assetMetadataCache, reloadWallet, vtxos, vtxoManager, wallet, svcWallet, revalidatingOperator } =
+    useContext(WalletContext)
+  const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
   const { language, t } = useTranslation()
 
   const defaultLabel = t('vtxos.renewVirtualCoins')
@@ -163,6 +165,7 @@ export default function Vtxos() {
   const listableVtxos = allVtxos.filter((vtxo) => vtxo.isSpent === false)
 
   const handleRollover = async () => {
+    if (operatorUnavailable) return
     try {
       setRollingover(true)
       await settleVtxos(svcWallet, vtxoManager, operatorInfo.dust, wallet.thresholdMs, operatorInfo.fees?.intentFee)
@@ -249,39 +252,39 @@ export default function Vtxos() {
       backgroundColor: 'var(--neutral-100)',
       border: '1px solid var(--neutral-200)',
       borderRadius: '0.25rem',
-      padding: '0',
+      padding: '10px',
       width: '100%',
     }
     const txUrl = onchain ? getTxIdURL(txid, wallet) : getOffchainTxURL(txid, wallet)
     return (
       <div style={style}>
-        <Grid>
-          <div>
-            <div>
-              <FlexCol gap='0.25rem'>
-                <FlexRow gap='0.25rem'>
-                  <Text>{amount}</Text>
-                  {txUrl ? <ExplorerLinkIcon url={txUrl} /> : null}
-                </FlexRow>
-                {assets?.map((a) => {
-                  const url = getAssetURL(a.assetId, wallet)
-                  return (
-                    <FlexRow key={a.assetId} gap='0.25rem'>
-                      <Text color='neutral-500' smaller>
-                        {a.text}
-                      </Text>
-                      {url ? <ExplorerLinkIcon url={url} /> : null}
-                    </FlexRow>
-                  )
-                })}
-              </FlexCol>
-            </div>
+        <FlexCol gap='0.5rem'>
+          <Grid>
+            <FlexRow gap='0.25rem'>
+              <Text>{amount}</Text>
+              {txUrl ? <ExplorerLinkIcon url={txUrl} /> : null}
+            </FlexRow>
             <div>{tags}</div>
             <div>
               <Text right>{expiry}</Text>
             </div>
-          </div>
-        </Grid>
+          </Grid>
+          {assets && assets.length > 0 ? (
+            <FlexCol gap='0.5rem'>
+              {assets?.map((a) => {
+                const url = getAssetURL(a.assetId, wallet)
+                return (
+                  <FlexRow key={a.assetId} gap='0.25rem'>
+                    <Text color='neutral-500' smaller>
+                      {a.text}
+                    </Text>
+                    {url ? <ExplorerLinkIcon url={url} /> : null}
+                  </FlexRow>
+                )
+              })}
+            </FlexCol>
+          ) : null}
+        </FlexCol>
       </div>
     )
   }
@@ -423,7 +426,11 @@ export default function Vtxos() {
         <>
           <ButtonsOnBottom>
             {hasInputsToSettle && !hideUtxos ? (
-              <Button onClick={handleRollover} label={label} disabled={rollingover || !aboveDust} />
+              <Button
+                onClick={handleRollover}
+                label={label}
+                disabled={rollingover || !aboveDust || operatorUnavailable}
+              />
             ) : null}
             {wallet.nextRollover ? (
               <Button onClick={() => setReminderIsOpen(true)} label={t('transaction.addReminder')} secondary />

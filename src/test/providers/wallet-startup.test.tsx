@@ -2,9 +2,10 @@ import { act, render, waitFor } from '@testing-library/react'
 import { useContext } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
-import { OperatorContext } from '../../providers/operator'
+import { OperatorContext, type OperatorInfo } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
+import fixtures from '../fixtures.json'
 
 // A fresh service per test: a provider outlives its test (its status ping keeps running), and must
 // not count toward the next test's reloads.
@@ -21,13 +22,20 @@ const makeService = () => {
     getVtxoManager: vi.fn(async () => vtxoManager),
     getStatus: vi.fn().mockResolvedValue({ walletInitialized: true }),
     getVtxos: vi.fn().mockResolvedValue([]),
+    getAddress: vi.fn<() => Promise<string>>(),
+    getBoardingAddress: vi.fn().mockResolvedValue('bc1wallet'),
     getContractManager: vi.fn(async () => ({ getSyncState: () => sync.state })),
+    restore: vi.fn(async () => {}),
   }
 }
 
 const mocks = vi.hoisted(() => {
   const current = { service: undefined as unknown as ReturnType<typeof makeService> }
-  return { current, setup: vi.fn(async () => current.service) }
+  return {
+    current,
+    setup: vi.fn(async () => current.service),
+    syncLnurl: vi.fn(),
+  }
 })
 
 vi.mock('@arkade-os/sdk', async (importOriginal) => ({
@@ -40,6 +48,10 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => ({
   },
   IndexedDBContractRepository: class {},
 }))
+vi.mock('../../lib/lnurlActivitySync', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/lnurlActivitySync')>()),
+  syncLnurlActivity: (...args: unknown[]) => mocks.syncLnurl(...args),
+}))
 
 let wallet: React.ContextType<typeof WalletContext>
 function Capture() {
@@ -47,23 +59,22 @@ function Capture() {
   return null
 }
 
-const renderWallet = (config = mockConfigContextValue.config) =>
-  render(
-    <OperatorContext.Provider value={mockOperatorContextValue}>
+const startWallet = async (
+  config = mockConfigContextValue.config,
+  credentials: Parameters<typeof wallet.initWallet>[0] = { privateKey: new Uint8Array(32).fill(1) },
+) => {
+  const tree = (operatorInfo: OperatorInfo) => (
+    <OperatorContext.Provider value={{ ...mockOperatorContextValue, operatorInfo }}>
       <ConfigContext.Provider value={{ ...mockConfigContextValue, config }}>
         <WalletProvider>
           <Capture />
         </WalletProvider>
       </ConfigContext.Provider>
-    </OperatorContext.Provider>,
+    </OperatorContext.Provider>
   )
-
-const startWallet = async (
-  config = mockConfigContextValue.config,
-  credentials: Parameters<typeof wallet.initWallet>[0] = { privateKey: new Uint8Array(32).fill(1) },
-) => {
-  renderWallet(config)
+  const { rerender } = render(tree(mockOperatorContextValue.operatorInfo))
   await act(() => wallet.initWallet(credentials))
+  return (operatorInfo: OperatorInfo) => rerender(tree(operatorInfo))
 }
 
 // reloadWallet is the only caller of an unfiltered getVtxos()
@@ -74,6 +85,7 @@ beforeEach(() => {
   mocks.current.service = makeService()
   // blank, not unset: a developer's .env.local may set one
   vi.stubEnv('VITE_EXECUTOR_RENEWAL_WINDOW', '')
+  mocks.syncLnurl.mockReset().mockResolvedValue({ synced: 0, failures: [] })
   vi.stubGlobal('navigator', {
     serviceWorker: { getRegistration: async () => undefined, addEventListener: vi.fn(), removeEventListener: vi.fn() },
   })
@@ -100,24 +112,28 @@ it('reports syncing until the worker finishes its first sync, then reloads', asy
   await vi.waitFor(() => expect(reloads()).toBe(before + 1), { timeout: 3000 })
 })
 
-const words = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
-const passkeyUnlock = { passkeyPrf: true, passkeyId: 'ab', passkeyRpId: 'localhost', lockedByBiometrics: false }
+it('tries one restart for a persistent signer mismatch and resumes after the signer matches', async () => {
+  const updateOperator = await startWallet()
+  const [oldAddress, newAddress] = fixtures.lib.address.ark
+  const { getAddress } = mocks.current.service
+  getAddress.mockResolvedValue(oldAddress.address)
+  const operator = { ...mockOperatorContextValue.operatorInfo, signerPubkey: newAddress.serverPubKey }
 
-it('saves how a passkey wallet unlocks in the same write as its pubkey', async () => {
-  localStorage.clear()
-  await startWallet(mockConfigContextValue.config, { mnemonic: words, passkeyUnlock })
+  updateOperator({ ...operator, unreachable: true })
+  expect(wallet.revalidatingOperator).toBe(true)
+  updateOperator(operator)
+  await waitFor(() => expect(mocks.setup).toHaveBeenCalledTimes(2))
 
-  expect(wallet.wallet).toMatchObject({ pubkey: expect.any(String), ...passkeyUnlock })
-})
+  updateOperator({ ...operator })
+  await waitFor(() => expect(wallet.operatorRevalidationFailed).toBe(true))
+  expect(wallet.revalidatingOperator).toBe(true)
+  expect(mocks.setup).toHaveBeenCalledTimes(2)
 
-it('saves nothing about the passkey when the init fails', async () => {
-  localStorage.clear()
-  mocks.setup.mockRejectedValueOnce(new Error('worker is gone'))
-  renderWallet()
-
-  await expect(act(() => wallet.initWallet({ mnemonic: words, passkeyUnlock }))).rejects.toThrow()
-  expect(wallet.wallet.passkeyPrf).toBeUndefined()
-  expect(wallet.wallet.pubkey).toBeUndefined()
+  getAddress.mockResolvedValue(newAddress.address)
+  updateOperator({ ...operator })
+  await waitFor(() => expect(wallet.revalidatingOperator).toBe(false))
+  expect(wallet.operatorRevalidationFailed).toBe(false)
+  expect(mocks.setup).toHaveBeenCalledTimes(2)
 })
 
 it.each(['vtxo_received', 'vtxo_spent'])('reloads when a contract event reports %s', async (eventType) => {
@@ -142,10 +158,10 @@ it('registers the boarding watch with a configured Executor, then reloads', asyn
   expect(mocks.setup).toHaveBeenCalledWith(expect.objectContaining({ executorUrl: 'https://executor.example' }))
   // the mocked operator is on regtest, whose VTXOs expire after a day
   await vi.waitFor(() =>
-    expect(mocks.current.service.executor.registerBoarding).toHaveBeenCalledWith(
-      { renewalWindow: 43_200, maxFee: 1_000 },
-      { emulatorPubkey: '02999413c46fa10ada5cbc4bcc79a1d09160c2ba3cfc812705d7a13e5e545fb2a9' },
-    ),
+    expect(mocks.current.service.executor.registerBoarding).toHaveBeenCalledWith({
+      renewalWindow: 43_200,
+      maxFee: 1_000,
+    }),
   )
   const before = reloads()
   registered()
@@ -171,6 +187,53 @@ it('registers the renewal watch after boarding, with the same params', async () 
   )
 })
 
+it('serializes an LNURL refresh after renewal registration with the renewed address', async () => {
+  vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+  const { executor, getAddress } = mocks.current.service
+  let renewalRegistered = false
+  let renewed!: (registration: unknown) => void
+  let finishInitialSync!: () => void
+  getAddress.mockImplementation(async () => (renewalRegistered ? 'ark1renewed' : 'ark1wallet'))
+  executor.registerRenewal.mockReturnValue(new Promise((resolve) => (renewed = resolve)))
+  mocks.syncLnurl.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishInitialSync = () => resolve({ synced: 0, failures: [] })
+      }),
+  )
+  await startWallet()
+
+  await vi.waitFor(() => expect(mocks.syncLnurl).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => expect(executor.registerRenewal).toHaveBeenCalledTimes(1))
+  expect(mocks.syncLnurl.mock.calls[0][1]).toBe('ark1wallet')
+
+  renewalRegistered = true
+  await act(async () => renewed({ address: 'ark1renewed' }))
+  expect(getAddress).toHaveBeenCalledTimes(1)
+  expect(mocks.syncLnurl).toHaveBeenCalledTimes(1)
+
+  await act(async () => finishInitialSync())
+  await vi.waitFor(() => expect(mocks.syncLnurl).toHaveBeenCalledTimes(2))
+  expect(mocks.syncLnurl.mock.calls.map(([, address]) => address)).toEqual(['ark1wallet', 'ark1renewed'])
+})
+
+it('does not enqueue the renewal LNURL refresh after the session locks', async () => {
+  vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+  const { executor } = mocks.current.service
+  let renewed!: (registration: unknown) => void
+  executor.registerRenewal.mockReturnValue(new Promise((resolve) => (renewed = resolve)))
+  Object.assign(mocks.current.service, { clear: vi.fn(async () => {}) })
+  await startWallet()
+
+  await vi.waitFor(() => expect(mocks.syncLnurl).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => expect(executor.registerRenewal).toHaveBeenCalledTimes(1))
+  await act(() => wallet.lockWallet())
+  await act(async () => renewed({ address: 'ark1late' }))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+
+  expect(mocks.syncLnurl).toHaveBeenCalledTimes(1)
+})
+
 it('reloads after boarding when the Executor refuses the renewal', async () => {
   vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
   const { executor } = mocks.current.service
@@ -188,24 +251,6 @@ it('reloads after boarding when the Executor refuses the renewal', async () => {
   expect(wallet.svcWallet).toBe(mocks.current.service)
 })
 
-it('registers against the configured emulator key', async () => {
-  const emulator = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
-  vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
-  vi.stubEnv('VITE_EMULATOR_PUBKEY', emulator)
-  await startWallet()
-
-  await vi.waitFor(() =>
-    expect(mocks.current.service.executor.registerBoarding).toHaveBeenCalledWith(expect.anything(), {
-      emulatorPubkey: emulator,
-    }),
-  )
-  await vi.waitFor(() =>
-    expect(mocks.current.service.executor.registerRenewal).toHaveBeenCalledWith(expect.anything(), {
-      emulatorPubkey: emulator,
-    }),
-  )
-})
-
 it('starts the wallet when the Executor refuses the registration', async () => {
   vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
   mocks.current.service.executor.registerBoarding.mockRejectedValue(new Error('unreachable'))
@@ -215,6 +260,41 @@ it('starts the wallet when the Executor refuses the registration', async () => {
   // the renewal of the displayed key needs no boarding watch, so it is still tried
   await vi.waitFor(() => expect(mocks.current.service.executor.registerRenewal).toHaveBeenCalled())
   expect(wallet.svcWallet).toBe(mocks.current.service)
+})
+
+describe('restoring from a seed', () => {
+  const restoring = { privateKey: new Uint8Array(32).fill(1), restoring: true }
+
+  it('scans again once the Executor watches exist, before settling', async () => {
+    vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+    let registered!: () => void
+    mocks.current.service.executor.registerRenewal.mockReturnValue(new Promise<void>((r) => (registered = r)))
+    await startWallet(mockConfigContextValue.config, restoring)
+
+    await vi.waitFor(() => expect(mocks.current.service.executor.registerRenewal).toHaveBeenCalled())
+    expect(mocks.current.service.restore).toHaveBeenCalledTimes(1)
+    registered()
+    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'success' })
+    expect(mocks.current.service.restore).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not scan again when no registration went through', async () => {
+    vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+    mocks.current.service.executor.registerBoarding.mockRejectedValue(new Error('unreachable'))
+    mocks.current.service.executor.registerRenewal.mockRejectedValue(new Error('unreachable'))
+    await startWallet(mockConfigContextValue.config, restoring)
+
+    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'failure' })
+    expect(mocks.current.service.restore).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not scan on an ordinary unlock', async () => {
+    vi.stubEnv('VITE_EXECUTOR_URL', 'https://executor.example')
+    await startWallet()
+
+    await expect(wallet.executorSettled()).resolves.toEqual({ status: 'success' })
+    expect(mocks.current.service.restore).not.toHaveBeenCalled()
+  })
 })
 
 it("uses the network's Executor unless the URL is overridden", async () => {

@@ -40,7 +40,11 @@ import { isMobileBrowser } from '../../../lib/browser'
 import { useReducedMotion } from '../../../hooks/useReducedMotion'
 import { AssetOption, Currencies, Unit } from '../../../lib/types'
 import { EASE_OUT_QUINT } from '../../../lib/animations'
-import { rawAssetPresentation, walletAssetPresentationForId } from '../../../lib/accountAssets'
+import {
+  designatedAccountAssetIds,
+  rawAssetPresentation,
+  walletAssetPresentationForId,
+} from '../../../lib/accountAssets'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { OperatorContext } from '../../../providers/operator'
@@ -121,6 +125,7 @@ export default function ReceiveQRCode() {
     assetMetadataCache,
     iconApprovalManager,
     isVerifiedAsset,
+    setCacheEntry,
     svcWallet,
     executorSettled,
     executorSettledCount,
@@ -147,12 +152,11 @@ export default function ReceiveQRCode() {
 
   const [sharing, setSharing] = useState(false)
   const [addressesLoaded, setAddressesLoaded] = useState(false)
-  // `offchainAddr` is the wallet's own Ark address, which the LNURL receiver binds. `displayAddr` is `getAddress()`, what
-  // Receive shows: the Executor renewal contract on any wallet with renewal registered, else the same address.
+  // `offchainAddr` is `getAddress()`, which Receive shows and the LNURL receiver binds: the Executor renewal contract on
+  // any wallet with renewal registered, else the wallet's own address.
   const [addresses, setAddresses] = useState<{
     wallet: typeof svcWallet
     offchainAddr: string
-    displayAddr: string
     boardingAddr: string
     settledCount: number
   }>()
@@ -173,6 +177,26 @@ export default function ReceiveQRCode() {
   }, [copied])
   const [formatsOpen, setFormatsOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
+  // Zero-balance account assets are not in the wallet prefetch. Ask once so they can join the picker.
+  const accountMetadataAsked = useRef(new Set<string>())
+  useEffect(() => {
+    const assets = svcWallet?.assetManager
+    if (!assets) return
+    let stale = false
+    for (const id of designatedAccountAssetIds(operatorInfo.network)) {
+      if (!isVerifiedAsset(id) || assetMetadataCache.has(id) || accountMetadataAsked.current.has(id)) continue
+      accountMetadataAsked.current.add(id)
+      assets.getAssetDetails(id).then(
+        (details) => {
+          if (!stale && details) setCacheEntry(id, details)
+        },
+        (err: unknown) => consoleError(err, `error fetching metadata for ${id}`),
+      )
+    }
+    return () => {
+      stale = true
+    }
+  }, [assetMetadataCache, isVerifiedAsset, operatorInfo.network, setCacheEntry, svcWallet])
 
   const prefersReducedMotion = useReducedMotion()
 
@@ -191,21 +215,20 @@ export default function ReceiveQRCode() {
   // the wallet's own boarding address, which the Executor does not watch. The read waits (bounded) for it.
   useEffect(() => {
     if (!svcWallet) return
-    const current = ownAddresses?.displayAddr === offchainAddr && ownAddresses?.boardingAddr === boardingAddr
+    const current = ownAddresses?.offchainAddr === offchainAddr && ownAddresses?.boardingAddr === boardingAddr
     // An Executor settle since the last read: read again in place, keeping the QR up.
     const settleOnly = current && ownAddresses?.settledCount !== executorSettledCount
     if (current && !settleOnly) return
     let stale = false
     if (!settleOnly) setAddressesLoaded(false)
     getDisplayAddresses(svcWallet, { settled: executorSettled })
-      .then(({ ownAddr, displayOffchainAddr, boardingAddr }) => {
+      .then(({ displayOffchainAddr, boardingAddr }) => {
         if (stale) return
         if (!displayOffchainAddr) throw 'Unable to get offchain address'
         if (!boardingAddr) throw 'Unable to get boarding address'
         setAddresses({
           wallet: svcWallet,
-          offchainAddr: ownAddr,
-          displayAddr: displayOffchainAddr,
+          offchainAddr: displayOffchainAddr,
           boardingAddr,
           settledCount: executorSettledCount,
         })
@@ -230,7 +253,7 @@ export default function ReceiveQRCode() {
   const lnurlRail = useLnurlRail({
     enabled: lnurlConfigured && !isAssetReceive,
     identity: svcWallet?.identity,
-    // The wallet's own address, never the Executor twin `getAddress()` answers: the bound arkadeAddress must not change
+    // `getAddress()`: when it changes, the rail's refresh rebinds the handle to the new address
     arkadeAddress: ownAddresses?.offchainAddr,
     boardingAddress: ownAddresses?.boardingAddr,
     primary: config.lnurlPrimary,
@@ -644,7 +667,13 @@ export default function ReceiveQRCode() {
   // Only a registered asset gets an official logo: a self-reported ticker could claim any.
   const assetRow = (id: string): FormatRow => {
     const p = id
-      ? rawAssetPresentation(assetMetadataCache.get(id)?.metadata, truncatedAssetId(id) || t('mint.unknownAsset'))
+      ? walletAssetPresentationForId(
+          operatorInfo.network,
+          id,
+          isRegistered,
+          assetMetadataCache.get(id)?.metadata,
+          truncatedAssetId(id) || t('mint.unknownAsset'),
+        )
       : { name: t('send.bitcoin'), ticker: 'BTC' }
     const title = p.name.trim() || p.ticker || t('mint.unknownAsset')
     const logo = !id ? 'BTC' : isRegistered(id) ? tokenLogoTickerForTicker(p.ticker) : undefined
@@ -678,14 +707,22 @@ export default function ReceiveQRCode() {
       ) : undefined,
     }
   }
+  // Opened from its detail screen, an asset is listed even with no balance. A held one waits for its decimals:
+  // without decimals an amount typed here would be read as sats. Account assets (USD, BRL) wait the same way.
+  const known = (id: string) => typeof assetMetadataCache.get(id)?.metadata?.decimals === 'number'
   const visibleOnHome = (id: string, held: boolean) =>
     assetVisibleOnHome(id, held, isVerifiedAsset(id), config.homeAssetVisibility)
   const heldChoices = assetBalances
-    .filter(({ assetId: id, amount }) => (amount > 0 && assetMetadataCache.has(id)) || visibleOnHome(id, amount > 0))
+    .filter(
+      ({ assetId: id, amount }) => (amount > 0 && known(id) && isVerifiedAsset(id)) || visibleOnHome(id, amount > 0),
+    )
     .map(({ assetId: id }) => id)
   const pinnedChoices = trackedAssetIds(config.importedAssets).filter((id) => visibleOnHome(id, false))
+  const accounts = designatedAccountAssetIds(operatorInfo.network).filter((id) => isVerifiedAsset(id) && known(id))
   // Keep the asset that opened Receive available for this visit, including after switching to Bitcoin.
-  const assetRows = [...new Set(['', entryAssetId, assetId ?? '', ...heldChoices, ...pinnedChoices])].map(assetRow)
+  const assetRows = [...new Set(['', entryAssetId, assetId ?? '', ...heldChoices, ...pinnedChoices, ...accounts])].map(
+    assetRow,
+  )
   const current = assetRows.find((row) => row.id === (assetId ?? '')) ?? assetRows[0]
   const pill = (
     <>

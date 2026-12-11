@@ -22,7 +22,8 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => {
             min_version: '0.9.10',
           })
         }
-        throw new Error('network down')
+        if (this.url.includes('down')) throw new actual.ProviderUnavailableError('network down')
+        throw new Error('Invalid operator response')
       }
     },
   }
@@ -33,8 +34,8 @@ import {
   EXECUTOR_SETTLE_TIMEOUT_MS,
   getOperatorInfo,
   getDisplayAddresses,
-  ownAddress,
   getReceivingAddresses,
+  canOpenWithCachedOperator,
   operatorErrorText,
   emptyOperatorInfo,
   byExpiryAsc,
@@ -108,6 +109,7 @@ describe('getOperatorInfo', () => {
     const info = await getOperatorInfo('too-old.example.com')
     expect(info.unreachable).toBe(true)
     expect(info.outdated).toBe(true)
+    expect(info.retryable).toBeFalsy()
     expect(info.minBuildVersion).toBe('0.9.10')
   })
 
@@ -117,11 +119,33 @@ describe('getOperatorInfo', () => {
     expect(info.minBuildVersion).toBe('0.9.10')
   })
 
-  it('flags unreachable but not outdated on a generic failure', async () => {
+  it('allows a cached boot on a retryable provider failure', async () => {
     const info = await getOperatorInfo('down.example.com')
     expect(info.unreachable).toBe(true)
+    expect(info.retryable).toBe(true)
     expect(info.outdated).toBeFalsy()
   })
+
+  it('keeps an invalid operator response terminal', async () => {
+    const info = await getOperatorInfo('invalid.example.com')
+    expect(info.unreachable).toBe(true)
+    expect(info.retryable).toBe(false)
+  })
+})
+
+it('allows legacy local wallets but rejects cached startup for a different operator or network', () => {
+  const wallet = { nextRollover: 0, pubkey: 'stored-wallet', network: 'regtest' as const }
+  const outage = {
+    ...emptyOperatorInfo,
+    unreachable: true,
+    retryable: true,
+    network: 'regtest',
+    url: 'https://operator',
+  }
+
+  expect(canOpenWithCachedOperator(wallet, outage)).toBe(true)
+  expect(canOpenWithCachedOperator({ ...wallet, operatorUrl: 'https://another-operator' }, outage)).toBe(false)
+  expect(canOpenWithCachedOperator(wallet, { ...outage, network: 'bitcoin' })).toBe(false)
 })
 
 describe('settle failure reporting', () => {
@@ -423,11 +447,10 @@ describe('getUnrolledVtxos', () => {
 })
 
 describe('receive addresses', () => {
-  // `getAddress()` answers the Executor twin once renewal is registered; `getOwnAddress()` the wallet's own address
+  // `getAddress()` answers the Executor twin once renewal is registered
   const wallet = (boarding = 'bc1-boarding') =>
     ({
       getAddress: vi.fn(async () => 'ark1twin'),
-      getOwnAddress: vi.fn(async () => 'ark1own'),
       getBoardingAddress: vi.fn(async () => boarding),
     }) as any
   const settled = () => vi.fn(async () => ({ status: 'success' as const }))
@@ -452,26 +475,15 @@ describe('receive addresses', () => {
     expect(w.getBoardingAddress).toHaveBeenCalledTimes(1)
   })
 
-  it('returns getOwnAddress() as the own address and getAddress() for display', async () => {
-    const expected = { boardingAddr: 'bc1-boarding', ownAddr: 'ark1own', displayOffchainAddr: 'ark1twin' }
+  it('returns getAddress() for display', async () => {
+    const expected = { boardingAddr: 'bc1-boarding', displayOffchainAddr: 'ark1twin' }
     await expect(getDisplayAddresses(wallet(), { settled: settled() })).resolves.toEqual(expected)
     await expect(getDisplayAddresses(wallet())).resolves.toEqual(expected)
-  })
-
-  it('falls back to getAddress() when the wallet has no getOwnAddress', async () => {
-    const w = { getAddress: vi.fn(async () => 'ark1only'), getBoardingAddress: vi.fn(async () => 'bc1-boarding') }
-    await expect(getDisplayAddresses(w as any, { settled: settled() })).resolves.toEqual({
-      boardingAddr: 'bc1-boarding',
-      ownAddr: 'ark1only',
-      displayOffchainAddr: 'ark1only',
-    })
-    await expect(ownAddress(w as any)).resolves.toBe('ark1only')
   })
 
   it('does not throw on a rejected registration wait', async () => {
     const settledFails = vi.fn().mockRejectedValue(new Error('boom'))
     await expect(getDisplayAddresses(wallet(), { settled: settledFails })).resolves.toMatchObject({
-      ownAddr: 'ark1own',
       displayOffchainAddr: 'ark1twin',
     })
   })
@@ -484,7 +496,7 @@ describe('receive addresses', () => {
       await vi.advanceTimersByTimeAsync(EXECUTOR_SETTLE_TIMEOUT_MS - 1)
       expect(w.getBoardingAddress).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
-      await expect(pending).resolves.toMatchObject({ ownAddr: 'ark1own', displayOffchainAddr: 'ark1twin' })
+      await expect(pending).resolves.toMatchObject({ displayOffchainAddr: 'ark1twin' })
     } finally {
       vi.useRealTimers()
     }

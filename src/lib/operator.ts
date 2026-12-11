@@ -11,11 +11,15 @@ import {
   Asset,
   ArkError,
   isVtxoSpent,
+  isRetryableProviderError,
+  getNetwork,
+  type NetworkName,
   ArkAddress,
   Estimator,
   IntentFeeConfig,
+  toXOnlySignerHex,
 } from '@arkade-os/sdk'
-import { Addresses, Tx, Vtxo } from './types'
+import { Addresses, Tx, Vtxo, Wallet } from './types'
 import { OperatorInfo } from '../providers/operator'
 import { consoleError } from './logs'
 import { getConfirmedAndNotExpiredUtxos } from './utxo'
@@ -77,6 +81,15 @@ export const operatorErrorText = (info: OperatorInfo, fallback: string, outdated
     ? (outdatedText ??
       'Your wallet is outdated and needs to be updated to be compatible with the latest Arkade version.')
     : fallback
+
+export const canOpenWithCachedOperator = (wallet: Wallet, info: OperatorInfo): boolean =>
+  Boolean(
+    wallet.pubkey &&
+      wallet.network &&
+      wallet.network === info.network &&
+      info.retryable &&
+      (!wallet.operatorUrl || wallet.operatorUrl === info.url),
+  )
 
 // Compare by batch expiry ascending; VTXOs without an expiry sort last.
 export const byExpiryAsc = (a: { expiresAt?: Date | null }, b: { expiresAt?: Date | null }): number =>
@@ -234,6 +247,8 @@ export const getOperatorInfo = async (url: string): Promise<OperatorInfo> => {
   const provider = new RestOperatorProvider(fullUrl)
   try {
     const infos = await provider.getInfo()
+    getNetwork(infos.network as NetworkName)
+    toXOnlySignerHex(infos.signerPubkey)
     return { ...infos, unreachable: false, url }
   } catch (err) {
     consoleError(err, 'error getting operator info')
@@ -247,7 +262,7 @@ export const getOperatorInfo = async (url: string): Promise<OperatorInfo> => {
         err.metadata?.min_version ?? err.metadata?.minVersion ?? err.message.match(/>=\s*v?([\d.]+)/)?.[1]
       return { ...emptyOperatorInfo, unreachable: true, outdated: true, minBuildVersion, url }
     }
-    return { ...emptyOperatorInfo, unreachable: true, url }
+    return { ...emptyOperatorInfo, unreachable: true, retryable: isRetryableProviderError(err), url }
   }
 }
 
@@ -333,20 +348,12 @@ export const getReceivingAddresses = async (wallet: IWallet): Promise<Addresses>
 /** How long Receive waits for the unlock-time Executor registration. The SDK's own request deadline is 30 s. */
 export const EXECUTOR_SETTLE_TIMEOUT_MS = 5_000
 
-/** What the user is shown to receive on. `ownAddr` is the wallet's own Ark address (`getOwnAddress()`), which the
- * LNURL binding and support use; `displayOffchainAddr` is `getAddress()`, the Executor renewal contract when one is
- * live, else the own address. */
+/** What the user is shown to receive on. `displayOffchainAddr` is `getAddress()`: the Executor renewal contract when
+ * one is live, else the wallet's own address. The LNURL binding uses it too, and rebinds when it changes. */
 export type DisplayAddresses = {
   boardingAddr: string
-  ownAddr: string
   displayOffchainAddr: string
 }
-
-/** The wallet's own Ark address, never the Executor twin `getAddress()` answers once renewal is registered. Falls back
- * to `getAddress()` where the wallet has no `getOwnAddress` (a worker older than SDK 0.5.15 answers the own address
- * there). */
-export const ownAddress = async (wallet: Pick<IWallet, 'getAddress' | 'getOwnAddress'>): Promise<string> =>
-  (await wallet.getOwnAddress?.()) ?? wallet.getAddress()
 
 /** Addresses for screens that show them to the user. Waits (bounded) for the Executor registration first: until it
  * settles the SDK can answer an unwatched boarding address and the own Ark address. Never throws on a failed or slow
@@ -366,12 +373,8 @@ export const getDisplayAddresses = async (
       window.clearTimeout(timer)
     }
   }
-  const [boardingAddr, ownAddr, displayOffchainAddr] = await Promise.all([
-    wallet.getBoardingAddress(),
-    ownAddress(wallet),
-    wallet.getAddress(),
-  ])
-  return { boardingAddr, ownAddr, displayOffchainAddr }
+  const [boardingAddr, displayOffchainAddr] = await Promise.all([wallet.getBoardingAddress(), wallet.getAddress()])
+  return { boardingAddr, displayOffchainAddr }
 }
 
 export const redeemNotes = async (wallet: IWallet, notes: string[]): Promise<void> => {

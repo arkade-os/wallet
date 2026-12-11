@@ -33,7 +33,6 @@ const renderSupport = (executorSettled: () => Promise<unknown>, address = 'ark1t
   const svcWallet = {
     ...mockSvcWallet,
     getAddress: async () => address,
-    getOwnAddress: async () => 'ark1own',
     getBoardingAddress: async () => 'bc1boarding',
   }
   const wallet = { ...mockWalletContextValue, wallet: { pubkey: KEY, network: 'regtest' }, svcWallet }
@@ -51,25 +50,19 @@ const renderSupport = (executorSettled: () => Promise<unknown>, address = 'ark1t
 }
 
 describe('Support addresses', () => {
-  it('reports the address the user is shown, and the wallet own one beside it, after the registration settled', async () => {
+  it('reports the address the user is shown after the registration settled', async () => {
     renderSupport(async () => ({ status: 'success' }))
 
     await waitFor(() => expect(chatwoot.setCustomAttributes).toHaveBeenCalled())
     expect(chatwoot.setCustomAttributes).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ark_address: 'ark1twin',
-        wallet_ark_address: 'ark1own',
-        btc_boarding_address: 'bc1boarding',
-      }),
+      expect.objectContaining({ ark_address: 'ark1twin', btc_boarding_address: 'bc1boarding' }),
     )
   })
 
-  it('reports the same address twice when the wallet has no twin', async () => {
+  it('reports the wallet own address when there is no Executor', async () => {
     renderSupport(async () => ({ status: 'no-executor' }), 'ark1own')
 
     await waitFor(() => expect(chatwoot.setCustomAttributes).toHaveBeenCalled())
-    expect(chatwoot.setCustomAttributes).toHaveBeenCalledWith(
-      expect.objectContaining({ ark_address: 'ark1own', wallet_ark_address: 'ark1own' }),
-    )
+    expect(chatwoot.setCustomAttributes).toHaveBeenCalledWith(expect.objectContaining({ ark_address: 'ark1own' }))
   })
 })

@@ -39,6 +39,10 @@ If you close the review or the quote expires before Lightning funding starts, an
 wallet. Review the invoice again to pay from BTC if it is still valid. Wallet activity shows the asset swap and
 the Lightning payment as they settle. Asset-funded payments use a secure browser context with Web Locks support.
 
+## Operator outages
+
+A wallet that has previously loaded on this browser can unlock and show its last synced balance and activity during a temporary Arkade operator outage. Settings and local backup controls remain accessible. The wallet checks for reconnection and resumes operator-dependent actions when the service returns. First-time setup requires a reachable operator.
+
 ## Recovering an asset mint
 
 Open **Settings → Advanced → Assets** to enable minting or resume a previous mint.

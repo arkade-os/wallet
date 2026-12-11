@@ -195,7 +195,7 @@ export default function AppAssetImport() {
                 </div>
                 <dl className='flex justify-between gap-2 text-sm'>
                   <dt className='text-muted-foreground'>{t('common.network')}</dt>
-                  <dd>{operatorInfo.network === 'bitcoin' ? t('swap.bitcoinMainnet') : operatorInfo.network}</dd>
+                  <dd>{operatorInfo.network}</dd>
                 </dl>
               </div>
             ) : (

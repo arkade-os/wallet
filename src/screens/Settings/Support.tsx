@@ -102,7 +102,6 @@ export default function Support() {
       location_origin: window.location.origin,
       default_address: defaultAddress,
       ark_address: addresses.displayOffchainAddr || 'not available',
-      wallet_ark_address: addresses.ownAddr || 'not available',
       indexer_url: operatorInfo.url || config.operatorUrl || 'not available',
       btc_boarding_address: addresses.boardingAddr || 'not available',
       // Chatwoot's existing attribute name, kept on the wire only
