@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import {
   defaultOperatorUrl,
   getExecutorParams,
@@ -112,5 +112,37 @@ describe('defaultOperatorUrl', () => {
     expect(defaultOperatorUrl()).toBe('https://old.example')
     vi.stubEnv('VITE_OPERATOR_URL', 'https://operator.example')
     expect(defaultOperatorUrl()).toBe('https://operator.example')
+  })
+
+  describe('with VITE_NETWORK', () => {
+    beforeEach(() => {
+      vi.stubEnv('VITE_OPERATOR_URL', '')
+      vi.stubEnv('VITE_ARK_SERVER', '')
+    })
+
+    it("takes Arkade's hosted operator on that network", () => {
+      vi.stubEnv('VITE_NETWORK', 'mutinynet')
+      expect(defaultOperatorUrl()).toBe('https://mutinynet.arkade.sh')
+      vi.stubEnv('VITE_NETWORK', 'bitcoin')
+      expect(defaultOperatorUrl()).toBe('https://arkade.computer')
+    })
+
+    it('yields to an operator URL', () => {
+      vi.stubEnv('VITE_NETWORK', 'mutinynet')
+      vi.stubEnv('VITE_OPERATOR_URL', 'http://localhost:7070')
+      expect(defaultOperatorUrl()).toBe('http://localhost:7070')
+    })
+
+    it.each(['regtest', 'mainnet', 'toString'])('refuses %j, which has no hosted operator', (network) => {
+      vi.stubEnv('VITE_NETWORK', network)
+      expect(() => defaultOperatorUrl()).toThrow(`VITE_NETWORK '${network}'`)
+    })
+
+    it('reads an unsubstituted runtime placeholder as unset', () => {
+      vi.stubEnv('VITE_NETWORK', '')
+      const unset = defaultOperatorUrl()
+      vi.stubEnv('VITE_NETWORK', '__VITE_NETWORK__')
+      expect(defaultOperatorUrl()).toBe(unset)
+    })
   })
 })
