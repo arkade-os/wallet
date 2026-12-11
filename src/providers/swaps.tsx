@@ -80,6 +80,7 @@ import {
   type OfferPlan,
 } from '@arkade-os/solver-discovery'
 import { OperatorContext } from './operator'
+import { ConfigContext } from './config'
 import { WalletContext } from './wallet'
 import { discoverMarkets, marketAssetDisplay, marketLegId, swapAssetId, watchSwapMarkets } from '../lib/swapMarkets'
 import { swapRouteEdges } from '../lib/swapRouteMarkets'
@@ -159,7 +160,7 @@ import {
 } from '../lib/swapRepository'
 import { displayAssetOf, offerSwaps } from '../lib/swapRecords'
 import { isValidAssetId } from '../lib/assets'
-import { getEmulatorPubkeyForNetwork } from '../lib/constants'
+import { getEmulatorPubkeyForNetwork, getExecutorUrlForNetwork } from '../lib/constants'
 import { consoleError } from '../lib/logs'
 import { extractError } from '../lib/error'
 import { prettyNumber } from '../lib/format'
@@ -346,6 +347,14 @@ const ENDED: Partial<Record<Outcome, 'received' | 'returned' | 'lost'>> = {
 
 export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   const { operatorInfo } = useContext(OperatorContext)
+  const { config } = useContext(ConfigContext)
+  const executorUrl = useMemo(
+    () =>
+      config.executor && operatorInfo.network
+        ? getExecutorUrlForNetwork(operatorInfo.network as NetworkName)
+        : undefined,
+    [config.executor, operatorInfo.network],
+  )
   const {
     dataReady,
     svcWallet,
@@ -678,7 +687,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       restoredRef.current = false
 
       const started = (async () => {
-        const client = makeSwapClient(svcWallet, network)
+        const client = makeSwapClient(svcWallet, network, executorUrl)
         client.onUpdate(({ swap, outcome }) => {
           const replay = !restoredRef.current
           applyRef.current({ swap, outcome, replay })
@@ -757,7 +766,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     // and its cache writes overwrite the entry the market read above serves
     // from. Rebuilding is the same stop and restore an unlock goes through.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion])
+  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion, executorUrl])
 
   /**
    * The client, for the tab that holds it.

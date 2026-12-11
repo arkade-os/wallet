@@ -23,11 +23,11 @@ import { lnurlTokenRails, type LnurlTokenRail } from '../../lib/receive/lnurlTok
 import { prettyNumber } from '../../lib/format'
 import { consoleError } from '../../lib/logs'
 import { extractError } from '../../lib/error'
-import { ownAddress } from '../../lib/operator'
 import ErrorMessage from '../../components/Error'
 import { NameForm } from '../Wallet/Receive/LnurlRail'
 import type { AddressListEntry } from '@arkade-os/lnurl-client'
 import type { NameOptions } from '@arkade-os/lnurl-client/arkade'
+import { getDisplayAddresses } from '../../lib/operator'
 
 // Kept in announcementsSeen: the explainer is a one-time notice, shown before the first opt-in only.
 export const TOKEN_EXPLAINER = 'token rails explainer'
@@ -35,7 +35,7 @@ export const TOKEN_EXPLAINER = 'token rails explainer'
 export default function Lnurl() {
   const { backupAndUpdateConfig } = useContext(BackupContext)
   const { config } = useContext(ConfigContext)
-  const { svcWallet } = useContext(WalletContext)
+  const { svcWallet, executorSettled, executorSettledCount } = useContext(WalletContext)
   const { t } = useTranslation()
   const server = configuredLnurlServer()
   const [addresses, setAddresses] = useState<{ wallet: typeof svcWallet; arkade: string; boarding?: string }>()
@@ -52,9 +52,15 @@ export default function Lnurl() {
     if (!svcWallet) return
     setAddressesError('')
     let stale = false
-    Promise.all([ownAddress(svcWallet), svcWallet.getBoardingAddress().catch(() => undefined)])
-      .then(([arkade, boarding]) => {
-        if (!stale) setAddresses({ wallet: svcWallet, arkade, boarding })
+    getDisplayAddresses(svcWallet, { settled: executorSettled })
+      .then(({ displayOffchainAddr, boardingAddr }) => {
+        if (!stale) {
+          setAddresses({
+            wallet: svcWallet,
+            arkade: displayOffchainAddr,
+            boarding: boardingAddr,
+          })
+        }
       })
       .catch((err) => {
         if (stale) return
@@ -64,7 +70,7 @@ export default function Lnurl() {
     return () => {
       stale = true
     }
-  }, [svcWallet])
+  }, [svcWallet, executorSettled, executorSettledCount])
 
   const rail = useLnurlRail({
     enabled: Boolean(server),
