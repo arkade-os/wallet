@@ -72,6 +72,9 @@ import CheckMarkIcon from '../../../icons/CheckMark'
 import CopyIcon from '../../../icons/Copy'
 import ScanIcon from '../../../icons/Scan'
 import ChevronDownIcon from '../../../icons/ChevronDown'
+import { decodeCashInput } from '../../../lib/arkadeCash'
+import Scanner from '../../../components/Scanner'
+import { CashContext } from '../../../providers/cash'
 import ButtonsOnBottom from '@/components/ButtonsOnBottom'
 
 const railLogo = (rail: LnurlTokenRail, ring: string) => (
@@ -111,6 +114,7 @@ export default function ReceiveQRCode() {
   const { config, useFiat } = useContext(ConfigContext)
   const { fromFiat, toFiat, toFiatAmount, fiatDecimals } = useContext(FiatContext)
   const { navigate } = useContext(NavigationContext)
+  const { pendingToken: pendingCashToken } = useContext(CashContext)
   const { recvInfo, setRecvInfo } = useContext(FlowContext)
   const { notifyPaymentReceived } = useContext(NotificationsContext)
   const {
@@ -161,6 +165,7 @@ export default function ReceiveQRCode() {
   const [showKeys, setShowKeys] = useState(false)
 
   const [copied, setCopied] = useState('')
+  const [showScanner, setShowScanner] = useState(false)
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => setCopied(''), 1500)
@@ -578,6 +583,24 @@ export default function ReceiveQRCode() {
   const amountLabel = hasAmount ? t('receive.editAmount') : t('receive.addAmount')
   const unitLabel = assetMeta ? assetPresentation.ticker : 'sats'
 
+  if (showScanner)
+    return (
+      <Scanner
+        label={t('receive.claimVoucher')}
+        close={() => setShowScanner(false)}
+        onData={(data) => {
+          try {
+            pendingCashToken.current = decodeCashInput(data).toString()
+            setShowScanner(false)
+            navigate(Pages.CashClaim)
+          } catch (error) {
+            consoleError(error, 'receive voucher scan')
+          }
+        }}
+        onError={(error) => consoleError(error, 'receive voucher scanner')}
+      />
+    )
+
   const invoiceMinutes = (() => {
     if (!satoshis || !invoice) return 0
     try {
@@ -902,6 +925,7 @@ export default function ReceiveQRCode() {
       <ButtonsOnBottom>
         <FlexRow gap='0.75rem'>
           <Button label={amountLabel} onClick={openAmountEntry} secondary />
+          <Button label={t('receive.claimVoucher')} onClick={() => setShowScanner(true)} secondary />
           <Button label={t('receive.share')} onClick={handleShare} disabled={shareDisabled} />
         </FlexRow>
       </ButtonsOnBottom>

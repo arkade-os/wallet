@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/nostr', () => ({
   NostrStorage: class {
+    secretKey() {
+      return new Uint8Array(32).fill(1)
+    }
     async load() {
       return mocks.events
     }
@@ -103,10 +106,11 @@ describe('BackupProvider restore', () => {
 
     await fullBackup(updatedConfig)
 
-    expect(mocks.save).toHaveBeenCalledTimes(3)
+    expect(mocks.save).toHaveBeenCalledTimes(4)
     expect(mocks.save).toHaveBeenNthCalledWith(1, JSON.stringify({ config: updatedConfig }))
     expect(mocks.save).toHaveBeenNthCalledWith(2, JSON.stringify({ contacts: [], contactsSplitVersion: 1 }))
-    expect(mocks.save).toHaveBeenNthCalledWith(3, JSON.stringify({ solverCards: cards }))
+    expect(JSON.parse(mocks.save.mock.calls[2][0]).cash.records).toEqual([])
+    expect(mocks.save).toHaveBeenNthCalledWith(4, JSON.stringify({ solverCards: cards }))
   })
 
   it('backs up existing contacts when enabling Nostr backups before fullBackup', async () => {
@@ -126,10 +130,11 @@ describe('BackupProvider restore', () => {
 
     await fullBackup(updatedConfig)
 
-    expect(mocks.save).toHaveBeenCalledTimes(3)
+    expect(mocks.save).toHaveBeenCalledTimes(4)
     expect(mocks.save).toHaveBeenNthCalledWith(1, JSON.stringify({ config: updatedConfig }))
     expect(mocks.save).toHaveBeenNthCalledWith(2, JSON.stringify({ contacts, contactsSplitVersion: 1 }))
-    expect(mocks.save).toHaveBeenNthCalledWith(3, JSON.stringify({ solverCards: [] }))
+    expect(JSON.parse(mocks.save.mock.calls[2][0]).cash.records).toEqual([])
+    expect(mocks.save).toHaveBeenNthCalledWith(4, JSON.stringify({ solverCards: [] }))
   })
 
   it('keeps the local operator and applies the rest of the restored config', async () => {
