@@ -1841,7 +1841,7 @@ export default function SendForm() {
                   disabled={Boolean(pendingDirectTaxi.current)}
                   onChange={(mode) => {
                     directTaxiUserChoice.current = true
-                    // A refused quote belongs to the mode it was asked for; keep it and Continue stays dead.
+                    // A refusal belongs to the mode it was asked for; left in place it would keep Continue disabled.
                     smartSetError('')
                     setDirectTaxiMode(mode as keyof typeof TAXI_SEND_MODES)
                   }}
