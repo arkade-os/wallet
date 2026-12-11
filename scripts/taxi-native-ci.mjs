@@ -10,8 +10,8 @@ import { parseEnv, promisify } from 'node:util'
 import { configureRegtestEsplora } from './regtest-esplora.mjs'
 
 export const refs = Object.freeze({
-  solver: '51364b66a6b9f1c4ef6e42bfde7cf1f668038bda',
-  taxi: '334ac8f2ec698f46fe6c9b60b40c23cf15c63c7d',
+  solver: '8dbafdd1b91d793601f3850e6247405958b6bd0a',
+  taxi: '7dd67bbfaa5ecd4b50254802940d674c4052a81b',
   regtest: '206768d2ca85068d460f6ae8316c8d5d2cf9e8bf',
 })
 const projects = ['Mobile Chrome', 'Google Chrome']
@@ -665,7 +665,7 @@ async function main() {
   await writeFile(solverConfigFile, JSON.stringify(solverDocument, null, 2), { mode: 0o600 })
   const solverEnvFile = resolve(root, 'solver.env')
   await privateEnv(solverEnvFile, solverEnv)
-  // Gate swap offers by arkd's own key: Taxi 2.0.0 refuses an emulator-gated offer.
+  // Gate swap offers by arkd's own key: the native-signer Taxi refuses an emulator-gated offer.
   const operator = await (await fetch(`${solverDocument.rails.arkade.operatorUrl}/v1/info`)).json()
   assert.match(operator.signerPubkey, /^0[23][0-9a-f]{64}$/)
   const walletEnv = {

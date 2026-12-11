@@ -5,9 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@arkade-taxi/covenant': file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz
-  '@arkade-taxi/protocol': file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz
-  '@arkade-taxi/client': file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz
+  '@arkade-taxi/covenant': file:vendor/carrier/arkade-taxi-covenant-0.0.0-7dd67bbf.tgz
+  '@arkade-taxi/protocol': file:vendor/carrier/arkade-taxi-protocol-0.0.0-7dd67bbf.tgz
+  '@arkade-taxi/client': file:vendor/carrier/arkade-taxi-client-0.0.0-7dd67bbf.tgz
   '@babel/core': '>=7.29.6 <8.0.0'
   js-yaml@<4: '>=3.15.0 <4.0.0'
   js-yaml@>=4: '>=4.2.0 <5.0.0'
@@ -31,8 +31,8 @@ importers:
         specifier: 0.1.23
         version: 0.1.23(typescript@5.9.3)
       '@arkade-taxi/client':
-        specifier: file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz
-        version: file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz
+        specifier: file:vendor/carrier/arkade-taxi-client-0.0.0-7dd67bbf.tgz
+        version: file:vendor/carrier/arkade-taxi-client-0.0.0-7dd67bbf.tgz
       '@base-ui/react':
         specifier: ^1.4.1
         version: 1.4.1(@date-fns/tz@1.4.1)(@types/react@18.3.26)(date-fns@4.1.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -279,17 +279,17 @@ packages:
     resolution: {integrity: sha512-kkeP0neXUacHl6eoqFz4ezAJisXA2xlTvqQi8G7sabPirq2mtQxSo7bRq+rQNHSI3ckX+kH3KVHEQw4LM19EhA==}
     engines: {node: '>=22.13.0'}
 
-  '@arkade-taxi/client@file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz':
-    resolution: {integrity: sha512-TVyVZK0CfX5yeIyeR7F4mqAq2tkNQSFTADksnfydjG9Mc7qjNgnxQnpyQ1+IQUC5KSPtBekWVAbI57/l5/uh/Q==, tarball: file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz}
-    version: 2.0.0
+  '@arkade-taxi/client@file:vendor/carrier/arkade-taxi-client-0.0.0-7dd67bbf.tgz':
+    resolution: {integrity: sha512-Tb//RTGVByZz7H26FqROIvCAgPu8YRAdg+gc/nLMMQ+pNWUPmBkxAyNmxu76KmSCNF5hbQ3evefNlHCpRQhafQ==, tarball: file:vendor/carrier/arkade-taxi-client-0.0.0-7dd67bbf.tgz}
+    version: 0.0.0
 
-  '@arkade-taxi/covenant@file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz':
-    resolution: {integrity: sha512-aD2txKWhzjojoFcEF1rZ2AKtrzKWRBBq5aj1QgfNxP6B9DlgoDm8B/bT+CDCLnozYoY3MGjFOueqGQ6RIwDiCg==, tarball: file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz}
-    version: 2.0.0
+  '@arkade-taxi/covenant@file:vendor/carrier/arkade-taxi-covenant-0.0.0-7dd67bbf.tgz':
+    resolution: {integrity: sha512-jSfhdm6w+AT4e3qf88V4iKvQC0Cg6USqPMJ10hsqafZYN8GeUgfzOvMDIsmI3ywRCh/qi+DlpDSxJECz0625Ag==, tarball: file:vendor/carrier/arkade-taxi-covenant-0.0.0-7dd67bbf.tgz}
+    version: 0.0.0
 
-  '@arkade-taxi/protocol@file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz':
-    resolution: {integrity: sha512-KfB4emEXHogGnzsr77OizxnpjfZ92+QsbDNACnf0oRWiDUGvZT4Q0a/ByXx960sigPcPUyeEsEvAobrEHAcFsQ==, tarball: file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz}
-    version: 2.0.0
+  '@arkade-taxi/protocol@file:vendor/carrier/arkade-taxi-protocol-0.0.0-7dd67bbf.tgz':
+    resolution: {integrity: sha512-hEtYeJeH8TkgHnerjbRqRQWOTf5kpxv4TEZv5shVO/NY3E/g9CzZs/HggWYoVSHh4oP/5TNVT6m4tMrvO31a5g==, tarball: file:vendor/carrier/arkade-taxi-protocol-0.0.0-7dd67bbf.tgz}
+    version: 0.0.0
 
   '@asamuzakjp/css-color@3.2.0':
     resolution: {integrity: sha512-K1A6z8tS3XsmCMM86xoWdn7Fkdn9m6RSVtocUrJYIwZnFVkng/PvkEoWtOWmP+Scc6saYWHWZYbndEEXxl24jw==}
@@ -3384,11 +3384,11 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@arkade-taxi/client@file:vendor/carrier/arkade-taxi-client-2.0.0-334ac8f2.tgz':
+  '@arkade-taxi/client@file:vendor/carrier/arkade-taxi-client-0.0.0-7dd67bbf.tgz':
     dependencies:
       '@arkade-os/sdk': 0.5.21
-      '@arkade-taxi/covenant': file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz
-      '@arkade-taxi/protocol': file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz
+      '@arkade-taxi/covenant': file:vendor/carrier/arkade-taxi-covenant-0.0.0-7dd67bbf.tgz
+      '@arkade-taxi/protocol': file:vendor/carrier/arkade-taxi-protocol-0.0.0-7dd67bbf.tgz
       '@noble/hashes': 2.4.0
       '@scure/base': 2.0.0
       '@scure/btc-signer': 2.4.1
@@ -3406,7 +3406,7 @@ snapshots:
       - expo-task-manager
       - utf-8-validate
 
-  '@arkade-taxi/covenant@file:vendor/carrier/arkade-taxi-covenant-2.0.0-334ac8f2.tgz':
+  '@arkade-taxi/covenant@file:vendor/carrier/arkade-taxi-covenant-0.0.0-7dd67bbf.tgz':
     dependencies:
       '@arkade-os/sdk': 0.5.21
       '@noble/hashes': 2.4.0
@@ -3426,7 +3426,7 @@ snapshots:
       - expo-task-manager
       - utf-8-validate
 
-  '@arkade-taxi/protocol@file:vendor/carrier/arkade-taxi-protocol-2.0.0-334ac8f2.tgz': {}
+  '@arkade-taxi/protocol@file:vendor/carrier/arkade-taxi-protocol-0.0.0-7dd67bbf.tgz': {}
 
   '@asamuzakjp/css-color@3.2.0':
     dependencies:
