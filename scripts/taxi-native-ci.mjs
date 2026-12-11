@@ -10,7 +10,7 @@ import { parseEnv, promisify } from 'node:util'
 import { configureRegtestEsplora } from './regtest-esplora.mjs'
 
 export const refs = Object.freeze({
-  solver: '54428289e270f9bc83b66d3a6933701585d03b78',
+  solver: '506c39ce83ecb84089d06bd6b015c933a83070ea',
   taxi: 'a946f8ff30802c7d00012383164cffe261b82742',
   regtest: '206768d2ca85068d460f6ae8316c8d5d2cf9e8bf',
 })
