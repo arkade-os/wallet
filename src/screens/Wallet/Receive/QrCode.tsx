@@ -714,8 +714,7 @@ export default function ReceiveQRCode() {
     assetVisibleOnHome(id, held, isVerifiedAsset(id), config.homeAssetVisibility)
   const heldChoices = assetBalances
     .filter(
-      ({ assetId: id, amount }) =>
-        (amount > 0 && known(id) && isVerifiedAsset(id)) || visibleOnHome(id, amount > 0),
+      ({ assetId: id, amount }) => (amount > 0 && known(id) && isVerifiedAsset(id)) || visibleOnHome(id, amount > 0),
     )
     .map(({ assetId: id }) => id)
   const pinnedChoices = trackedAssetIds(config.importedAssets).filter((id) => visibleOnHome(id, false))

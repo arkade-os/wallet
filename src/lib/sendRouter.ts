@@ -291,7 +291,6 @@ export const previewOnchainCost = async (
   router: PaymentRouter,
   address: string,
   amount: number,
-  railId?: string,
 ): Promise<Pick<RouteQuote, 'amount' | 'fee' | 'total'> | undefined> => {
   const quote = await prepareOnchainSend(router, address, amount)
   return quote && { amount: quote.amount, fee: quote.fee, total: quote.total }
