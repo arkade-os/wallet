@@ -4,6 +4,8 @@
 interface ImportMetaEnv {
   readonly BASE_URL: string
   readonly VITE_SENTRY_DSN?: string
+  /** Picks Arkade's hosted operator on `bitcoin`, `mutinynet` or `signet`; VITE_OPERATOR_URL overrides it. */
+  readonly VITE_NETWORK?: string
   readonly VITE_OPERATOR_URL?: string
   /** @deprecated Use VITE_OPERATOR_URL. */
   readonly VITE_ARK_SERVER?: string
