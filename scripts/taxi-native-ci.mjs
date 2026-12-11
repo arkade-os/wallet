@@ -11,7 +11,7 @@ import { configureRegtestEsplora } from './regtest-esplora.mjs'
 
 export const refs = Object.freeze({
   solver: '54428289e270f9bc83b66d3a6933701585d03b78',
-  taxi: '7dd67bbfaa5ecd4b50254802940d674c4052a81b',
+  taxi: 'a946f8ff30802c7d00012383164cffe261b82742',
   regtest: '206768d2ca85068d460f6ae8316c8d5d2cf9e8bf',
 })
 const projects = ['Mobile Chrome', 'Google Chrome']

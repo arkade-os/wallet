@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ArkLabsHQ/arkade-taxi
-          ref: 7dd67bbfaa5ecd4b50254802940d674c4052a81b
+          ref: a946f8ff30802c7d00012383164cffe261b82742
           path: .local-tests/native-taxi
           persist-credentials: false
       - uses: actions/setup-node@v4
