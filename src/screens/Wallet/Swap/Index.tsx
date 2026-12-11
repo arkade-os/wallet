@@ -1,8 +1,7 @@
 import Decimal from 'decimal.js'
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
-import { fromAtomic, isNetwork, type OfferPlan } from '@arkade-os/solver-discovery'
-import { btcOn, type OpenRfqOffer, type Quote } from '@arkade-os/swap'
-import type { NetworkName } from '@arkade-os/sdk'
+import { fromAtomic, isNetwork, isRfqMarket, type OfferPlan } from '@arkade-os/solver-discovery'
+import type { OpenRfqOffer, Quote } from '@arkade-os/swap'
 import { useSolverQuote } from '../../../hooks/useSolverQuote'
 import {
   type ReactNode,
@@ -72,7 +71,6 @@ interface SwapAsset {
   icon?: string
   usdPrice?: number
   external?: boolean
-  receiveOnly?: boolean
   networkLabel?: string
 }
 
@@ -130,19 +128,16 @@ export default function WalletSwap() {
 
   const btcUnit = normalizeBitcoinUnit(config.unit)
   const swapAssets = useMemo<SwapAsset[]>(() => {
-    const marketAssets = markets
-      .flatMap((market) => [market.base_asset, market.quote_asset])
-      .map((asset) => ({ ...asset, id: marketLegId(asset) }))
-    const ownedAssets = rows.flatMap((row) => {
-      const id = row.sourceAsset?.assetId ?? row.assetId
-      const decimals = row.sourceAsset?.decimals ?? row.decimals
-      if (!/^[0-9a-f]{68}$/.test(id) || !validAssetDecimals(decimals)) return []
-      if (BigInt(row.sourceAsset?.balance ?? row.spendableBalance) <= 0n) return []
-      return [{ id, name: row.name, ticker: row.ticker, decimals }]
-    })
-    const uniqueAssets = new Map(ownedAssets.map((asset) => [asset.id, asset]))
-    for (const asset of marketAssets) {
-      if (asset.id !== BTC_ASSET_ID && !uniqueAssets.has(asset.id)) uniqueAssets.set(asset.id, asset)
+    // Discovery is the allow-list. A balance or a cached name is not a market.
+    // Bitcoin stays: it is the native asset, not a self-reported token.
+    const uniqueAssets = new Map<string, { id: string; name: string; ticker: string; decimals: number }>()
+    for (const market of markets) {
+      // Lightning and onchain are send/receive corridors, not composable swaps.
+      if (isRfqMarket(market)) continue
+      for (const leg of [market.base_asset, market.quote_asset]) {
+        const id = marketLegId(leg)
+        if (id !== BTC_ASSET_ID && !uniqueAssets.has(id)) uniqueAssets.set(id, { ...leg, id })
+      }
     }
     uniqueAssets.set(BTC_ASSET_ID, {
       id: BTC_ASSET_ID,
@@ -216,36 +211,6 @@ export default function WalletSwap() {
     toFiat,
     toFiatAmount,
   ])
-  const swapTargets = useMemo<SwapAsset[]>(() => {
-    const targets = new Map(swapAssets.map((asset) => [asset.assetId, asset]))
-    for (const [assetId, entry] of assetMetadataCache) {
-      const metadata = entry?.metadata
-      if (!/^[0-9a-f]{68}$/.test(assetId) || targets.has(assetId) || !metadata) continue
-      if (
-        typeof metadata.name !== 'string' ||
-        !metadata.name.trim() ||
-        typeof metadata.ticker !== 'string' ||
-        !metadata.ticker.trim()
-      )
-        continue
-      if (!validAssetDecimals(metadata.decimals)) continue
-      const row = rows.find((candidate) => (candidate.sourceAsset?.assetId ?? candidate.assetId) === assetId)
-      const decimals = row?.sourceAsset?.decimals ?? row?.decimals ?? metadata.decimals
-      if (!validAssetDecimals(decimals)) continue
-      const currency = verifiedDesignatedCurrency(operatorInfo.network, assetId, isVerifiedAsset)
-      targets.set(assetId, {
-        assetId,
-        name: row?.name ?? currency ?? metadata.name.trim(),
-        ticker: row?.ticker ?? currency ?? metadata.ticker.trim(),
-        currency,
-        decimals,
-        balance: 0n,
-        icon: metadata.icon,
-        receiveOnly: true,
-      })
-    }
-    return [...targets.values()]
-  }, [assetMetadataCache, operatorInfo.network, isVerifiedAsset, rows, swapAssets])
   const initialFromAssetId = resolveInitialFromAssetId(swapAssets, swapFromAssetId)
   const openedWithPreselectedAsset = useRef(Boolean(swapFromAssetId))
   const [step, setStep] = useState<SwapStep>(swapFromAssetId && initialFromAssetId ? 'compose' : 'select-from')
@@ -288,26 +253,26 @@ export default function WalletSwap() {
     firstPositiveBalanceAsset(swapAssets) ??
     swapAssets[0] ??
     emptySwapAsset
-  const onchainId = btcOn('bitcoin', operatorInfo.network as NetworkName)
-  const onchainTargets: SwapAsset[] =
-    fromAsset.assetId === BTC_ASSET_ID
-      ? [
-          {
-            assetId: onchainId,
-            name: t('swap.bitcoinOnchain'),
-            ticker: btcUnit === Unit.BTC ? 'BTC' : btcUnit,
-            decimals: btcUnit === Unit.BTC ? 8 : 0,
-            balance: 0n,
-            external: true,
-            networkLabel: operatorInfo.network === 'bitcoin' ? t('swap.bitcoinMainnet') : operatorInfo.network,
-          },
-        ]
-      : []
+  // shortcut: a quote already in review keeps its asset if discovery drops the market. Not offered in the pickers.
+  const retainedSelection = (id: string): SwapAsset | undefined => {
+    if (id === fromAsset.assetId) return
+    const row = rows.find((candidate) => (candidate.sourceAsset?.assetId ?? candidate.assetId) === id)
+    const meta = assetMetadataCache.get(id)?.metadata
+    const decimals = row?.sourceAsset?.decimals ?? row?.decimals ?? meta?.decimals
+    if (!validAssetDecimals(decimals)) return
+    const name = row?.name ?? (typeof meta?.name === 'string' ? meta.name.trim() : '')
+    const ticker = row?.ticker ?? (typeof meta?.ticker === 'string' ? meta.ticker.trim() : '')
+    if (!name || !ticker) return
+    const spendable = availableAssetBalances.find((balance) => balance.assetId === id)
+    return { assetId: id, name, ticker, decimals, balance: BigInt(spendable?.amount ?? 0) }
+  }
   const toAsset = toAssetId
-    ? [...swapTargets, ...onchainTargets].find(
-        (asset) => asset.assetId === toAssetId && asset.assetId !== fromAsset.assetId,
-      )
+    ? (swapAssets.find((asset) => asset.assetId === toAssetId && asset.assetId !== fromAsset.assetId) ??
+      retainedSelection(toAssetId))
     : undefined
+  const canSwapSides = Boolean(
+    toAsset && !toAsset.external && swapAssets.some((asset) => asset.assetId === toAsset.assetId),
+  )
   const destinationValid = useMemo(() => {
     if (!toAsset?.external) return true
     try {
@@ -617,7 +582,7 @@ export default function WalletSwap() {
   }
 
   const swapSides = () => {
-    if (!toAsset || toAsset.external || toAsset.receiveOnly) return
+    if (!canSwapSides || !toAsset) return
     hapticLight()
     setPreservedAmountPair(undefined)
     setAmount('0')
@@ -832,7 +797,7 @@ export default function WalletSwap() {
     }
   }
 
-  const receiveAssets = [...swapTargets.filter((asset) => asset.assetId !== fromAsset.assetId), ...onchainTargets]
+  const receiveAssets = swapAssets.filter((asset) => asset.assetId !== fromAsset.assetId)
 
   return (
     <>
@@ -884,6 +849,7 @@ export default function WalletSwap() {
                     onAmountFocus={() => {}}
                     onModeToggle={toggleAmountMode}
                     onOpenReceiveDrawer={() => openDrawer('to')}
+                    canSwapSides={canSwapSides}
                     onSwapSides={swapSides}
                     onUseMaxBalance={useMaxBalance}
                     validationState={validationState}
@@ -1117,6 +1083,7 @@ function SwapComposer({
   onAmountFocus,
   onModeToggle,
   onOpenReceiveDrawer,
+  canSwapSides,
   onSwapSides,
   onUseMaxBalance,
   validationState,
@@ -1137,6 +1104,7 @@ function SwapComposer({
   onAmountFocus: () => void
   onModeToggle: () => void
   onOpenReceiveDrawer: () => void
+  canSwapSides: boolean
   onSwapSides: () => void
   onUseMaxBalance: () => void
   validationState: SwapValidationState
@@ -1291,7 +1259,7 @@ function SwapComposer({
         aria-label={t('swap.switchSwapDirection')}
         animate={{ rotate: swapTurn * 180 }}
         transition={prefersReduced ? { duration: 0 } : { duration: 0.22, ease: EASE_IN_OUT_QUINT_TUPLE }}
-        disabled={!toAsset || toAsset.external || toAsset.receiveOnly}
+        disabled={!canSwapSides}
         onClick={onSwapSides}
       >
         <SwapIcon />

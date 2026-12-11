@@ -64,7 +64,6 @@ import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { ConfigContext } from './config'
 import {
   defaultPassword,
-  getExecutorEmulatorPubkeyOverrideForNetwork,
   getExecutorParams,
   getExecutorUrlForNetwork,
   isMainnet,
@@ -1009,15 +1008,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           if (!isCurrent()) return
           if (!executor) return settle(noExecutorSettlement)
           const params = getExecutorParams(network)
-          // With an emulator key, registers the contract that standalone emulator co-signs. Without one
-          // (mutinynet), the SDK registers the operator-only templates, which need executor 0.0.7 and arkd 0.9.27.
-          const options = { emulatorPubkey: getExecutorEmulatorPubkeyOverrideForNetwork(network) }
           let failed = false
           let registered = false
           // Boarding first: renewal also covers every key that holds a live boarding watch. Each failure
           // is its own, so a refused renewal neither hides a registered boarding nor skips its reload.
           try {
-            await executor.registerBoarding(params, options)
+            await executor.registerBoarding(params)
             registered = true
             if (isCurrent()) reloadWallet(svcWallet).catch(consoleError)
           } catch (err) {
@@ -1027,7 +1023,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           // Boarding cannot be cancelled: a lock, reset or newer init may have ended this session while it ran.
           if (!isCurrent()) return
           try {
-            await executor.registerRenewal(params, options)
+            await executor.registerRenewal(params)
             registered = true
             if (isCurrent()) {
               reloadWallet(svcWallet).catch(consoleError)
