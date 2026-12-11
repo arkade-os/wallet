@@ -7,7 +7,6 @@ import AppAssetDetail from '../../screens/Apps/Assets/Detail'
 import AppAssetImport from '../../screens/Apps/Assets/Import'
 import AppAssets from '../../screens/Apps/Assets/Index'
 import AppAssetMintSuccess from '../../screens/Apps/Assets/MintSuccess'
-import AppAssetsSettings from '../../screens/Apps/Assets/Settings'
 import AssetsSection from '../../screens/Wallet/AssetsSection'
 import { MAINNET_DEPIX_ASSET_ID } from '../../lib/accountAssets'
 import type { Config } from '../../lib/types'
@@ -126,14 +125,6 @@ describe('asset library', () => {
     expect(screen.getByRole('button', { name: 'Add asset' })).toBeVisible()
   })
 
-  it('keeps the Assets library free of mint controls when minting is enabled', () => {
-    renderLibrary(<AppAssets />, { config: { apps: { assets: { enabled: true } } } })
-
-    expect(screen.queryAllByRole('button', { name: /mint/i })).toHaveLength(0)
-    expect(screen.queryByText('Advanced', { exact: true })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Add asset' })).toBeVisible()
-  })
-
   it('manages Home visibility for held and tracked assets without opening their details', async () => {
     const user = userEvent.setup()
     const { backupAndUpdateConfig, navigate } = renderLibrary(<AppAssets />, {
@@ -173,12 +164,12 @@ describe('asset library', () => {
 
   it('launches minting from the dedicated screen when enabled and funded', async () => {
     const user = userEvent.setup()
-    const { navigate } = renderLibrary(<AppAssetsSettings />, {
+    const { navigate } = renderLibrary(<AppAssets />, {
       config: { apps: { assets: { enabled: true } } },
       balance: 1000,
     })
 
-    await user.click(screen.getByRole('button', { name: 'Mint' }))
+    await user.click(screen.getByRole('button', { name: 'Mint new asset' }))
     expect(navigate).toHaveBeenCalledWith(Pages.AppAssetMint)
   })
 

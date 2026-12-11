@@ -110,7 +110,8 @@ export async function navigateToMintSettings(page: Page): Promise<void> {
   if (await title.isVisible()) return
   await navigateToSettings(page)
   await page.getByRole('button', { name: tr.settings.advanced, exact: true }).click()
-  await page.getByRole('button', { name: tr.settings.arkadeMint, exact: true }).click()
+  await page.getByRole('button', { name: tr.settings.assets, exact: true }).click()
+  await page.getByTestId('header-aux-btn').click()
   await title.waitFor({ state: 'visible' })
 }
 
@@ -122,7 +123,7 @@ export async function enableAssets(page: Page): Promise<void> {
 
 export async function mintAsset(page: Page, opts: MintAssetOptions): Promise<void> {
   await sleep(3000)
-  await navigateToMintSettings(page)
+  await navigateToAssets(page)
   await page.getByText(tr.mint.mint, { exact: true }).click()
   await page.waitForSelector(`text=${tr.mint.title}`, { state: 'visible' })
 
