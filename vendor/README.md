@@ -1,12 +1,12 @@
 # Vendored `@arkade-os` builds
 
-Two tarballs built from `arkade-os/ts-sdk@feat/operator-config-network` at `ca166b6`
+Two tarballs built from `arkade-os/ts-sdk@feat/operator-config-network` at `62dfebd`
 ([ts-sdk#1378](https://github.com/arkade-os/ts-sdk/pull/1378)):
 
 | File | Package | Why it is here |
 | --- | --- | --- |
-| `arkade-os-sdk-0.5.21-pr1378-ca166b6.tgz` | `@arkade-os/sdk` | Exports `OPERATOR_URL`, which `src/lib/constants.ts` reads to pick the operator from `VITE_NETWORK` |
-| `arkade-os-swap-0.1.23-pr1378-ca166b6.tgz` | `@arkade-os/swap` | Imports `defaultOnchainProvider`, which only the vendored SDK exports |
+| `arkade-os-sdk-0.5.21-pr1378-62dfebd.tgz` | `@arkade-os/sdk` | Exports `OPERATOR_URL`, which `src/lib/constants.ts` reads to pick the operator from `VITE_NETWORK` |
+| `arkade-os-swap-0.1.23-pr1378-62dfebd.tgz` | `@arkade-os/swap` | Imports `defaultOnchainProvider`, which only the vendored SDK exports |
 
 This is a temporary bridge. Delete it once both packages are published to npm.
 
