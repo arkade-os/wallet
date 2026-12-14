@@ -25,47 +25,50 @@ import Solvers from './Solvers'
 import LanguageSettings from './Language'
 import Lnurl from './Lnurl'
 import Contacts from './Contacts'
+import AppAssets from '../Apps/Assets/Index'
 
 function settingsContent(option: SettingsOptions): JSX.Element {
   switch (option) {
-    case SettingsOptions.Menu:
-      return <SettingsMenu />
-    case SettingsOptions.Contacts:
-      return <Contacts />
     case SettingsOptions.About:
       return <About />
     case SettingsOptions.Advanced:
       return <Advanced />
+    case SettingsOptions.Assets:
+      return <AppAssets />
     case SettingsOptions.Backup:
       return <Backup />
-    case SettingsOptions.Contracts:
-      return <Contracts />
     case SettingsOptions.BitcoinUnit:
       return <BitcoinUnit />
-    case SettingsOptions.Display:
-      return <Display />
+    case SettingsOptions.Contacts:
+      return <Contacts />
+    case SettingsOptions.Contracts:
+      return <Contracts />
     case SettingsOptions.Currency:
       return <Currency />
+    case SettingsOptions.Display:
+      return <Display />
     case SettingsOptions.Haptics:
       return <Haptics />
+    case SettingsOptions.Language:
+      return <LanguageSettings />
     case SettingsOptions.Lnurl:
       return <Lnurl />
     case SettingsOptions.Lock:
       return <Lock />
     case SettingsOptions.Logs:
       return <Logs />
-    case SettingsOptions.Language:
-      return <LanguageSettings />
+    case SettingsOptions.Menu:
+      return <SettingsMenu />
     case SettingsOptions.Notes:
       return <NotesForm />
     case SettingsOptions.Notifications:
       return <Notifications />
+    case SettingsOptions.Operator:
+      return <Operator />
     case SettingsOptions.Password:
       return <Password />
     case SettingsOptions.Reset:
       return <Reset />
-    case SettingsOptions.Operator:
-      return <Operator />
     case SettingsOptions.Support:
       return <Support />
     case SettingsOptions.Solvers:

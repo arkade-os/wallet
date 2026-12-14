@@ -45,7 +45,7 @@ A wallet that has previously loaded on this browser can unlock and show its last
 
 ## Recovering an asset mint
 
-Open **Settings → Advanced → Arkade Mint** to enable minting or resume a previous mint.
+Open **Settings → Advanced → Assets** to enable minting or resume a previous mint.
 Open **Home → Accounts → Manage** to find your existing assets or track new ones. Use **Show on Home** to set whether
 an asset appears under Accounts, including tracked assets with a zero balance. Unverified assets are hidden by default.
 

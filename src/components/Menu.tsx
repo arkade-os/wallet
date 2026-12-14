@@ -5,7 +5,6 @@ import { SettingsOptions } from '../lib/types'
 import FlexCol from './FlexCol'
 import { hapticSubtle } from '../lib/haptics'
 import { cn } from '@/lib/utils'
-import { NavigationContext, Pages } from '../providers/navigation'
 import { getSettingsOptionLabel, useLanguage } from '../providers/language'
 
 interface MenuProps {
@@ -15,15 +14,10 @@ interface MenuProps {
 
 export default function Menu({ rows, styled }: MenuProps) {
   const { setOption } = useContext(OptionsContext)
-  const { navigate } = useContext(NavigationContext)
   const { language } = useLanguage()
 
   const selectOption = (option: SettingsOptions) => {
     hapticSubtle()
-    if (option === SettingsOptions.ArkadeMint) {
-      navigate(Pages.AppAssetsSettings)
-      return
-    }
     setOption(option)
   }
 

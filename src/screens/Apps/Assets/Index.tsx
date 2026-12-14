@@ -1,4 +1,5 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
+import { OperatorContext } from '../../../providers/operator'
 import Content from '../../../components/Content'
 import FlexCol from '../../../components/FlexCol'
 import Header from '../../../components/Header'
@@ -18,8 +19,10 @@ import { truncatedAssetId } from '../../../lib/assets'
 import { assetVisibleOnHome, normalizeAssetId, trackedAssetIds } from '../../../lib/assetLibrary'
 import { rawAssetPresentation } from '../../../lib/accountAssets'
 import { useTranslation } from '../../../providers/language'
+import { SettingsIconLight } from '@/icons/Settings'
 
 export default function AppAssets() {
+  const { operatorInfo } = useContext(OperatorContext)
   const { navigate } = useContext(NavigationContext)
   const { assetBalances, balance, svcWallet, assetMetadataCache, setCacheEntry, isVerifiedAsset } =
     useContext(WalletContext)
@@ -101,9 +104,11 @@ export default function AppAssets() {
     )
   }
 
+  const goToSettings = () => navigate(Pages.AppAssetsSettings)
+
   return (
     <>
-      <Header text={t('assets.title')} back />
+      <Header text={t('assets.title')} back auxFunc={goToSettings} auxIcon={<SettingsIconLight />} />
       <Content>
         <Padded>
           <FlexCol>
@@ -136,6 +141,14 @@ export default function AppAssets() {
       </Content>
       <ButtonsOnBottom>
         <Button label={t('assets.add')} onClick={() => navigate(Pages.AppAssetImport)} />
+        {config.apps.assets.enabled ? (
+          <Button
+            secondary
+            label={t('mint.mint')}
+            onClick={() => navigate(Pages.AppAssetMint)}
+            disabled={balance < operatorInfo.dust}
+          />
+        ) : null}
       </ButtonsOnBottom>
     </>
   )
