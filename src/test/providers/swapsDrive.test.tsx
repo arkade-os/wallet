@@ -684,6 +684,45 @@ describe('SwapsProvider chained Lightning payments', () => {
     expect(accept).toHaveBeenCalledTimes(1)
   })
 
+  it('retries a chained payment after its prior conversion returned funds', async () => {
+    const firstLightning = lightningQuote()
+    const firstConversion = conversionQuote()
+    const replacementLightning = lightningQuote('replacement-ln')
+    const replacementConversion = conversionQuote('replacement-conversion')
+    clientQuote
+      .mockResolvedValueOnce(firstLightning)
+      .mockResolvedValueOnce(firstConversion)
+      .mockResolvedValueOnce(replacementLightning)
+      .mockResolvedValueOnce(replacementConversion)
+    const { result } = await mountChainedPayment()
+    await result.current.quotePaymentRoute(request)
+    await result.current.quoteChainedPayment(MUTINYNET_USDT_ASSET_ID, firstLightning, request)
+    accept.mockImplementationOnce(async () => {
+      const record = assetRecord(firstConversion)
+      await assetSwapRepository.saveSwapRecord(record)
+      return swapOf(record, 'open')
+    })
+    await result.current.startChainedPayment(MUTINYNET_USDT_ASSET_ID, firstConversion, firstLightning, request)
+    await assetSwapRepository.saveSwapRecord({
+      ...assetRecord(firstConversion),
+      status: 'cancelled',
+      spentTxid: 'returned-conversion',
+    })
+    await result.current.quotePaymentRoute(request)
+    await result.current.quoteChainedPayment(MUTINYNET_USDT_ASSET_ID, replacementLightning, request)
+    accept.mockResolvedValueOnce(swapOf(assetRecord(replacementConversion), 'open'))
+
+    await expect(
+      result.current.startChainedPayment(MUTINYNET_USDT_ASSET_ID, replacementConversion, replacementLightning, request),
+    ).resolves.toBeUndefined()
+
+    expect(accept).toHaveBeenCalledWith(replacementConversion, {
+      validUntil: replacementLightning.expiresAt,
+      maxChangeFee: 0,
+      selectedVtxos: [assetInput],
+    })
+  })
+
   it('fences a different active route and records a stop when the driver loses its issued quotes', async () => {
     const scope = swapRouteScope('bitcoin', 'test-wallet')
     const first = conversionQuote()

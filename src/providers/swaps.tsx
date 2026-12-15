@@ -1373,7 +1373,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       const { attempt, status } = await readConversion(key, guarded)
       if (status) {
         if (attempt?.quoteId === conversionId && attempt.chain?.lightningQuoteId === lightningId) return
-        throw new PaymentSubmissionPending(status.swapId)
+        if (status.phase !== 'returned' || !attempt) throw new PaymentSubmissionPending(status.swapId)
+        await releasePaymentFunding(conversionFundingKey(key), attempt.quoteId)
       }
       const previous = await readPaymentFunding(key)
       if (previous) {
