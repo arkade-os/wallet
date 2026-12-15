@@ -30,8 +30,6 @@ test('opens the asset library from Home and keeps minting in Advanced', async ({
   await expect(mint).not.toBeVisible()
   await enableAssets(page)
   await expect(mint).toBeVisible()
-  await navigateToAssets(page)
-  await expect(mint).not.toBeVisible()
 })
 
 test('shows a newly minted asset in the Assets library', async ({ page }) => {
@@ -153,7 +151,7 @@ test('should reissue an asset with control token', async ({ page }) => {
   await page.getByText(tr.mint.backToArkadeMint).click()
 
   // mint asset with control token
-  await navigateToMintSettings(page)
+  await navigateToAssets(page)
   await page.getByText(tr.mint.mint, { exact: true }).click()
   await page.waitForSelector(`text=${tr.mint.title}`, { state: 'visible' })
   await page.getByTestId('asset-amount').fill('500')

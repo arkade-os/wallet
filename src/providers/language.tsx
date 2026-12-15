@@ -50,7 +50,7 @@ export const SETTINGS_OPTION_KEY: Record<SettingsOptions, string> = {
   [SettingsOptions.Contacts]: 'contacts.title',
   [SettingsOptions.About]: 'settings.about',
   [SettingsOptions.Advanced]: 'settings.advanced',
-  [SettingsOptions.ArkadeMint]: 'settings.arkadeMint',
+  [SettingsOptions.Assets]: 'settings.assets',
   [SettingsOptions.Backup]: 'settings.backup',
   [SettingsOptions.BitcoinUnit]: 'settings.bitcoinUnit',
   [SettingsOptions.Contracts]: 'settings.contracts',

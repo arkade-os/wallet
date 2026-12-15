@@ -1,7 +1,8 @@
 import Decimal from 'decimal.js'
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
 import { fromAtomic, isNetwork, isRfqMarket, type OfferPlan } from '@arkade-os/solver-discovery'
-import type { OpenRfqOffer, Quote } from '@arkade-os/swap'
+import { btcOn, isBtcAsset, parseAssetId, type AssetId, type OpenRfqOffer, type Quote } from '@arkade-os/swap'
+import type { NetworkName } from '@arkade-os/sdk'
 import { useSolverQuote } from '../../../hooks/useSolverQuote'
 import {
   type ReactNode,
@@ -35,6 +36,8 @@ import { hapticLight, hapticSubtle, hapticTap } from '../../../lib/haptics'
 import { swapRouteTicker } from '../../../lib/swapDisplay'
 import { BTC_ASSET_ID, findMarket, l1ScriptForAddress, validatePlan } from '@arkade-os/swap/protocol'
 import { marketLegId, preFeeDisplayRate, swapAssetId } from '../../../lib/swapMarkets'
+import { swapRouteEdges } from '../../../lib/swapRouteMarkets'
+import { swapRouteScope } from '../../../lib/swapRouteExecution'
 import { type AssetSwapQuoteSnapshot } from '../../../lib/swapRepository'
 import { Currencies, Unit } from '../../../lib/types'
 import { OperatorContext } from '../../../providers/operator'
@@ -53,6 +56,8 @@ import { l1NetworkOf } from '../../../lib/onchainPayout'
 import { getSolverRoutingVersion, isSolverEnabled, subscribeSolverRouting } from '../../../lib/solverRouting'
 import { readOpenOfferPolicy, readOpenOffersFirst } from '../../../lib/openOfferPolicy'
 import QuoteChoices, { formatQuoteAmount } from './QuoteChoices'
+import SwapRouteReview from './SwapRouteReview'
+import useSwapRouteReview from './useSwapRouteReview'
 
 type AssetTarget = 'from' | 'to'
 type DrawerState = 'to' | 'quotes' | 'refresh-quotes' | 'review' | null
@@ -71,6 +76,8 @@ interface SwapAsset {
   icon?: string
   usdPrice?: number
   external?: boolean
+  lightningFunding?: boolean
+  receiveOnly?: boolean
   networkLabel?: string
 }
 
@@ -115,16 +122,39 @@ export default function WalletSwap() {
     allMarkets = [],
     discoveryReady,
     swapAvailable,
+    quoteSwapRoute,
   } = useContext(SwapsContext)
   const { config } = useContext(ConfigContext)
   const { fiatDecimals, fromFiatAmount, toFiat, toFiatAmount } = useContext(FiatContext)
   const { swapFromAssetId, setSwapFromAssetId } = useContext(FlowContext)
   const { goBack, navigate } = useContext(NavigationContext)
-  const { assetMetadataCache, availableAssetBalances, availableBalance, isVerifiedAsset } = useContext(WalletContext)
+  const { assetMetadataCache, availableAssetBalances, availableBalance, isVerifiedAsset, wallet } =
+    useContext(WalletContext)
   const { rows } = usePortfolioFiat()
   const prefersReduced = useReducedMotion()
   const { t } = useTranslation()
   const solverNetwork = isNetwork(operatorInfo.network) ? operatorInfo.network : undefined
+  const routeScope = solverNetwork && wallet.pubkey ? swapRouteScope(solverNetwork, wallet.pubkey) : undefined
+  const network = operatorInfo.network as NetworkName
+  const lightningId = btcOn('bolt11', network)
+  const canFundWithLightning = Boolean(
+    routeScope &&
+      typeof quoteSwapRoute === 'function' &&
+      typeof navigator.locks?.request === 'function' &&
+      swapRouteEdges(allMarkets, network).some(({ from }) => from === lightningId),
+  )
+  const lightningSource = useMemo<SwapAsset | undefined>(() => {
+    if (!canFundWithLightning) return
+    return {
+      assetId: lightningId,
+      ticker: 'sats',
+      name: t('receive.methodLightning'),
+      decimals: 0,
+      balance: 0n,
+      lightningFunding: true,
+      networkLabel: t('swap.routeExternalFunding'),
+    }
+  }, [canFundWithLightning, lightningId, t])
 
   const btcUnit = normalizeBitcoinUnit(config.unit)
   const swapAssets = useMemo<SwapAsset[]>(() => {
@@ -211,6 +241,37 @@ export default function WalletSwap() {
     toFiat,
     toFiatAmount,
   ])
+  const swapTargets = useMemo<SwapAsset[]>(() => {
+    const targets = new Map(swapAssets.map((asset) => [asset.assetId, asset]))
+    const routeReceivers = new Set(swapRouteEdges(allMarkets, network).map(({ to }) => parseAssetId(to).assetReference))
+    for (const [assetId, entry] of assetMetadataCache) {
+      const metadata = entry?.metadata
+      if (!/^[0-9a-f]{68}$/.test(assetId) || targets.has(assetId) || !metadata || !routeReceivers.has(assetId)) continue
+      if (
+        typeof metadata.name !== 'string' ||
+        !metadata.name.trim() ||
+        typeof metadata.ticker !== 'string' ||
+        !metadata.ticker.trim()
+      )
+        continue
+      if (!validAssetDecimals(metadata.decimals)) continue
+      const row = rows.find((candidate) => (candidate.sourceAsset?.assetId ?? candidate.assetId) === assetId)
+      const decimals = row?.sourceAsset?.decimals ?? row?.decimals ?? metadata.decimals
+      if (!validAssetDecimals(decimals)) continue
+      const currency = verifiedDesignatedCurrency(operatorInfo.network, assetId, isVerifiedAsset)
+      targets.set(assetId, {
+        assetId,
+        name: row?.name ?? currency ?? metadata.name.trim(),
+        ticker: row?.ticker ?? currency ?? metadata.ticker.trim(),
+        currency,
+        decimals,
+        balance: 0n,
+        icon: metadata.icon,
+        receiveOnly: true,
+      })
+    }
+    return [...targets.values()]
+  }, [allMarkets, assetMetadataCache, isVerifiedAsset, network, operatorInfo.network, rows, swapAssets])
   const initialFromAssetId = resolveInitialFromAssetId(swapAssets, swapFromAssetId)
   const openedWithPreselectedAsset = useRef(Boolean(swapFromAssetId))
   const [step, setStep] = useState<SwapStep>(swapFromAssetId && initialFromAssetId ? 'compose' : 'select-from')
@@ -249,10 +310,26 @@ export default function WalletSwap() {
   const submitting = useRef(false)
 
   const fromAsset =
+    (fromAssetId === lightningSource?.assetId ? lightningSource : undefined) ??
     swapAssets.find((asset) => asset.assetId === fromAssetId) ??
     firstPositiveBalanceAsset(swapAssets) ??
     swapAssets[0] ??
     emptySwapAsset
+  const onchainId = btcOn('bitcoin', network)
+  const onchainTargets: SwapAsset[] =
+    fromAsset.assetId === BTC_ASSET_ID
+      ? [
+          {
+            assetId: onchainId,
+            name: 'Bitcoin',
+            ticker: btcUnit === Unit.BTC ? 'BTC' : btcUnit,
+            decimals: btcUnit === Unit.BTC ? 8 : 0,
+            balance: 0n,
+            external: true,
+            networkLabel: operatorInfo.network,
+          },
+        ]
+      : []
   // shortcut: a quote already in review keeps its asset if discovery drops the market. Not offered in the pickers.
   const retainedSelection = (id: string): SwapAsset | undefined => {
     if (id === fromAsset.assetId) return
@@ -267,11 +344,16 @@ export default function WalletSwap() {
     return { assetId: id, name, ticker, decimals, balance: BigInt(spendable?.amount ?? 0) }
   }
   const toAsset = toAssetId
-    ? (swapAssets.find((asset) => asset.assetId === toAssetId && asset.assetId !== fromAsset.assetId) ??
-      retainedSelection(toAssetId))
+    ? ([...swapTargets, ...onchainTargets].find(
+        (asset) => asset.assetId === toAssetId && asset.assetId !== fromAsset.assetId,
+      ) ?? retainedSelection(toAssetId))
     : undefined
   const canSwapSides = Boolean(
-    toAsset && !toAsset.external && swapAssets.some((asset) => asset.assetId === toAsset.assetId),
+    toAsset &&
+      !toAsset.external &&
+      !toAsset.receiveOnly &&
+      !fromAsset.lightningFunding &&
+      swapAssets.some((asset) => asset.assetId === toAsset.assetId),
   )
   const destinationValid = useMemo(() => {
     if (!toAsset?.external) return true
@@ -294,7 +376,7 @@ export default function WalletSwap() {
   }, [currencyConversionUseful, selectedAmountMode])
 
   const pair = toAsset ? findMarket(markets, fromAsset.assetId, toAsset.assetId) : undefined
-  const previewTargetId = toAsset?.external ? undefined : toAsset?.assetId
+  const previewTargetId = toAsset?.external || fromAsset.lightningFunding ? undefined : toAsset?.assetId
   const quoteMarkets = useMemo(() => {
     if (!previewTargetId) return []
     const precisionFor = (assetId: string) => {
@@ -349,6 +431,7 @@ export default function WalletSwap() {
     ? validatePlan(currentPlan, assetBalanceAtomic(fromAsset), operatorInfo.dust)
     : undefined
   const inputKey = `${operatorInfo.network}:${fromAsset.assetId}:${fromAsset.decimals}:${toAsset?.assetId}:${toAsset?.decimals}:${amountAtomic}:${destination}`
+  const route = useSwapRouteReview(routeScope, inputKey)
   const chosen = selectedOffer?.inputKey === inputKey ? selectedOffer : undefined
   const firmHere = firmQuotes[inputKey]
   const selected: { quote: Quote; offer?: OpenRfqOffer; plan?: OfferPlan; destination?: string } | undefined =
@@ -371,7 +454,7 @@ export default function WalletSwap() {
     const timer = window.setInterval(() => setQuoteClock(Math.floor(Date.now() / 1000)), 1000)
     return () => window.clearInterval(timer)
   }, [selected])
-  const exceedsBalance = amountAtomic > assetBalanceAtomic(fromAsset)
+  const exceedsBalance = !fromAsset.lightningFunding && amountAtomic > assetBalanceAtomic(fromAsset)
   // a partial asset deposit leaves asset change, and that change needs a second
   // dust carrier; without one the SDK fails with a bare "Insufficient funds"
   const lacksChangeCarrier =
@@ -438,6 +521,15 @@ export default function WalletSwap() {
   const canViewQuotes = Boolean(
     toAsset && amountAtomic > 0n && !exceedsBalance && !lacksChangeCarrier && destinationValid,
   )
+  const routeRequest =
+    route.supported && toAsset && !toAsset.external && canViewQuotes
+      ? {
+          from: swapAssetId(network, fromAsset.assetId),
+          to: swapAssetId(network, toAsset.assetId),
+          amount: amountAtomic,
+          amountOn: 'give' as const,
+        }
+      : undefined
   const reviewNeedsQuotes =
     !awaitingFirm &&
     Boolean(chosen?.lost || (selectedExpired && selected?.offer) || ((!selected || selectedExpired) && !canContinue))
@@ -459,6 +551,15 @@ export default function WalletSwap() {
       : toAsset?.assetId === BTC_ASSET_ID
         ? fromAsset.assetId
         : undefined
+  const allowDirectOpenOffers =
+    openOfferPolicy !== 'off' &&
+    (!route.supported ||
+      Boolean(
+        pairedAssetId ||
+          toAsset?.external ||
+          (fromAsset.lightningFunding && toAsset?.assetId === BTC_ASSET_ID) ||
+          hasSavedSolver,
+      ))
   const openOffersFirst = Boolean(
     solverNetwork &&
       toAsset &&
@@ -475,7 +576,8 @@ export default function WalletSwap() {
       ),
   )
   const searchOpenByDefault = Boolean(
-    openOfferPolicy === 'when-needed' &&
+    allowDirectOpenOffers &&
+      openOfferPolicy === 'when-needed' &&
       canViewQuotes &&
       (openOffersFirst || (discoveryReady && (!hasSavedSolver || (currentPlan && solvable === false)))),
   )
@@ -509,14 +611,18 @@ export default function WalletSwap() {
   const stageTransition = prefersReduced ? { duration: 0 } : { duration: 0.28, ease: EASE_IN_OUT_QUINT_TUPLE }
 
   const isVerifiedPickerAsset = (asset: SwapAsset) =>
-    asset.assetId === BTC_ASSET_ID || asset.external === true || isVerifiedAsset(asset.assetId)
+    asset.assetId === BTC_ASSET_ID ||
+    asset.external === true ||
+    asset.lightningFunding === true ||
+    isVerifiedAsset(asset.assetId)
 
   useEffect(() => {
     if (swapAssets.length === 0) return
-    const currentAssetStillAvailable = swapAssets.some((asset) => asset.assetId === fromAssetId)
+    const currentAssetStillAvailable =
+      fromAssetId === lightningSource?.assetId || swapAssets.some((asset) => asset.assetId === fromAssetId)
     if (currentAssetStillAvailable) return
     setFromAssetId(resolveInitialFromAssetId(swapAssets, swapFromAssetId) ?? swapAssets[0]?.assetId ?? 'btc')
-  }, [fromAssetId, swapAssets, swapFromAssetId])
+  }, [fromAssetId, lightningSource?.assetId, swapAssets, swapFromAssetId])
 
   const focusFromAsset = useCallback((assetId: string) => {
     setFromAssetId(assetId)
@@ -797,7 +903,25 @@ export default function WalletSwap() {
     }
   }
 
-  const receiveAssets = swapAssets.filter((asset) => asset.assetId !== fromAsset.assetId)
+  const receiveAssets = [...swapTargets.filter((asset) => asset.assetId !== fromAsset.assetId), ...onchainTargets]
+  const chooseRoute = () => {
+    if (!routeRequest || route.activeId) return
+    setDrawer(null)
+    route.quote(routeRequest)
+  }
+  const canChooseRoute = Boolean(
+    routeRequest &&
+      !route.activeId &&
+      !awaitingFirm &&
+      (!hasSavedSolver || firmError || (!canContinue && (status === 'success' || status === 'error'))),
+  )
+  const routeAssetLabel = (id: AssetId) => {
+    if (id === lightningId) return { name: t('receive.methodLightning'), ticker: t('common.sats'), decimals: 0 }
+    if (isBtcAsset(id)) return { name: t('send.bitcoin'), ticker: t('common.sats'), decimals: 0 }
+    const assetId = parseAssetId(id).assetReference
+    const asset = swapTargets.find((item) => item.assetId === assetId) ?? { ticker: assetId, decimals: 0 }
+    return { ...asset, unverified: !isVerifiedAsset(assetId), assetId }
+  }
 
   return (
     <>
@@ -805,6 +929,7 @@ export default function WalletSwap() {
       <Content className='asset-swap-content'>
         <Padded>
           <div className='asset-swap-lab'>
+            {route.activeId ? <Button label={t('swap.routeResume')} secondary onClick={route.resume} /> : null}
             <AnimatePresence mode='wait' initial={false}>
               {step === 'select-from' ? (
                 <motion.section
@@ -818,7 +943,7 @@ export default function WalletSwap() {
                   {swapAvailable ? (
                     <SwapAssetList
                       title={t('swap.chooseAssetToSwap')}
-                      assets={swapAssets}
+                      assets={lightningSource ? [...swapAssets, lightningSource] : swapAssets}
                       isVerified={isVerifiedPickerAsset}
                       onSelect={selectFromAsset}
                     />
@@ -915,8 +1040,11 @@ export default function WalletSwap() {
           destination={toAsset.external ? destination.trim() : undefined}
           automaticAmount={canContinue ? currentPlan?.receive.atomic : undefined}
           autoSearch={drawer === 'quotes' && searchOpenByDefault}
-          allowOpenOffers={openOfferPolicy !== 'off'}
+          allowOpenOffers={allowDirectOpenOffers}
           allowSmartRouting={!toAsset.external}
+          alternateRoutes={
+            canChooseRoute ? <Button label={t('swap.routeFind')} secondary onClick={chooseRoute} /> : undefined
+          }
           onOpenChange={(open) => {
             if (!open) setDrawer(null)
           }}
@@ -979,12 +1107,22 @@ export default function WalletSwap() {
         onViewQuotes={
           reviewNeedsQuotes && canViewQuotes && !confirming ? () => openDrawer('refresh-quotes') : undefined
         }
+        onAlternateRoute={canChooseRoute && firmError ? chooseRoute : undefined}
         onOpenChange={(open) => {
           // keep the drawer up while the swap is being created so a late
           // failure still has a surface to report on
           if (!open && !confirming) setDrawer(null)
         }}
         onConfirm={confirmSwap}
+      />
+      <SwapRouteReview
+        review={route}
+        assetLabel={routeAssetLabel}
+        canStart={Boolean(routeRequest && !fundsShort && !route.activeId)}
+        onActivity={() => {
+          route.close()
+          navigate(Pages.Activity)
+        }}
       />
       <SwapSuccessOverlay quote={successQuote} onDone={handleSuccessDone} />
     </>
@@ -1143,36 +1281,44 @@ function SwapComposer({
           <TokenAvatar asset={fromAsset} size={36} />
           <div className='swap-input-card__asset-copy'>
             <span>{fromAsset.name}</span>
-            <div className='swap-input-card__balance-slot' aria-live='polite'>
-              <AnimatePresence mode='wait' initial={false}>
-                {balanceValidation === 'Insufficient balance' ? (
-                  <motion.button
-                    key='max'
-                    type='button'
-                    className='swap-input-card__balance swap-input-card__balance--max'
-                    onClick={onUseMaxBalance}
-                    aria-label={t('swap.useMaximum', { balance: formatAssetBalance(fromAsset) })}
-                    {...secondaryMotion}
-                  >
-                    {t('swap.max')} {formatAssetBalance(fromAsset)}
-                  </motion.button>
-                ) : balanceValidation ? (
-                  <motion.span key={balanceValidation} className='swap-input-card__balance-error' {...secondaryMotion}>
-                    {swapValidationText(balanceValidation, t)}
-                  </motion.span>
-                ) : (
-                  <motion.button
-                    key='balance'
-                    type='button'
-                    className='swap-input-card__balance'
-                    onClick={onUseMaxBalance}
-                    {...secondaryMotion}
-                  >
-                    {formatAssetBalance(fromAsset)}
-                  </motion.button>
-                )}
-              </AnimatePresence>
-            </div>
+            {fromAsset.lightningFunding ? (
+              <span className='swap-input-card__balance'>{fromAsset.networkLabel}</span>
+            ) : (
+              <div className='swap-input-card__balance-slot' aria-live='polite'>
+                <AnimatePresence mode='wait' initial={false}>
+                  {balanceValidation === 'Insufficient balance' ? (
+                    <motion.button
+                      key='max'
+                      type='button'
+                      className='swap-input-card__balance swap-input-card__balance--max'
+                      onClick={onUseMaxBalance}
+                      aria-label={t('swap.useMaximum', { balance: formatAssetBalance(fromAsset) })}
+                      {...secondaryMotion}
+                    >
+                      {t('swap.max')} {formatAssetBalance(fromAsset)}
+                    </motion.button>
+                  ) : balanceValidation ? (
+                    <motion.span
+                      key={balanceValidation}
+                      className='swap-input-card__balance-error'
+                      {...secondaryMotion}
+                    >
+                      {swapValidationText(balanceValidation, t)}
+                    </motion.span>
+                  ) : (
+                    <motion.button
+                      key='balance'
+                      type='button'
+                      className='swap-input-card__balance'
+                      onClick={onUseMaxBalance}
+                      {...secondaryMotion}
+                    >
+                      {formatAssetBalance(fromAsset)}
+                    </motion.button>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
           </div>
         </div>
         <div className='swap-amount-stack'>
@@ -1417,7 +1563,7 @@ function SwapAssetRow({ asset, active, onClick }: { asset: SwapAsset; active?: b
     <button
       type='button'
       className={active ? 'swap-token-row swap-token-row--active' : 'swap-token-row'}
-      data-testid={`swap-asset-row-${asset.ticker.toLowerCase()}`}
+      data-testid={asset.lightningFunding ? 'swap-asset-row-lightning' : `swap-asset-row-${asset.ticker.toLowerCase()}`}
       onClick={onClick}
     >
       <TokenAvatar asset={asset} size={40} />
@@ -1574,6 +1720,7 @@ function ReviewDrawer({
   quoteLoading,
   expiresIn,
   onViewQuotes,
+  onAlternateRoute,
   onOpenChange,
   onConfirm,
 }: {
@@ -1590,6 +1737,7 @@ function ReviewDrawer({
   quoteLoading: boolean
   expiresIn?: number
   onViewQuotes?: () => void
+  onAlternateRoute?: () => void
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
 }) {
@@ -1652,6 +1800,9 @@ function ReviewDrawer({
             loading={confirming}
             onClick={onViewQuotes ?? onConfirm}
           />
+          {onAlternateRoute ? (
+            <Button label={t('swap.routeFind')} secondary disabled={confirming} onClick={onAlternateRoute} />
+          ) : null}
         </div>
       </DrawerContent>
     </Drawer>
