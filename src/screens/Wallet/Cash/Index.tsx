@@ -13,19 +13,25 @@ import { NavigationContext, Pages } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
 import { CashContext } from '../../../providers/cash'
 import { cashStatusLabel } from '../../../lib/arkadeCashTransfer'
+import { useTranslation } from '@/providers/language'
 
 export default function Cash() {
   const { cashRecords = [], refreshCash } = useContext(WalletContext)
   const { navigate } = useContext(NavigationContext)
   const { setVoucher } = useContext(CashContext)
+
   const [view, setView] = useState<'issued' | 'claimed'>('issued')
+
+  const { t } = useTranslation()
+
   useEffect(() => {
     void refreshCash?.()
   }, [])
+
   const records = cashRecords.filter((record) => record.action === view)
   return (
     <>
-      <Header text='Arkade Cash' back />
+      <Header text={t('cash.arkadeCash')} back />
       <Content>
         <Padded>
           <FlexCol gap='1rem'>
@@ -33,7 +39,7 @@ export default function Cash() {
               options={['issued', 'claimed']}
               selected={view}
               onChange={(value) => setView(value as 'issued' | 'claimed')}
-              getLabel={(value) => (value === 'issued' ? 'Issued' : 'Claimed')}
+              getLabel={(value) => (value === 'issued' ? t('cash.issued') : t('cash.claimed'))}
             />
             {records.map((record) => (
               <button
@@ -59,7 +65,7 @@ export default function Cash() {
               <FlexCol centered gap='0.75rem'>
                 <CashIcon />
                 <TextSecondary centered>
-                  {view === 'issued' ? 'No issued vouchers yet.' : 'No claimed vouchers yet.'}
+                  {view === 'issued' ? t('cash.noVouchersYet') : t('cash.noClaimedVouchersYet')}
                 </TextSecondary>
               </FlexCol>
             )}
@@ -67,8 +73,8 @@ export default function Cash() {
         </Padded>
       </Content>
       <ButtonsOnBottom>
-        <Button label='Issue voucher' onClick={() => navigate(Pages.CashIssue)} />
-        <Button secondary label='Claim voucher' onClick={() => navigate(Pages.CashClaim)} />
+        <Button label={t('cash.issueVoucher')} onClick={() => navigate(Pages.CashIssue)} />
+        <Button secondary label={t('cash.claimVoucher')} onClick={() => navigate(Pages.CashClaim)} />
       </ButtonsOnBottom>
     </>
   )

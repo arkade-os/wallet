@@ -1,4 +1,5 @@
 import { useContext, useState } from 'react'
+import { useTranslation } from '@/providers/language'
 import Header from '../../../components/Header'
 import Content from '../../../components/Content'
 import Padded from '../../../components/Padded'
@@ -24,9 +25,13 @@ export default function IssueCash() {
   const { config } = useContext(ConfigContext)
   const { useFiat } = useContext(ConfigContext)
   const { fromFiat } = useContext(FiatContext)
+
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const { t } = useTranslation()
+
   const amount = Number(value)
   const sats = useFiat ? fromFiat(amount) : config.unit === Unit.BTC ? toSatoshis(amount) : Math.floor(amount)
   const issue = async () => {
@@ -47,21 +52,22 @@ export default function IssueCash() {
   }
   return (
     <>
-      <Header text='Issue Cash' back={() => navigate(Pages.Cash)} />
+      <Header text={t('cash.issueVoucher')} back={() => navigate(Pages.Cash)} />
       <Content>
         <Padded>
           <FlexCol gap='1.5rem'>
-            <WarningBox
-              green
-              text='A voucher is a claimable secret. Share only with the intended recipient; anyone who gets it can claim it once.'
-            />
-            <InputAmount focus label='Amount' value={value} onChange={setValue} onEnter={issue} />
+            <WarningBox green text={t('cash.issueWarning')} />
+            <InputAmount focus label={t('common.amount')} value={value} onChange={setValue} onEnter={issue} />
             <ErrorMessage error={!!error} text={error} />
           </FlexCol>
         </Padded>
       </Content>
       <ButtonsOnBottom>
-        <Button label={busy ? 'Issuing…' : 'Issue voucher'} disabled={!Number(value) || busy} onClick={issue} />
+        <Button
+          label={busy ? t('cash.issuing') : t('cash.issueVoucher')}
+          disabled={!Number(value) || busy}
+          onClick={issue}
+        />
       </ButtonsOnBottom>
     </>
   )

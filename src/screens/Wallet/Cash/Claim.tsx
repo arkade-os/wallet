@@ -14,25 +14,26 @@ import { CashContext } from '../../../providers/cash'
 import { decodeCashInput } from '../../../lib/arkadeCash'
 import { readCashFromNfc, nfcSupported } from '../../../lib/arkadeCashNfc'
 import { extractError } from '../../../lib/error'
+import { useTranslation } from '@/providers/language'
 
 /** What a pasted code looks like once the scheme/link wrapper is stripped. */
 const looksLikeVoucher = (value: string) => /^(?:web\+arkade:\/\/)?t?arkadecash1/i.test(value.trim())
 
 export default function ClaimCash() {
   const { claimCash } = useContext(WalletContext)
-  const { setVoucher, pendingToken } = useContext(CashContext)
   const { navigate } = useContext(NavigationContext)
+  const { setVoucher, pendingToken } = useContext(CashContext)
+
   const [token, setToken] = useState(pendingToken.current ?? '')
-  const [error, setError] = useState('')
   const [scanning, setScanning] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const { t } = useTranslation()
 
   // Nudge on a wrong prefix while typing, without nagging about an empty field.
   const typed = token.trim()
-  const inputError = useMemo(
-    () => (!typed || looksLikeVoucher(typed) ? '' : 'This does not look like a voucher code'),
-    [typed],
-  )
+  const inputError = useMemo(() => (!typed || looksLikeVoucher(typed) ? '' : t('cash.wrongFormat')), [typed])
   const canClaim = Boolean(typed) && !inputError && !busy
 
   const finish = async (value: string) => {
@@ -41,7 +42,7 @@ export default function ClaimCash() {
     setError('')
     try {
       const record = decodeCashInput(value).toString()
-      if (!claimCash) throw new Error('Unlock the wallet first')
+      if (!claimCash) throw new Error(t('cash.unlockWallet'))
       const result = await claimCash(record)
       pendingToken.current = undefined
       setVoucher(result.record.id)
@@ -56,7 +57,7 @@ export default function ClaimCash() {
   if (scanning)
     return (
       <Scanner
-        label='Cash voucher'
+        label={t('cash.voucher')}
         close={() => setScanning(false)}
         onData={(value) => {
           setScanning(false)
@@ -68,28 +69,26 @@ export default function ClaimCash() {
 
   return (
     <>
-      <Header text='Claim voucher' back={() => navigate(Pages.Cash)} />
+      <Header text={t('cash.claimVoucher')} back={() => navigate(Pages.Cash)} />
       <Content>
         <Padded>
           <FlexCol gap='1.25rem'>
             <InputAddress
               name='voucher-code'
-              label='Voucher code'
-              placeholder='Paste a voucher code'
+              label={t('cash.voucherCode')}
+              placeholder={t('cash.pasteVoucherCode')}
               error={inputError}
               value={token}
               onChange={setToken}
               onEnter={() => canClaim && finish(token)}
               openScan={() => setScanning(true)}
             />
-            <p className='voucher-hint'>
-              Scan or paste the code you were sent. It can be claimed once, so check the amount before you continue.
-            </p>
+            <p className='voucher-hint'>{t('cash.hints.scan')}</p>
             <ErrorMessage error={!!error} text={error} />
             {nfcSupported() && (
               <Button
                 secondary
-                label='Read NFC tag'
+                label={t('cash.nfcRead')}
                 disabled={busy}
                 onClick={async () => {
                   setError('')
@@ -107,7 +106,7 @@ export default function ClaimCash() {
         </Padded>
       </Content>
       <ButtonsOnBottom>
-        <Button label='Claim voucher' disabled={!canClaim} loading={busy} onClick={() => finish(token)} />
+        <Button label={t('cash.claimVoucher')} disabled={!canClaim} loading={busy} onClick={() => finish(token)} />
       </ButtonsOnBottom>
     </>
   )

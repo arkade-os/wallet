@@ -1,4 +1,8 @@
 import { ArkadeCash, type ArkadeCashRecord } from '@arkade-os/sdk'
+import { translate } from './i18n'
+import { getActiveLanguage } from './language'
+
+const t = (key: string, params?: Record<string, string | number>): string => translate(getActiveLanguage(), key, params)
 
 export interface CashRecord extends ArkadeCashRecord {
   amount: number
@@ -15,7 +19,7 @@ export interface CashRecordStore {
 
 export const parseCashToken = (value: string): string => {
   const token = value.trim().replace(/^web\+arkade:\/\//i, '')
-  if (!token) throw new Error('Not an Arkade Cash token')
+  if (!token) throw new Error(t('cash.errors.notArkadeCashToken'))
   return ArkadeCash.fromString(token).toString()
 }
 
@@ -40,13 +44,13 @@ export const mergeCash = (left: CashRecord[], right: CashRecord[]) => {
 }
 
 export const cashStatusLabel = (status: string | undefined, action: 'issued' | 'claimed') => {
-  if (status === 'available') return action === 'issued' ? 'Unclaimed' : 'Available'
-  if (status === 'recovering') return 'Recovery in progress'
-  if (status === 'unissued') return 'Checking funding'
-  if (status === 'claimed') return 'Claimed'
-  if (status === 'sweep-pending') return 'Claim settling'
-  if (status === 'expired') return 'Expired'
-  if (status === 'exitable') return 'Unclaimed'
-  if (status === 'exited') return 'Exited'
-  return 'Checking status'
+  if (status === 'available') return action === 'issued' ? t('cash.unclaimed') : t('cash.available')
+  if (status === 'recovering') return t('cash.recovering')
+  if (status === 'unissued') return t('cash.checkingFunding')
+  if (status === 'claimed') return t('cash.claimed')
+  if (status === 'sweep-pending') return t('cash.claimSettling')
+  if (status === 'expired') return t('cash.expired')
+  if (status === 'exitable') return t('cash.unclaimed')
+  if (status === 'exited') return t('cash.exited')
+  return t('cash.checkingStatus')
 }

@@ -19,6 +19,7 @@ import { useCopyToClipboard } from '../../../hooks/useCopyToClipboard'
 import { consoleError } from '../../../lib/logs'
 import { extractError } from '../../../lib/error'
 import { prettyLongText } from '../../../lib/format'
+import { useTranslation } from '@/providers/language'
 
 const STATUS_REFRESH_MS = 12_000
 const SHAREABLE_STATUSES = new Set(['available', 'unissued', 'exitable'])
@@ -32,31 +33,32 @@ const pillTone = (status?: string) => {
   return 'live'
 }
 
-const stateCopy = (action: 'issued' | 'claimed', status: string | undefined) => {
-  if (status === 'claimed') {
-    return action === 'claimed'
-      ? 'This voucher was claimed into this wallet.'
-      : 'This voucher has been claimed and can no longer be shared.'
-  }
-  if (status === 'recovering') return 'Recovery is in progress. The funds arrive here when it settles.'
-  if (status === 'sweep-pending') return 'The claim is settling. Keep this page open while it completes.'
-  if (status === 'expired') return 'This voucher is past its active window. Reclaim it to move the funds back.'
-  if (status === 'exitable') return 'This voucher is live and can be claimed or reclaimed.'
-  if (status === 'exited') return 'This voucher was exited onchain and cannot be shared or claimed offchain.'
-  return ''
-}
-
 export default function CashDetail() {
   const { voucher: record, pendingToken, clearVoucher, setVoucher } = useContext(CashContext)
   const { refreshCash, cashRecords, claimCash } = useContext(WalletContext)
   const { navigate } = useContext(NavigationContext)
+
+  const [refreshing, setRefreshing] = useState(false)
+  const [claiming, setClaiming] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+
+  const { t } = useTranslation()
   const copy = useCopyToClipboard()
   const refreshCashRef = useRef(refreshCash)
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>()
-  const [error, setError] = useState('')
-  const [copied, setCopied] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
-  const [claiming, setClaiming] = useState(false)
+
+  const stateCopy = (action: 'issued' | 'claimed', status: string | undefined) => {
+    if (status === 'claimed') {
+      return action === 'claimed' ? t('cash.status.claimedIntoThisWallet') : t('cash.status.claimedBySomeoneElse')
+    }
+    if (status === 'recovering') return t('cash.status.recovering')
+    if (status === 'sweep-pending') return t('cash.status.sweepPending')
+    if (status === 'expired') return t('cash.status.expired')
+    if (status === 'exitable') return t('cash.status.exitable')
+    if (status === 'exited') return t('cash.status.exited')
+    return ''
+  }
 
   refreshCashRef.current = refreshCash
 
@@ -85,7 +87,7 @@ export default function CashDetail() {
       try {
         await refreshCashRef.current?.()
       } catch (err) {
-        consoleError(err, 'Failed to refresh voucher status')
+        consoleError(err, t('cash.errors.failedToRefreshVoucherStatus'))
       } finally {
         running = false
       }
@@ -136,7 +138,7 @@ export default function CashDetail() {
     if (!record?.token) return
     setError('')
     try {
-      const data = { text: record.token, title: 'Arkade Cash voucher' }
+      const data = { text: record.token, title: t('cash.arkadeCashVoucher') }
       if (!canBrowserShareData(data)) {
         await onCopy()
         return
@@ -162,7 +164,7 @@ export default function CashDetail() {
     setError('')
     setClaiming(true)
     try {
-      if (!claimCash) throw new Error('Unlock the wallet first')
+      if (!claimCash) throw new Error(t('cash.unlockWallet'))
       const result = await claimCash(record.token)
       setVoucher(result.record.id)
     } catch (err) {
@@ -178,7 +180,7 @@ export default function CashDetail() {
         <Header text='Cash voucher' back={() => navigate(Pages.Cash)} />
         <Content noRefresh>
           <Padded>
-            <TextSecondary>Loading voucher…</TextSecondary>
+            <TextSecondary>{t('cash.loadingVoucher')}</TextSecondary>
           </Padded>
         </Content>
       </>
@@ -187,21 +189,22 @@ export default function CashDetail() {
   if (!record)
     return (
       <>
-        <Header text='Cash voucher' back={() => navigate(Pages.Cash)} />
+        <Header text={t('cash.arkadeCashVoucher')} back={() => navigate(Pages.Cash)} />
         <Content noRefresh>
           <Padded>
-            <TextSecondary>Voucher not found</TextSecondary>
+            <TextSecondary>{t('cash.voucherNotFound')}</TextSecondary>
           </Padded>
         </Content>
       </>
     )
 
-  const claimLabel = status === 'recovering' || status === 'sweep-pending' ? 'Resume claim' : 'Claim to this wallet'
+  const claimLabel =
+    status === 'recovering' || status === 'sweep-pending' ? t('cash.resumeClaim') : t('cash.claimToThisWallet')
   const showState = !canShare
 
   return (
     <>
-      <Header text='Cash voucher' back={() => navigate(Pages.Cash)} />
+      <Header text={t('cash.arkadeCashVoucher')} back={() => navigate(Pages.Cash)} />
       <Content onRefresh={onRefresh}>
         <Padded>
           <FlexCol gap='1.25rem'>
@@ -211,7 +214,7 @@ export default function CashDetail() {
                 <span className={`voucher-pill voucher-pill--${pillTone(status)}`}>
                   {cashStatusLabel(status, record.action)}
                 </span>
-                <span>{record.action === 'issued' ? 'You issued this' : 'You claimed this'}</span>
+                <span>{record.action === 'issued' ? t('cash.youIssuedThis') : t('cash.youClaimedThis')}</span>
                 <button
                   type='button'
                   className='voucher-refresh'
@@ -238,20 +241,20 @@ export default function CashDetail() {
                   <Button
                     secondary
                     icon={<Copy size={16} />}
-                    label={copied ? 'Copied' : 'Copy code'}
+                    label={copied ? t('common.copied') : t('common.copy')}
                     onClick={onCopy}
                   />
-                  <Button secondary icon={<Share2 size={16} />} label='Share' onClick={onShare} />
+                  <Button secondary icon={<Share2 size={16} />} label={t('common.share')} onClick={onShare} />
                   {nfcSupported() && (
-                    <Button secondary icon={<Nfc size={16} />} label='Write NFC tag' onClick={onWriteNfc} />
+                    <Button secondary icon={<Nfc size={16} />} label={t('cash.nfcWrite')} onClick={onWriteNfc} />
                   )}
                 </div>
                 <p className='voucher-hint'>
                   {status === 'exitable'
-                    ? 'The voucher is ready to reclaim, but the code can still be shared.'
+                    ? t('cash.hints.readyToClaim')
                     : status === 'unissued'
-                      ? 'Funding is still being confirmed. The code becomes claimable once the voucher is funded.'
-                      : 'Anyone who has this code can claim it. Showing it in public is like handing it over.'}
+                      ? t('cash.hints.fundingPending')
+                      : t('cash.hints.shareWarning')}
                 </p>
               </>
             ) : null}
@@ -272,19 +275,21 @@ export default function CashDetail() {
 
             <dl className='voucher-meta'>
               <div className='voucher-meta-row'>
-                <dt>Voucher ID</dt>
+                <dt>{t('cash.voucherID')}</dt>
                 <dd className='mono'>{prettyLongText(record.id, 8)}</dd>
               </div>
               <div className='voucher-meta-row'>
-                <dt>Issued</dt>
+                <dt>{t('cash.issued')}</dt>
                 <dd>{new Date(record.createdAt * 1000).toLocaleString()}</dd>
               </div>
               <div className='voucher-meta-row'>
-                <dt>Funding</dt>
-                <dd className='mono'>{record.issues.length ? prettyLongText(record.issues[0].txid, 10) : 'Pending'}</dd>
+                <dt>{t('cash.funding')}</dt>
+                <dd className='mono'>
+                  {record.issues.length ? prettyLongText(record.issues[0].txid, 10) : t('common.loading')}
+                </dd>
               </div>
               <div className='voucher-meta-row'>
-                <dt>Claim</dt>
+                <dt>{t('cash.claim')}</dt>
                 <dd className='mono'>{record.claims.length ? prettyLongText(record.claims[0].txid, 10) : '—'}</dd>
               </div>
             </dl>
