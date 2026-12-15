@@ -233,7 +233,7 @@ const readSwapRecordAssets = async (): Promise<string[]> => {
 }
 
 export const WalletProvider = ({ children }: { children: ReactNode }) => {
-  const { operatorInfo } = useContext(OperatorContext)
+  const { operatorInfo, setOperatorWallet } = useContext(OperatorContext)
   const { isRegistered } = useContext(AssetsContext)
   const { initialiseNostrBackup } = useContext(BackupContext)
   const { config, updateConfig } = useContext(ConfigContext)
@@ -945,6 +945,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       }
 
       setSvcWallet(svcWallet)
+      setOperatorWallet?.(svcWallet, operatorUrl)
       setVtxoManager(vtxoMgr)
       setInitialized(walletInitialized)
       setSyncing(true)
@@ -1353,6 +1354,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     lnurlResyncRef.current?.cancel()
     removeServiceWorkerMessageHandler()
     await svcWallet.clear()
+    setOperatorWallet?.(undefined)
     openedThisSession.current = false
     setAuthState('locked')
     setInitialized(false)
@@ -1391,6 +1393,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     await svcWallet.clear()
     await svcWallet.walletRepository.clear()
     await svcWallet.contractRepository.clear()
+    setOperatorWallet?.(undefined)
     openedThisSession.current = false
     setDataReady(false)
     setBooting(false)

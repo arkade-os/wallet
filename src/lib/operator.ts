@@ -240,29 +240,47 @@ export const collaborativeExitWithFees = async (
   }
 }
 
-export const getOperatorInfo = async (url: string): Promise<OperatorInfo> => {
+type OperatorInfoSource = Pick<ServiceWorkerWallet, 'getOperatorInfo'>
+
+export const getOperatorInfo = async (url: string, source?: OperatorInfoSource): Promise<OperatorInfo> => {
   let fullUrl = url
   if (url.startsWith('localhost') || url.startsWith('127.0.0.1')) fullUrl = 'http://' + url
   else if (!url.startsWith('http')) fullUrl = 'https://' + url
-  const provider = new RestOperatorProvider(fullUrl)
   try {
-    const infos = await provider.getInfo()
+    const infos = source
+      ? await source.getOperatorInfo({ requireLive: true })
+      : await new RestOperatorProvider(fullUrl).getInfo()
     getNetwork(infos.network as NetworkName)
     toXOnlySignerHex(infos.signerPubkey)
     return { ...infos, unreachable: false, url }
   } catch (err) {
     consoleError(err, 'error getting operator info')
+    const providerError = err instanceof Error && err.cause ? err.cause : err
     // A too-old client is rejected with a structured BUILD_VERSION_TOO_OLD error
     // (handleError in the SDK surfaces it as a typed ArkError). Surface it as an
     // actionable "update your wallet" state instead of a generic unreachable.
-    if (err instanceof ArkError && err.name === BUILD_VERSION_TOO_OLD) {
+    if (
+      (providerError instanceof ArkError ||
+        (providerError instanceof Error && providerError.name === BUILD_VERSION_TOO_OLD)) &&
+      providerError.name === BUILD_VERSION_TOO_OLD
+    ) {
       // Prefer structured metadata; fall back to the ">= X" in the message,
       // since arkd's guard error reaches us without populated metadata.
       const minBuildVersion =
-        err.metadata?.min_version ?? err.metadata?.minVersion ?? err.message.match(/>=\s*v?([\d.]+)/)?.[1]
+        (providerError instanceof ArkError ? providerError.metadata?.min_version : undefined) ??
+        (providerError instanceof ArkError ? providerError.metadata?.minVersion : undefined) ??
+        providerError.message.match(/>=\s*v?([\d.]+)/)?.[1]
       return { ...emptyOperatorInfo, unreachable: true, outdated: true, minBuildVersion, url }
     }
-    return { ...emptyOperatorInfo, unreachable: true, retryable: isRetryableProviderError(err), url }
+    const retryableName =
+      providerError instanceof Error &&
+      (providerError.name === 'ProviderUnavailableError' || providerError.name === 'FetchError')
+    return {
+      ...emptyOperatorInfo,
+      unreachable: true,
+      retryable: isRetryableProviderError(providerError) || retryableName,
+      url,
+    }
   }
 }
 

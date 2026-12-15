@@ -1,6 +1,6 @@
 import { ReactNode, createContext, useContext, useEffect, useState } from 'react'
 import { readWalletFromStorage } from '../lib/storage'
-import { OperatorInfo as SdkOperatorInfo, ScheduledSession } from '@arkade-os/sdk'
+import { OperatorInfo as SdkOperatorInfo, ScheduledSession, type ServiceWorkerWallet } from '@arkade-os/sdk'
 import { emptyOperatorInfo, getOperatorInfo } from '../lib/operator'
 import { ConfigContext } from './config'
 
@@ -20,6 +20,7 @@ interface OperatorContextProps {
   calcBestMarketHour: (nextRollOver: number) => ScheduledSession | undefined
   calcNextMarketHour: (nextRollOver: number) => ScheduledSession | undefined
   setOperatorInfo: (info: OperatorInfo) => void
+  setOperatorWallet?: (wallet: ServiceWorkerWallet | undefined, url?: string) => void
 }
 
 export const OperatorContext = createContext<OperatorContextProps>({
@@ -33,6 +34,10 @@ export const OperatorProvider = ({ children }: { children: ReactNode }) => {
   const { config, configLoaded } = useContext(ConfigContext)
 
   const [operatorInfo, setOperatorInfo] = useState(emptyOperatorInfo)
+  const [operatorWallet, setOperatorWallet] = useState<{ wallet: ServiceWorkerWallet; url: string }>()
+  const updateOperatorWallet = (wallet: ServiceWorkerWallet | undefined, url?: string) => {
+    setOperatorWallet(wallet && url ? { wallet, url } : undefined)
+  }
 
   useEffect(() => {
     if (!config.operatorUrl || !configLoaded) return
@@ -44,7 +49,8 @@ export const OperatorProvider = ({ children }: { children: ReactNode }) => {
       if (checking) return
       checking = true
       clearTimeout(timer)
-      const info = await getOperatorInfo(url).catch(() => ({ ...emptyOperatorInfo, unreachable: true, url }))
+      const source = operatorWallet?.url === url ? operatorWallet.wallet : undefined
+      const info = await getOperatorInfo(url, source).catch(() => ({ ...emptyOperatorInfo, unreachable: true, url }))
       if (cancelled) return
       checking = false
       const wallet = readWalletFromStorage()
@@ -58,7 +64,7 @@ export const OperatorProvider = ({ children }: { children: ReactNode }) => {
       })
       timer = setTimeout(check, info.unreachable ? 10_000 : 60_000)
     }
-    setOperatorInfo(emptyOperatorInfo)
+    setOperatorInfo((previous) => (previous.url === url ? previous : emptyOperatorInfo))
     void check()
     window.addEventListener('online', check)
     return () => {
@@ -66,7 +72,7 @@ export const OperatorProvider = ({ children }: { children: ReactNode }) => {
       clearTimeout(timer)
       window.removeEventListener('online', check)
     }
-  }, [config.operatorUrl, configLoaded])
+  }, [config.operatorUrl, configLoaded, operatorWallet])
 
   /**
    * Calculates the best market hour that fits within the given expiration time.
@@ -117,6 +123,7 @@ export const OperatorProvider = ({ children }: { children: ReactNode }) => {
         calcBestMarketHour,
         calcNextMarketHour,
         setOperatorInfo,
+        setOperatorWallet: updateOperatorWallet,
       }}
     >
       {children}

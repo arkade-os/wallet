@@ -29,7 +29,7 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => {
   }
 })
 
-import { ArkNote } from '@arkade-os/sdk'
+import { ArkNote, ProviderUnavailableError } from '@arkade-os/sdk'
 import {
   EXECUTOR_SETTLE_TIMEOUT_MS,
   getOperatorInfo,
@@ -105,6 +105,34 @@ describe('operatorErrorText', () => {
 })
 
 describe('getOperatorInfo', () => {
+  it('uses the initialized wallet provider for the current operator', async () => {
+    const getInfo = vi.fn().mockResolvedValue({
+      ...emptyOperatorInfo,
+      network: 'regtest',
+      signerPubkey: '11'.repeat(32),
+    })
+
+    const info = await getOperatorInfo('wallet.example.com', { getOperatorInfo: getInfo })
+
+    expect(getInfo).toHaveBeenCalledWith({ requireLive: true })
+    expect(info.unreachable).toBe(false)
+    expect(info.url).toBe('wallet.example.com')
+  })
+
+  it('preserves retryability through the service-worker wallet error wrapper', async () => {
+    const source = {
+      getOperatorInfo: vi.fn().mockRejectedValue(
+        new Error('Failed to get operator info: network down', {
+          cause: new ProviderUnavailableError('network down'),
+        }),
+      ),
+    }
+
+    const info = await getOperatorInfo('wallet.example.com', source)
+
+    expect(info.retryable).toBe(true)
+  })
+
   it('flags outdated (not just unreachable) on BUILD_VERSION_TOO_OLD', async () => {
     const info = await getOperatorInfo('too-old.example.com')
     expect(info.unreachable).toBe(true)
