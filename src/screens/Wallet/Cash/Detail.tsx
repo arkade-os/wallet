@@ -9,7 +9,6 @@ import Button from '../../../components/Button'
 import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import ErrorMessage from '../../../components/Error'
 import QrCode from '../../../components/QrCode'
-import { NavigationContext, Pages } from '../../../providers/navigation'
 import { CashContext } from '../../../providers/cash'
 import { WalletContext } from '../../../providers/wallet'
 import { cashStatusLabel } from '../../../lib/arkadeCashTransfer'
@@ -36,7 +35,6 @@ const pillTone = (status?: string) => {
 export default function CashDetail() {
   const { voucher: record, pendingToken, clearVoucher, setVoucher } = useContext(CashContext)
   const { refreshCash, cashRecords, claimCash } = useContext(WalletContext)
-  const { navigate } = useContext(NavigationContext)
 
   const [refreshing, setRefreshing] = useState(false)
   const [claiming, setClaiming] = useState(false)
@@ -177,7 +175,7 @@ export default function CashDetail() {
   if (!record && cashRecords?.length === 0)
     return (
       <>
-        <Header text='Cash voucher' back={() => navigate(Pages.Cash)} />
+        <Header text='Cash voucher' back />
         <Content noRefresh>
           <Padded>
             <TextSecondary>{t('cash.loadingVoucher')}</TextSecondary>
@@ -189,7 +187,7 @@ export default function CashDetail() {
   if (!record)
     return (
       <>
-        <Header text={t('cash.arkadeCashVoucher')} back={() => navigate(Pages.Cash)} />
+        <Header text={t('cash.arkadeCashVoucher')} back />
         <Content noRefresh>
           <Padded>
             <TextSecondary>{t('cash.voucherNotFound')}</TextSecondary>
@@ -204,7 +202,7 @@ export default function CashDetail() {
 
   return (
     <>
-      <Header text={t('cash.arkadeCashVoucher')} back={() => navigate(Pages.Cash)} />
+      <Header text={t('cash.arkadeCashVoucher')} back />
       <Content onRefresh={onRefresh}>
         <Padded>
           <FlexCol gap='1.25rem'>

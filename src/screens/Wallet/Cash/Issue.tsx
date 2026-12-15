@@ -52,7 +52,7 @@ export default function IssueCash() {
   }
   return (
     <>
-      <Header text={t('cash.issueVoucher')} back={() => navigate(Pages.Cash)} />
+      <Header text={t('cash.issueVoucher')} back />
       <Content>
         <Padded>
           <FlexCol gap='1.5rem'>

@@ -69,7 +69,7 @@ export default function ClaimCash() {
 
   return (
     <>
-      <Header text={t('cash.claimVoucher')} back={() => navigate(Pages.Cash)} />
+      <Header text={t('cash.claimVoucher')} back />
       <Content>
         <Padded>
           <FlexCol gap='1.25rem'>
