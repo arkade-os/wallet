@@ -255,30 +255,33 @@ export const getOperatorInfo = async (url: string, source?: OperatorInfoSource):
     return { ...infos, unreachable: false, url }
   } catch (err) {
     consoleError(err, 'error getting operator info')
-    const providerError = err instanceof Error && err.cause ? err.cause : err
+    const providerErrors = [err, ...(err instanceof Error && err.cause ? [err.cause] : [])]
+    const outdatedError = providerErrors.find(
+      (candidate): candidate is Error =>
+        candidate instanceof ArkError || (candidate instanceof Error && candidate.name === BUILD_VERSION_TOO_OLD),
+    )
     // A too-old client is rejected with a structured BUILD_VERSION_TOO_OLD error
     // (handleError in the SDK surfaces it as a typed ArkError). Surface it as an
     // actionable "update your wallet" state instead of a generic unreachable.
-    if (
-      (providerError instanceof ArkError ||
-        (providerError instanceof Error && providerError.name === BUILD_VERSION_TOO_OLD)) &&
-      providerError.name === BUILD_VERSION_TOO_OLD
-    ) {
+    if (outdatedError?.name === BUILD_VERSION_TOO_OLD) {
       // Prefer structured metadata; fall back to the ">= X" in the message,
       // since arkd's guard error reaches us without populated metadata.
       const minBuildVersion =
-        (providerError instanceof ArkError ? providerError.metadata?.min_version : undefined) ??
-        (providerError instanceof ArkError ? providerError.metadata?.minVersion : undefined) ??
-        providerError.message.match(/>=\s*v?([\d.]+)/)?.[1]
+        (outdatedError instanceof ArkError ? outdatedError.metadata?.min_version : undefined) ??
+        (outdatedError instanceof ArkError ? outdatedError.metadata?.minVersion : undefined) ??
+        outdatedError.message.match(/>=\s*v?([\d.]+)/)?.[1]
       return { ...emptyOperatorInfo, unreachable: true, outdated: true, minBuildVersion, url }
     }
-    const retryableName =
-      providerError instanceof Error &&
-      (providerError.name === 'ProviderUnavailableError' || providerError.name === 'FetchError')
+    const retryable = providerErrors.some(
+      (candidate) =>
+        isRetryableProviderError(candidate) ||
+        (candidate instanceof Error &&
+          (candidate.name === 'ProviderUnavailableError' || candidate.name === 'FetchError')),
+    )
     return {
       ...emptyOperatorInfo,
       unreachable: true,
-      retryable: isRetryableProviderError(providerError) || retryableName,
+      retryable,
       url,
     }
   }

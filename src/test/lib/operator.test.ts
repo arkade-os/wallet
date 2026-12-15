@@ -29,7 +29,7 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => {
   }
 })
 
-import { ArkNote, ProviderUnavailableError } from '@arkade-os/sdk'
+import { ArkNote, FetchError, ProviderUnavailableError } from '@arkade-os/sdk'
 import {
   EXECUTOR_SETTLE_TIMEOUT_MS,
   getOperatorInfo,
@@ -126,6 +126,18 @@ describe('getOperatorInfo', () => {
           cause: new ProviderUnavailableError('network down'),
         }),
       ),
+    }
+
+    const info = await getOperatorInfo('wallet.example.com', source)
+
+    expect(info.retryable).toBe(true)
+  })
+
+  it('preserves retryability when a FetchError wraps a terminal cause', async () => {
+    const source = {
+      getOperatorInfo: vi
+        .fn()
+        .mockRejectedValue(new FetchError('network request failed', { cause: new Error('terminal cause') })),
     }
 
     const info = await getOperatorInfo('wallet.example.com', source)
