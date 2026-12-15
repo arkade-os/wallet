@@ -62,27 +62,15 @@ export const getSolverRegistryUrl = (network: Network): string =>
   fromRuntimeEnv(import.meta.env.VITE_SOLVER_REGISTRY_URL) ??
   (network === 'regtest' ? REGTEST_REGISTRY_URL : registryIndexUrl(network))
 
-// The x-only key of the arkade signer co-signing swap covenants (a separate
-// service from arkd). This is a fact about the SOLVER's deployment, not a
-// value the client may look up: clients have no network path to the emulator,
-// only the solver and covclaimd do, so `@arkade-os/swap` deliberately neither
-// fetches nor verifies it (arkade-os/ts-sdk#691) and takes it from the caller.
+// Despite the name, each pin is the operator's own signer: arkd co-signs swap covenants itself.
 //
 // This table is now the FALLBACK, not the only source. A corridor market whose
 // card carries `emulator_pubkey` (arkade-os/solver-registry#18) is authoritative
 // and the client derives against it; the pins below keep a network working until
 // its solver publishes one, and are what a wallet compares the card against.
 const EMULATOR_PUBKEY: Record<NetworkName, string | null> = {
-  // Matches the SDK's own per-network pin (BITCOIN_EMULATOR_PUBKEY, ts-sdk
-  // networks.ts), re-checked against the deployment's own signer key; a
-  // mainnet Lightning send against this key settled end to end on
-  // 2026-08-12.
-  bitcoin: '0239c196415da47b26456a101daaa12ba9e445bfe153197f1e2b750bf40e52092e',
-  // read from the mutinynet deployment's own signer key on 2026-08-07 — the
-  // same value the client used to fetch live at swap time, stored in its
-  // compressed form. Pinning does not make it more trusted; it makes it
-  // reviewable, and stops the host swapping it under a running client.
-  mutinynet: '03f823b9b2febc81f4af967e77aed2f541cbd3397c6d8f5a72e32eb7b471af889a',
+  bitcoin: '038202bebddeb1f7442803897a85eaf3ce9254d07df0172fc3725ab5f0d097779c',
+  mutinynet: '03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a',
   signet: null,
   // per-deployment: a local stack generates its own co-signer key, so there is
   // no constant to pin. Set VITE_EMULATOR_PUBKEY to your emulator's signer
@@ -92,9 +80,7 @@ const EMULATOR_PUBKEY: Record<NetworkName, string | null> = {
 }
 
 /** The configured co-signer key as configured — compressed hex for every pin
- * above, which is the shape `@arkade-os/swap` takes as its override. Without one, swap
- * derives covenants under the operator's signer key, so passing it keeps swaps on
- * the standalone emulator this table names. */
+ * above, which is the shape `@arkade-os/swap` takes as its override. */
 export const getEmulatorPubkeyHexForNetwork = (network: NetworkName): string | undefined =>
   serviceUrlForNetwork(import.meta.env.VITE_EMULATOR_PUBKEY, EMULATOR_PUBKEY, network)
 
