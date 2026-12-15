@@ -55,7 +55,7 @@ describe('Cash detail', () => {
 
     await waitFor(() => expect(screen.getByText('5,000 sats')).toBeTruthy())
     expect(screen.getByRole('img', { name: 'Voucher QR code' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Copy code' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Share' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Claim to this wallet' })).toBeTruthy()
   })
@@ -65,7 +65,7 @@ describe('Cash detail', () => {
 
     await waitFor(() => expect(screen.getByText('Unclaimed')).toBeTruthy())
     expect(screen.getByRole('img', { name: 'Voucher QR code' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Copy code' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Share' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Claim to this wallet' })).toBeTruthy()
     expect(screen.getByText('The voucher is ready to reclaim, but the code can still be shared.')).toBeTruthy()

@@ -453,7 +453,7 @@ describe('Receive screen, rail composition', () => {
     // The screen shows amounts in fiat here, at one euro a sat.
     expect(
       await screen.findByText(
-        'Anyone can pay this from a Bitcoin or Lightning wallet. Lightning deposit fee is €30.00',
+        'Anyone can pay this from a Bitcoin, Arkade or Lightning wallet. Lightning deposit fee is €30.00',
       ),
     ).toBeInTheDocument()
     expect(await qrLightning()).toBe(fakeInvoice(10_000_000))
