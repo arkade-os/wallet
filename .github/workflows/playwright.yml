@@ -117,7 +117,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: arkade-os/intent-solver
-          ref: 8dc4f20d4d09982ea71b75c9130f9439fe65266c
+          ref: a856d8f4989c9b868ef5da28f03f9d94de864c54
           path: .local-tests/native-solver
           persist-credentials: false
       - uses: actions/checkout@v4
