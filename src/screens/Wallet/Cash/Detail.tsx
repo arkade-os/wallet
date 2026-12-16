@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Copy, Nfc, RefreshCw, Share2, TriangleAlert } from 'lucide-react'
+import { CheckCircle2, Copy, Nfc, RefreshCw, Share, TriangleAlert } from 'lucide-react'
 import Header from '../../../components/Header'
 import Content from '../../../components/Content'
 import Padded from '../../../components/Padded'
@@ -242,7 +242,7 @@ export default function CashDetail() {
                     label={copied ? t('common.copied') : t('common.copy')}
                     onClick={onCopy}
                   />
-                  <Button secondary icon={<Share2 size={16} />} label={t('common.share')} onClick={onShare} />
+                  <Button secondary icon={<Share size={16} />} label={t('common.share')} onClick={onShare} />
                   {nfcSupported() && (
                     <Button secondary icon={<Nfc size={16} />} label={t('cash.nfcWrite')} onClick={onWriteNfc} />
                   )}

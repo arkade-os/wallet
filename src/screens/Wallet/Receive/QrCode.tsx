@@ -76,12 +76,19 @@ import { decodeCashInput } from '../../../lib/arkadeCash'
 import Scanner from '../../../components/Scanner'
 import { CashContext } from '../../../providers/cash'
 import ButtonsOnBottom from '@/components/ButtonsOnBottom'
+import { Share } from 'lucide-react'
 
 const railLogo = (rail: LnurlTokenRail, ring: string) => (
   <TokenOnChainLogo ticker={rail.unit.code} chainId={rail.asset?.chainId ?? ''} ring={ring} />
 )
 
-const CopyButton = (p: { label: string; testId: string; done: boolean; onClick: () => void; disabled?: boolean }) => (
+const AButton = (p: {
+  label: string
+  testId: string
+  onClick: () => void
+  icon: React.ReactNode
+  disabled?: boolean
+}) => (
   <button
     type='button'
     aria-label={p.label}
@@ -90,8 +97,16 @@ const CopyButton = (p: { label: string; testId: string; done: boolean; onClick: 
     disabled={p.disabled}
     className='flex size-8 shrink-0 items-center justify-center text-neutral-500 disabled:opacity-40 [&_svg]:size-5'
   >
-    {p.done ? <CheckMarkIcon /> : <CopyIcon />}
+    {p.icon}
   </button>
+)
+
+const CopyButton = (p: { label: string; testId: string; done: boolean; onClick: () => void; disabled?: boolean }) => (
+  <AButton {...p} icon={p.done ? <CheckMarkIcon /> : <CopyIcon />} />
+)
+
+const ShareButton = (p: { label: string; testId: string; onClick: () => void; disabled?: boolean }) => (
+  <AButton {...p} icon={<Share size={16} />} />
 )
 
 const CloseIcon = () => (
@@ -887,6 +902,12 @@ export default function ReceiveQRCode() {
                         onClick={() => handleCopy(copyValue)}
                         disabled={copyDisabled}
                       />
+                      <ShareButton
+                        label={t('receive.share')}
+                        testId={`${target.kind}-address-share`}
+                        onClick={handleShare}
+                        disabled={shareDisabled}
+                      />
                     </div>
                   ) : null}
                   {shown === 'token' && activeToken && tokenRails.quote ? (
@@ -926,7 +947,6 @@ export default function ReceiveQRCode() {
         <FlexRow gap='0.75rem'>
           <Button label={amountLabel} onClick={openAmountEntry} secondary />
           <Button label={t('receive.claimVoucher')} onClick={() => setShowScanner(true)} secondary />
-          <Button label={t('receive.share')} onClick={handleShare} disabled={shareDisabled} />
         </FlexRow>
       </ButtonsOnBottom>
 
