@@ -80,7 +80,7 @@ test('should send sats (some and max) to ark address', async ({ page, isMobile }
 test('should send usds (some and max) to ark address', async ({ page, isMobile }) => {
   // create wallet
   await createWalletWithFiat(page)
-  const usdsReceived = await fundWallet(page, 5000)
+  const usdsReceived = await fundWallet(page, 10_000)
   const usdsToSend = 2
 
   const someArkAddress =
