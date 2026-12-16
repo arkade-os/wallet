@@ -1,5 +1,9 @@
 import type { CashRecordStore } from './arkadeCashTransfer'
 import { cashSecretCipher } from './arkadeCashSecret'
+import { translate } from './i18n'
+import { getActiveLanguage } from './language'
+
+const t = (key: string, params?: Record<string, string | number>): string => translate(getActiveLanguage(), key, params)
 
 export const encryptedSecretStorage = (seckey: Uint8Array): CashRecordStore => {
   const cipher = cashSecretCipher(seckey)
@@ -13,11 +17,11 @@ export const encryptedSecretStorage = (seckey: Uint8Array): CashRecordStore => {
         !Array.isArray(parsed) ||
         parsed.some((record) => typeof record?.id !== 'string' || !['issued', 'claimed'].includes(record?.action))
       ) {
-        throw new Error('Saved vouchers are from another wallet')
+        throw new Error(t('cash.savedVouchersAreFromAnotherWallet'))
       }
       if (parsed.some((record) => typeof record.token === 'string' && !/^t?arkadecash1/.test(record.token))) {
         localStorage.removeItem('arkade-cash')
-        throw new Error('Saved voucher data is invalid')
+        throw new Error(t('cash.savedVoucherDataIsInvalid'))
       }
       return parsed
     },

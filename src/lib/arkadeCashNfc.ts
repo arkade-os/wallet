@@ -1,4 +1,9 @@
 import { parseCashToken } from './arkadeCashTransfer'
+import { translate } from './i18n'
+import { getActiveLanguage } from './language'
+
+const t = (key: string, params?: Record<string, string | number>): string => translate(getActiveLanguage(), key, params)
+
 type NdefLifecycle = {
   scan(options?: { signal?: AbortSignal }): Promise<void>
   write(data: { records: { recordType: string; data: string }[] }): Promise<void>
@@ -9,18 +14,18 @@ type NdefLifecycle = {
 export const nfcSupported = () => typeof window !== 'undefined' && 'NDEFReader' in window
 const ndefConstructor = () => {
   const Constructor = (window as Window & { NDEFReader?: NdefLifecycleConstructor }).NDEFReader
-  if (!Constructor) throw new Error('NFC is unavailable in this browser')
+  if (!Constructor) throw new Error(t('nfc.unavailable'))
   return new Constructor()
 }
 type NdefLifecycleConstructor = new () => NdefLifecycle
 
 export async function writeCashToNfc(token: string): Promise<void> {
-  if (!nfcSupported()) throw new Error('NFC is unavailable in this browser. Use QR or sharing instead.')
+  if (!nfcSupported()) throw new Error(t('nfc.unableToWrite'))
   await ndefConstructor().write({ records: [{ recordType: 'text', data: token }] })
 }
 
 export async function readCashFromNfc(signal: AbortSignal): Promise<string> {
-  if (!nfcSupported()) throw new Error('NFC is unavailable in this browser. Use QR or paste instead.')
+  if (!nfcSupported()) throw new Error(t('nfc.unableToRead'))
   return new Promise((resolve, reject) => {
     const reader = ndefConstructor()
     const stop = () => {
@@ -42,7 +47,7 @@ export async function readCashFromNfc(signal: AbortSignal): Promise<string> {
             return []
           }
         })[0]
-        if (!value.length || !token) throw new Error('No Arkade Cash voucher was found on this tag')
+        if (!value.length || !token) throw new Error(t('nfc.noCashTokenFound'))
         stop()
         resolve(token)
       } catch (err) {
@@ -52,7 +57,7 @@ export async function readCashFromNfc(signal: AbortSignal): Promise<string> {
     }
     const failed = () => {
       stop()
-      reject(new Error('Could not read the NFC tag'))
+      reject(new Error(t('nfc.couldNotRead')))
     }
     const aborted = () => {
       stop()

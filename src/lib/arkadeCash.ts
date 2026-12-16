@@ -1,5 +1,9 @@
 import type { Activity, ArkadeCashRequest, ArkadeCashResponse, ArkadeCashTx } from '@arkade-os/sdk'
 import { parseCashToken, type CashRecord } from './arkadeCashTransfer'
+import { translate } from './i18n'
+import { getActiveLanguage } from './language'
+
+const t = (key: string, params?: Record<string, string | number>): string => translate(getActiveLanguage(), key, params)
 
 export type CashWallet = {
   arkadeCash(request: ArkadeCashRequest): Promise<ArkadeCashResponse | undefined>
@@ -7,8 +11,8 @@ export type CashWallet = {
 
 const request = async <T extends ArkadeCashRequest>(wallet: CashWallet, req: T) => {
   const response = await wallet.arkadeCash(req)
-  if (!response) throw new Error('This wallet SDK does not support Arkade Cash')
-  if (response.action !== req.action) throw new Error('Unexpected voucher response')
+  if (!response) throw new Error(t('cash.notSupported'))
+  if (response.action !== req.action) throw new Error(t('cash.unexpectedVoucherResponse'))
   return response as Extract<ArkadeCashResponse, { action: T['action'] }>
 }
 
@@ -26,7 +30,7 @@ export const decodeCashInput = (input: string) => {
 
 export const inspect = async (wallet: CashWallet, token: string) => {
   const report = await request(wallet, { action: 'get', token })
-  if (report.action !== 'get') throw new Error('Voucher inspection failed')
+  if (report.action !== 'get') throw new Error(t('cash.voucherInspectionFailed'))
   return report
 }
 
@@ -34,7 +38,7 @@ export const issue = async (wallet: CashWallet, amount: number) => {
   let token: string
   try {
     const response = await request(wallet, { action: 'create', amount })
-    if (response.action !== 'create') throw new Error('Voucher creation failed')
+    if (response.action !== 'create') throw new Error(t('cash.voucherCreationFailed'))
     token = response.token
   } catch (err) {
     const recoverable = (err as { cash?: string }).cash
@@ -64,7 +68,7 @@ export const claim = async (wallet: CashWallet, token: string, previous?: CashRe
     throw new Error(`Voucher is ${report.status}`)
   }
   const response = await request(wallet, { action: 'claim', token })
-  if (response.action !== 'claim') throw new Error('Voucher claim failed')
+  if (response.action !== 'claim') throw new Error(t('cash.voucherClaimFailed'))
   const recovering = response.recovering.amount
   const outcome = recovering > 0 ? 'recovering' : response.swept > 0 ? 'sweep-pending' : 'claimed'
   const record: CashRecord = {
@@ -89,7 +93,7 @@ export const activities = async (wallet: CashWallet, records: CashRecord[]): Pro
     return record
   })
   const result = await request(wallet, { action: 'activities', records: publicRecords })
-  if (result.action !== 'activities') throw new Error('Voucher activity failed')
+  if (result.action !== 'activities') throw new Error(t('cash.voucherActivityFailed'))
   return result.activities
 }
 

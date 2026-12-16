@@ -287,7 +287,7 @@ export default function CashDetail() {
                 </dd>
               </div>
               <div className='voucher-meta-row'>
-                <dt>{t('cash.claimNoum')}</dt>
+                <dt>{t('cash.claim')}</dt>
                 <dd className='mono'>{record.claims.length ? prettyLongText(record.claims[0].txid, 10) : '—'}</dd>
               </div>
             </dl>
