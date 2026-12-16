@@ -107,7 +107,7 @@ export const translations = {
       welcome: 'Welcome to Arkade 👾',
     },
     cash: {
-      arkadeCash: 'Arkade Cash',
+      arkadeCash: 'Arkade Cash vouchers',
       arkadeCashVoucher: 'Arkade Cash voucher',
       available: 'Available',
       cashClaimed: 'Cash claimed',
@@ -1167,7 +1167,7 @@ export const translations = {
       welcome: 'Bienvenido a Arkade 👾',
     },
     cash: {
-      arkadeCash: 'Arkade Cash',
+      arkadeCash: 'Vales de Arkade Cash',
       arkadeCashVoucher: 'Vale de Arkade Cash',
       available: 'Disponible',
       cashClaimed: 'Vale reclamado',
@@ -2240,7 +2240,7 @@ export const translations = {
       welcome: 'Boas-vindas à Arkade 👾',
     },
     cash: {
-      arkadeCash: 'Arkade Cash',
+      arkadeCash: 'Vales de Arkade Cash',
       arkadeCashVoucher: 'Vale de Arkade Cash',
       available: 'Disponível',
       cashClaimed: 'Vale resgatado',

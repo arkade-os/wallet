@@ -946,7 +946,7 @@ export default function ReceiveQRCode() {
       <ButtonsOnBottom>
         <FlexRow gap='0.75rem'>
           <Button label={amountLabel} onClick={openAmountEntry} secondary />
-          <Button label={t('receive.claimVoucher')} onClick={() => setShowScanner(true)} secondary />
+          <Button label={t('receive.claimVoucher')} onClick={() => navigate(Pages.CashClaim)} secondary />
         </FlexRow>
       </ButtonsOnBottom>
 

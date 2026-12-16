@@ -216,19 +216,6 @@ describe('Receive QR Code screen', () => {
     backupConfig.mockClear()
   })
 
-  it('claims the scanned voucher from the receive screen', async () => {
-    const navigate = vi.fn()
-    const cash = { setVoucher: vi.fn(), clearVoucher: vi.fn(), pendingToken: {} as { current?: string } }
-    renderReceiveQrCode({ ...tapFixture(), cash, navigate })
-
-    fireEvent.click(screen.getByText('Claim voucher'))
-    globalThis.__cashScan = 'web+arkade://arkadecash1mocktoken'
-    fireEvent.click(screen.getByRole('button', { name: 'Claim voucher' }))
-
-    await waitFor(() => expect(cash.pendingToken.current).toBe('arkadecash1mocktoken'))
-    expect(navigate).toHaveBeenCalledWith(Pages.CashClaim)
-  })
-
   // Regression for the switched-QR path. We can't drive the Copy sheet in
   // jsdom (IonModal portals children outside the React root so synthetic
   // clicks on rows never fire). Instead we swap recvInfo addresses via
@@ -239,8 +226,8 @@ describe('Receive QR Code screen', () => {
   const expectNoCopyFormatsOrShare = () => {
     expect(screen.queryByRole('button', { name: 'Copy QR code' })).not.toBeInTheDocument()
     expect(screen.queryByTestId(/-address-copy$/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId(/-address-share$/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Other formats/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
   }
 
   it('renders no copy button, and disables Share, when no payment method is allowed', async () => {
@@ -377,12 +364,12 @@ describe('Receive QR Code screen', () => {
     )
 
     await waitFor(() => expect(container.querySelector('[data-generating="true"]')).not.toBeNull())
+    expect(screen.queryByTestId(/-address-share$/)).not.toBeInTheDocument()
     expect(screen.queryByTestId(/-address-copy$/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
 
     await act(async () => fail(new Error('no solver')))
     expect(await screen.findByTestId('bip21-address-copy')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled()
+    expect(screen.getByTestId('bip21-address-share')).toBeEnabled()
   })
 
   describe('other formats', () => {
