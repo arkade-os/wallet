@@ -65,8 +65,8 @@ export const getSolverRegistryUrl = (network: Network): string =>
 // The x-only key of the arkade signer co-signing swap covenants (a separate
 // service from arkd). This is a fact about the SOLVER's deployment, not a
 // value the client may look up: clients have no network path to the emulator,
-// only the solver and covclaimd do, so `@arkade-os/swap` deliberately neither
-// fetches nor verifies it (arkade-os/ts-sdk#691) and takes it from the caller.
+// only the solver does, so `@arkade-os/swap` deliberately neither fetches nor
+// verifies it (arkade-os/ts-sdk#691) and takes it from the caller.
 //
 // This table is now the FALLBACK, not the only source. A corridor market whose
 // card carries `emulator_pubkey` (arkade-os/solver-registry#18) is authoritative
