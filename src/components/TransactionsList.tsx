@@ -112,7 +112,7 @@ const TransactionLine = ({
     return <span className={`activity-row__icon activity-row__icon--${iconTone}`}>{icon}</span>
   }
 
-  const kind = tx.cash ? (tx.cash.direction === 'issued' ? 'Cash issued' : 'Cash claimed') : undefined
+  const kind = tx.cash ? (tx.cash.direction === 'issued' ? t('cash.cashIssued') : t('cash.cashClaimed')) : undefined
 
   const kindLabel =
     (contactName ? t('settings.contactSent', { name: contactName }) : undefined) ??
