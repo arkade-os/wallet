@@ -170,6 +170,7 @@ for (const queuedOnly of [true, false]) {
         const assetId = await mint(alice)
         await admin('policy', 'PATCH', { assetRules: [rule(null), rule(assetId)] })
         for (const receiver of [bob, dave]) await importAsset(receiver, assetId)
+        for (const sender of [alice, dave]) await sender.page.reload()
         const { arkAddress } = await admin<{ arkAddress: string }>('funding')
         const parties = { alice: alice.address, bob: bob.address, dave: dave.address, taxi: arkAddress }
         const request = (address: string, payer: 'receiver' | 'sender', units = 1n) =>
