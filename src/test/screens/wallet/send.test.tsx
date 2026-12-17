@@ -1776,10 +1776,21 @@ describe('Send screen', () => {
       expect(screen.getByText('Continue').closest('button')).toBeDisabled()
     })
 
-    it('holds Continue while the Taxi terms are still loading', async () => {
-      vi.stubEnv('VITE_TAXI_URL', serveTaxi([], { reply: () => new Promise<Response>(() => {}) }))
-      renderTaxiForm(assetSend())
-      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('AAA'))
+    it.each<[string, (url: string) => SendInfo]>([
+      [
+        'an asset',
+        (url) => {
+          vi.stubEnv('VITE_TAXI_URL', url)
+          return assetSend()
+        },
+      ],
+      [
+        'a sub-dust amount its receiver asked a Taxi to carry',
+        (url) => ({ recipient: satsRequest({ payer: 'receiver', url }) }),
+      ],
+    ])('holds Continue while the Taxi terms for %s are still loading', async (_, send) => {
+      renderTaxiForm(send(serveTaxi([], { reply: () => new Promise<Response>(() => {}) })))
+      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
       await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
       expect(screen.getByText('Continue').closest('button')).toBeDisabled()
     })
@@ -1806,7 +1817,7 @@ describe('Send screen', () => {
       fireEvent.click(screen.getByText('Cancel'))
       await waitFor(() => expect(answers).toEqual([false]))
       await waitFor(() => expect(button).toBeEnabled())
-      expect(navigate).not.toHaveBeenCalledWith(Pages.SendSuccess)
+      expect(navigate).not.toHaveBeenCalled()
       expect(screen.queryByTestId('error-message')).toBeNull()
     })
 
@@ -1822,6 +1833,42 @@ describe('Send screen', () => {
       fireEvent.change(document.querySelector('input[name="send-amount"]')!, { target: { value: '20' } })
       await waitFor(() => expect(button).toBeEnabled())
       expect(screen.queryByText(refusal)).toBeNull()
+    })
+
+    it.each<[string, () => Promise<void>]>([
+      [
+        'recipient',
+        async () => {
+          fireEvent.change(document.querySelector('input[name="send-address"]')!, { target: { value: 'tark1other' } })
+        },
+      ],
+      [
+        'asset',
+        async () => {
+          fireEvent.click(screen.getByTestId('asset-selector'))
+          fireEvent.click(await screen.findByRole('menuitem', { name: /Bitcoin/ }))
+        },
+      ],
+    ])('clears a failed Taxi send’s error once the %s changes', async (_, edit) => {
+      vi.stubGlobal('PointerEvent', MouseEvent)
+      vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])]))
+      const refusal = 'operator-fare output is below the covenant dust floor 330'
+      vi.mocked(sendDirectTaxi).mockRejectedValue(new Error(refusal))
+      renderTaxiForm(assetSend())
+      fireEvent.click(await continueWhenReady())
+      await screen.findByText(refusal)
+      await edit()
+      await waitFor(() => expect(screen.queryByText(refusal)).toBeNull())
+    })
+
+    it('keeps a request that names a sats amount a bitcoin send, even when an asset is picked', async () => {
+      vi.stubGlobal('PointerEvent', MouseEvent)
+      renderTaxiForm({ recipient: satsRequest() })
+      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('Bitcoin'))
+      fireEvent.click(screen.getByTestId('asset-selector'))
+      fireEvent.click(await screen.findByTestId('asset-aaa-option'))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      expect(screen.getByTestId('asset-selector')).toHaveTextContent('Bitcoin')
     })
 
     it('drops the selected asset for a request that names a sats amount, so its Taxi carries it', async () => {
