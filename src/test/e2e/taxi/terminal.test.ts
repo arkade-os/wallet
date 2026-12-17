@@ -120,7 +120,7 @@ test('A finalized competing reclaim releases only the provably unspent held rece
     await expect(returned).toHaveCount(1, { timeout: 60_000 })
     await returned.click()
     await expect(
-      alice.page.getByTestId(/^Related transaction/).filter({ hasText: releaseTxid.slice(0, 11) }),
+      alice.page.getByTestId(/^Related transaction/).filter({ hasText: releaseTxid.slice(0, 8) }),
     ).toBeVisible()
     await bob.page.bringToFront()
     const dismiss = bob.page.getByRole('button', { name: 'Not now', exact: true })
