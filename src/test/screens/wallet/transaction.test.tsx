@@ -496,6 +496,47 @@ describe('Transaction screen', () => {
     expect(screen.queryByText('Direction')).not.toBeInTheDocument()
   })
 
+  it('labels a Taxi asset send as sent to its receiver, not burned', () => {
+    const assetId = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd'
+    const taxi = {
+      network: 'regtest',
+      taxiUrl: 'http://localhost:3001',
+      transferId: 'paid',
+      role: 'sender',
+      state: 'locked',
+      mode: 'recycle',
+      assetId,
+      units: '5000',
+      lockupTxid: 'lockup',
+      createdAt: 1700000000,
+      updatedAt: 1700000000,
+    } satisfies TaxiActivity
+    const txInfo = {
+      ...mockIssuanceTxInfo,
+      assets: [{ assetId, amount: BigInt(-5_000) }],
+      destination: 'tark1taxireceiver',
+      taxi,
+    }
+
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <OperatorContext.Provider value={mockOperatorContextValue}>
+          <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo }}>
+            <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [txInfo] }}>
+              <LimitsContext.Provider value={mockLimitsContextValue}>
+                <Transaction />
+              </LimitsContext.Provider>
+            </WalletContext.Provider>
+          </FlowContext.Provider>
+        </OperatorContext.Provider>
+      </NavigationContext.Provider>,
+    )
+
+    expect(screen.getByText('Amount sent')).toBeInTheDocument()
+    expect(screen.queryByText('Amount burned')).not.toBeInTheDocument()
+    expect(screen.getByText('Destination')).toBeInTheDocument()
+  })
+
   it('labels a persisted reissue with the exact action', () => {
     const txInfo = { ...mockIssuanceTxInfo, assetAction: 'reissued' as const }
 

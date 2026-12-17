@@ -16,6 +16,7 @@ import {
   type ArkTransaction,
 } from '@arkade-os/sdk'
 import { activitiesToTxs, getActivities } from '../../lib/activityHistory'
+import { isBurn } from '../../lib/format'
 import { ASSET_SWAP_ACTIVITY_KIND, swapRecordResolver, type LnSendView } from '../../lib/swapRecords'
 import type { SwapRecord } from '@arkade-os/swap'
 import { readAllTransactionActivityMetadata, saveTransactionActivityMetadata } from '../../lib/storage'
@@ -875,6 +876,28 @@ describe('verified Taxi history', () => {
     expect(rows.find((row) => row.redeemTxid === 'claim')).toMatchObject({ type: 'received', taxi: delivery })
     expect(rows.find((row) => row.redeemTxid === 'other')).toMatchObject({ type: 'sent' })
     expect(rows).toHaveLength(2)
+  })
+
+  it('shows a free Taxi send as a send, not a burn', () => {
+    const payment = {
+      ...delivery,
+      transferId: 'payment',
+      role: 'sender',
+      state: 'locked',
+      claimTxid: undefined,
+      lockupTxid: 'lockup',
+    } satisfies TaxiActivity
+    const lockup = arkTx('lockup', {
+      type: TxType.TxSent,
+      amount: 0,
+      assets: [{ assetId: payment.assetId, amount: -1000n }],
+    })
+    const [row] = activitiesToTxs([activity('lockup', [lockup])], { ...empty, taxi: [payment] })
+    expect(row).toMatchObject({ type: 'sent', taxi: payment })
+    expect(isBurn(row)).toBe(false)
+    const [unseen] = activitiesToTxs([], { ...empty, taxi: [payment] })
+    expect(unseen).toMatchObject({ type: 'sent', taxi: payment })
+    expect(isBurn(unseen)).toBe(false)
   })
 
   it('retains a pending delivery whose transaction has not reached history', () => {
