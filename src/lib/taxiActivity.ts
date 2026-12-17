@@ -39,6 +39,8 @@ export const subscribeTaxiActivity = activityStore.subscribe
 export const refreshTaxiActivity = activityStore.refresh
 export const pollTaxiActivity = (network: string, pageProtocol = window.location.protocol): Promise<void> =>
   activityStore.poll(network, pageProtocol)
+export const watchTaxiActivity = (network: string, pageProtocol = window.location.protocol): (() => void) =>
+  activityStore.watch(network, { pageProtocol })
 
 export const useTaxiActivity = (network: string): TaxiActivity[] => {
   const version = useSyncExternalStore(subscribeTaxiActivity, getTaxiActivityVersion, getTaxiActivityVersion)

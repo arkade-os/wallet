@@ -37,11 +37,17 @@ import { unreservedCoins } from '../lib/swapRepository'
 import { getReceiverTaxiUrlForNetwork } from '../lib/constants'
 import { taxiClient } from '../lib/receiverTaxi'
 import { getPendingDirectTaxi, taxiActivityFromPending, withTaxiPaymentLock } from '../lib/directTaxiSend'
-import { pollTaxiActivity, readTaxiActivity, recordTaxiActivity, refreshTaxiActivity } from '../lib/taxiActivity'
+import {
+  pollTaxiActivity,
+  readTaxiActivity,
+  recordTaxiActivity,
+  refreshTaxiActivity,
+  watchTaxiActivity,
+} from '../lib/taxiActivity'
 import { isCanonicalTxid } from '../lib/carrierActivity'
 import { reconcileTaxiInputReservations, reserveTaxiClaim } from '../lib/taxiInputReservations'
 
-const TAXI_STATUS_POLL_MS = 30_000
+const RESERVATION_CHECK_MS = 30_000
 const EMPTY_QUEUE: ClaimQueueSnapshot = { offers: [], plans: new Map(), errors: new Map(), spent: new Set() }
 const emptySnapshot = () => EMPTY_QUEUE
 const noSubscribe = () => () => {}
@@ -189,54 +195,56 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
     if (!queue || !unlocked || !svcWallet || !operatorInfo.url) return
     const taxis = readReceiverTaxis().filter((taxi) => taxi.network === operatorInfo.network)
     if (taxis.length === 0) return
-    const stops: (() => void)[] = []
-    const watched = new Set<string>()
+    let stop = () => {}
     let stopped = false
-    // A Taxi binds the address its request named, so each address Receive may have shown needs its own watch.
-    const watch = (receiverAddress: string) => {
-      if (stopped || watched.has(receiverAddress)) return
-      watched.add(receiverAddress)
-      stops.push(
-        watchReceiverClaims(
-          walletClaimWatch({
-            operatorInfo,
-            taxis,
-            receiverAddress,
-            initialOffers: queue.snapshot().offers,
-            onOffer: (offer) => {
-              if (stopped) return
-              const key = offerKey(offer)
-              try {
-                recordTaxiActivity(taxiActivityFromOffer(offer))
-              } catch (err) {
-                consoleError(err)
-              }
-              queue.offer(offer)
-              setDeclined((prev) => without(prev, key))
-            },
-            onGone: (key) => {
-              if (stopped) return
-              queue.withdraw(key)
-              const record = readTaxiActivity(operatorInfo.network).find(
-                (r) => r.role === 'receiver' && claimKey(r.taxiUrl, r.transferId) === key,
-              )
-              if (record) refreshTaxiActivity(record).catch((err) => consoleError(err, `could not re-read ${key}`))
-            },
-          }),
-        ),
+    // A Taxi binds the address its request named, so every address Receive may have shown is watched.
+    const watch = (receiverAddresses: string[]) => {
+      if (stopped || receiverAddresses.length === 0) return
+      stop = watchReceiverClaims(
+        walletClaimWatch({
+          operatorInfo,
+          taxis,
+          receiverAddresses,
+          initialOffers: queue.snapshot().offers,
+          onOffer: (offer) => {
+            if (stopped) return
+            const key = offerKey(offer)
+            try {
+              recordTaxiActivity(taxiActivityFromOffer(offer))
+            } catch (err) {
+              consoleError(err)
+            }
+            queue.offer(offer)
+            setDeclined((prev) => without(prev, key))
+          },
+          onGone: (key) => {
+            if (stopped) return
+            queue.withdraw(key)
+            const record = readTaxiActivity(operatorInfo.network).find(
+              (r) => r.role === 'receiver' && claimKey(r.taxiUrl, r.transferId) === key,
+            )
+            if (record) refreshTaxiActivity(record).catch((err) => consoleError(err, `could not re-read ${key}`))
+          },
+        }),
       )
     }
     // The contract shown now (the renewal twin once registered), whatever its key; the rows cover earlier sessions.
-    svcWallet
-      .getAddress()
-      .then(watch)
-      .catch((err) => consoleError(err, 'could not watch Taxi claims'))
-    renewalAddresses(svcWallet)
-      .then((addresses) => addresses.forEach(watch))
-      .catch((err) => consoleError(err, 'could not watch Taxi claims at Executor renewal contracts'))
+    Promise.all([
+      svcWallet.getAddress().then(
+        (address) => [address],
+        (err) => {
+          consoleError(err, 'could not watch Taxi claims')
+          return []
+        },
+      ),
+      renewalAddresses(svcWallet).catch((err) => {
+        consoleError(err, 'could not watch Taxi claims at Executor renewal contracts')
+        return []
+      }),
+    ]).then(([own, renewal]) => watch([...new Set([...own, ...renewal])]))
     return () => {
       stopped = true
-      for (const stop of stops) stop()
+      stop()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue, unlocked, svcWallet, operatorInfo.url, operatorInfo.network, taxisVersion, executorSettledCount])
@@ -245,14 +253,18 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
     if (!unlocked || !svcWallet) return
     const network = operatorInfo.network
     let stopped = false
-    const poll = () => {
-      if (!stopped && document.visibilityState === 'visible') {
-        pollTaxiActivity(network).catch(consoleError)
+    const reconcile = () => {
+      if (!stopped && document.visibilityState === 'visible')
         withTaxiPaymentLock(svcWallet, network, () =>
           reconcileTaxiInputReservations(svcWallet, network, operatorInfo.url),
         ).catch(consoleError)
-      }
     }
+    // The stream follows open transfers; a read on show catches up a page that slept or an older Taxi.
+    const poll = () => {
+      if (!stopped && document.visibilityState === 'visible') pollTaxiActivity(network).catch(consoleError)
+      reconcile()
+    }
+    const stopWatching = watchTaxiActivity(network)
     // A journal written before this store existed has no record yet; the rank rule keeps a newer one as it is.
     getPendingDirectTaxi(svcWallet, network, operatorInfo.url)
       .then((pending) => {
@@ -261,11 +273,12 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       })
       .catch((err) => consoleError(err, 'could not read the pending Taxi payment'))
       .finally(poll)
-    const timer = setInterval(poll, TAXI_STATUS_POLL_MS)
+    const timer = setInterval(reconcile, RESERVATION_CHECK_MS)
     window.addEventListener('focus', poll)
     document.addEventListener('visibilitychange', poll)
     return () => {
       stopped = true
+      stopWatching()
       clearInterval(timer)
       window.removeEventListener('focus', poll)
       document.removeEventListener('visibilitychange', poll)

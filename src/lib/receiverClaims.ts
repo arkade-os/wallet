@@ -30,7 +30,7 @@ export const walletClaimWatch = (args: {
     'network' | 'signerPubkey' | 'dust' | 'vtxoMinAmount' | 'vtxoTreeExpiry' | 'checkpointTapscript'
   > & { url: string }
   taxis: readonly RememberedTaxi[]
-  receiverAddress: string
+  receiverAddresses: readonly string[]
   initialOffers?: ClaimWatch['initialOffers']
   onOffer: ClaimWatch['onOffer']
   onGone: ClaimWatch['onGone']

@@ -18,7 +18,20 @@ const OWN = 'tark1ownaddress'
 const RENEWAL = 'tark1renewalcontract'
 const ROTATED = 'tark1rotatedkeyrenewal'
 
-const feed = vi.hoisted(() => ({ claims: [] as unknown[], subscribed: [] as string[], purchase: vi.fn() }))
+const feed = vi.hoisted(() => ({
+  claims: [] as unknown[],
+  subscribed: [] as string[],
+  calls: [] as string[][],
+  purchase: vi.fn(),
+}))
+const activity = vi.hoisted(() => {
+  const stop = vi.fn()
+  return {
+    stop,
+    watch: vi.fn<(network: string) => () => void>(() => stop),
+    poll: vi.fn<(network: string) => Promise<void>>(async () => {}),
+  }
+})
 
 // The real watch and triage; only the Taxi's stream is stubbed, and it lists every claim whatever was asked.
 vi.mock('../../lib/receiverClaims', async (importOriginal) => {
@@ -37,6 +50,7 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
             onSnapshot: (snapshot: { claims: unknown[] }) => void
           }) => {
             feed.subscribed.push(...receiverAddresses)
+            feed.calls.push([...receiverAddresses])
             queueMicrotask(() => onSnapshot({ claims: feed.claims }))
             return () => {}
           },
@@ -49,7 +63,8 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
   }
 })
 vi.mock('../../lib/taxiActivity', () => ({
-  pollTaxiActivity: async () => {},
+  pollTaxiActivity: activity.poll,
+  watchTaxiActivity: activity.watch,
   readTaxiActivity: () => [],
   recordTaxiActivity: () => {},
   refreshTaxiActivity: async () => {},
@@ -145,6 +160,7 @@ describe('Taxi claim watch', () => {
     localStorage.clear()
     feed.claims = []
     feed.subscribed = []
+    feed.calls = []
     feed.purchase.mockReset()
     rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
   })
@@ -155,6 +171,13 @@ describe('Taxi claim watch', () => {
 
     await waitFor(() => expect(offered()).toHaveTextContent(claimKey(TAXI, 't1')))
     expect(feed.subscribed.sort()).toEqual([OWN, RENEWAL].sort())
+  })
+
+  it('watches every address over one stream per Taxi', async () => {
+    renderClaims({ svcWallet: walletWith(async () => [row('renewal', RENEWAL)]) })
+
+    await waitFor(() => expect(feed.subscribed.sort()).toEqual([OWN, RENEWAL].sort()))
+    expect(feed.calls).toEqual([[OWN, RENEWAL]])
   })
 
   it('picks up a renewal contract registered after the watch started', async () => {
@@ -232,5 +255,34 @@ describe('Taxi claim watch', () => {
     fireEvent.click(claimButton())
     await waitFor(() => expect(offered()).toBeEmptyDOMElement())
     expect(feed.purchase).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Taxi activity', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
+  })
+
+  it('follows open transfers over the stream and polls only when the page shows again', async () => {
+    const intervals = vi.spyOn(globalThis, 'setInterval')
+    try {
+      const view = renderClaims({ svcWallet: walletWith(async () => []) })
+      await waitFor(() => expect(activity.poll).toHaveBeenCalledTimes(1))
+      expect(activity.watch).toHaveBeenCalledWith(mockOperatorContextValue.operatorInfo.network)
+
+      for (const [tick] of intervals.mock.calls.filter(([, ms]) => ms === 30_000)) act(() => (tick as () => void)())
+      expect(activity.poll).toHaveBeenCalledTimes(1)
+
+      act(() => {
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect(activity.poll).toHaveBeenCalledTimes(2)
+
+      view.unmount()
+      expect(activity.stop).toHaveBeenCalledTimes(1)
+    } finally {
+      intervals.mockRestore()
+    }
   })
 })
