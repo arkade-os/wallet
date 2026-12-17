@@ -24,6 +24,7 @@ export {
   FailedDirectTaxi,
   PendingDirectTaxi,
   ReturnedDirectTaxi,
+  UnreadableTaxiPayment,
   taxiActivityFromPending,
   type DirectTaxiMode,
   type DirectTaxiTerms,
