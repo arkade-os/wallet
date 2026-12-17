@@ -1,6 +1,7 @@
 import { useContext, type ReactNode } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ArkAddress } from '@arkade-os/sdk'
 import { CovenantSpendBusyError } from '@arkade-taxi/client'
 import type { ClaimWatch } from '@arkade-taxi/client/wallet'
 import { OperatorContext } from '../../providers/operator'
@@ -14,9 +15,12 @@ import { mockOperatorContextValue, mockConfigContextValue, mockWalletContextValu
 
 const TAXI = 'https://taxi.test'
 const OPERATOR = 'ab'.repeat(32)
-const OWN = 'tark1ownaddress'
-const RENEWAL = 'tark1renewalcontract'
-const ROTATED = 'tark1rotatedkeyrenewal'
+const TRUST = vi.hoisted(() => ({ hrp: 'tark', serverKey: new Uint8Array(32).fill(1), vtxoMinAmount: 1n }))
+const arkAddress = (fill: number) => new ArkAddress(TRUST.serverKey, new Uint8Array(32).fill(fill), TRUST.hrp).encode()
+const OWN = arkAddress(2)
+const RENEWAL = arkAddress(3)
+const ROTATED = arkAddress(4)
+const BOARDING = arkAddress(5)
 
 const feed = vi.hoisted(() => ({
   claims: [] as unknown[],
@@ -60,7 +64,7 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
           purchase: feed.purchase,
         } as never
       },
-      trust: {} as never,
+      trust: TRUST,
       spendConfig: async () => ({}) as never,
     }),
   }
@@ -171,7 +175,7 @@ describe('Taxi claim watch', () => {
 
   it('offers a claim bound to the Executor renewal contract the wallet showed', async () => {
     feed.claims = [claimFor(RENEWAL)]
-    renderClaims({ svcWallet: walletWith(async () => [row('renewal', RENEWAL), row('boarding', 'tark1boarding')]) })
+    renderClaims({ svcWallet: walletWith(async () => [row('renewal', RENEWAL), row('boarding', BOARDING)]) })
 
     await waitFor(() => expect(offered()).toHaveTextContent(claimKey(TAXI, 't1')))
     expect(feed.subscribed.sort()).toEqual([OWN, RENEWAL].sort())
