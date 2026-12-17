@@ -1537,6 +1537,9 @@ describe('Send screen', () => {
   describe('a Taxi planned from its own terms', () => {
     const signer = '11'.repeat(32)
     const assetId = '11'.repeat(34)
+    const otherAssetId = '22'.repeat(34)
+    // The sender's own default Taxi, so a send through it cannot pass for the receiver's.
+    const OWN_TAXI = 'http://own-taxi.test'
     const operatorContext = {
       ...mockOperatorContextValue,
       operatorInfo: { ...mockOperatorContextValue.operatorInfo, signerPubkey: signer },
@@ -1564,10 +1567,10 @@ describe('Send screen', () => {
     // A new URL each time: the client keeps a URL's terms for 30 s.
     const serveTaxi = (
       rules: object[],
-      { paused = false, reply }: { paused?: boolean; reply?: () => Promise<Response> } = {},
+      { paused = false, reply }: { paused?: boolean | (() => boolean); reply?: () => Promise<Response> } = {},
     ) => {
       const url = `http://taxi-${++taxis}.test`
-      const info = {
+      const info = () => ({
         protocolVersion: 1,
         operatorKey: 'cd'.repeat(32),
         serverKey: signer,
@@ -1576,9 +1579,9 @@ describe('Send screen', () => {
         vtxoMinAmount: '1',
         assetRules: rules,
         maxPerPaymentTopupSats: '100000',
-        paused,
-      }
-      vi.stubGlobal('fetch', vi.fn(reply ?? (async () => new Response(JSON.stringify(info)))))
+        paused: typeof paused === 'function' ? paused() : paused,
+      })
+      vi.stubGlobal('fetch', vi.fn(reply ?? (async () => new Response(JSON.stringify(info())))))
       return url
     }
     type Taxi = { payer: 'receiver' | 'sender'; url: string }
@@ -1596,9 +1599,9 @@ describe('Send screen', () => {
         return 'taxi-txid'
       })
 
-    const renderTaxiForm = (send: SendInfo, { sats = 1_000_000, held = 10_000n } = {}) => {
+    const renderTaxiForm = (send: SendInfo, { sats = 1_000_000, held = 10_000n, other = 0n } = {}) => {
       const navigate = vi.fn()
-      const balances = [{ assetId, amount: held }]
+      const balances = [{ assetId, amount: held }, ...(other ? [{ assetId: otherAssetId, amount: other }] : [])]
       const walletContext = {
         ...mockWalletContextValue,
         availableBalance: sats,
@@ -1606,6 +1609,7 @@ describe('Send screen', () => {
         availableAssetBalances: balances,
         assetMetadataCache: new Map([
           [assetId, { cachedAt: 0, metadata: { name: 'Original', ticker: 'AAA', decimals: 2 } }],
+          [otherAssetId, { cachedAt: 0, metadata: { name: 'Other', ticker: 'BBB', decimals: 2 } }],
         ]),
         isVerifiedAsset: () => true,
         svcWallet: {
@@ -1641,6 +1645,7 @@ describe('Send screen', () => {
           ['free', 'sats', 0],
         ]),
       ])
+      vi.stubEnv('VITE_TAXI_URL', OWN_TAXI)
       vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
       const navigate = renderTaxiForm({ recipient: satsRequest({ payer: 'receiver', url }) })
       fireEvent.click(await continueWhenReady())
@@ -1687,6 +1692,7 @@ describe('Send screen', () => {
           ['free', 'sats', 0],
         ]),
       ])
+      vi.stubEnv('VITE_TAXI_URL', OWN_TAXI)
       vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
       const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })))
       fireEvent.click(await continueWhenReady())
@@ -1732,8 +1738,9 @@ describe('Send screen', () => {
           ['cheap', 'sats', 5],
         ]),
       ])
+      vi.stubEnv('VITE_TAXI_URL', OWN_TAXI)
       quoting({ mode: 'recycle', assetId, assetAmount: 1_000n, fareCurrency: 'sats', fareUnits: 5n })
-      const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })), { sats: 400 })
+      const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })), { sats: 300 })
       fireEvent.click(await continueWhenReady())
       expect(await screen.findByTestId('taxi-confirm-costs')).toHaveTextContent(/^Send 10 AAA\. Fee: 5 sats\.$/)
       fireEvent.click(screen.getByText('Pay'))
@@ -1745,12 +1752,30 @@ describe('Send screen', () => {
       const url = serveTaxi([rule('*', 'either', [['fee', 'sameAsset', 200]])])
       vi.stubEnv('VITE_TAXI_URL', url)
       quoting({ mode: 'sponsored', assetId, assetAmount: 1_000n, fareCurrency: 'asset', fareUnits: 200n })
-      const navigate = renderTaxiForm(assetSend(), { sats: 400 })
+      const navigate = renderTaxiForm(assetSend(), { sats: 300 })
       fireEvent.click(await continueWhenReady())
       expect(await screen.findByTestId('taxi-confirm-costs')).toHaveTextContent(/^Send 10 AAA\. Fee: 2 AAA\.$/)
       fireEvent.click(screen.getByText('Pay'))
       await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
       expect(sentWith()).toMatchObject({ mode: 'sponsored', taxi: { url, fareId: 'fee' } })
+    })
+
+    // `sats` is the SDK's `available`, which nets out one carrier whenever an asset coin is spendable.
+    it('counts an asset coin’s own sats, so a wallet with no plain sats still takes a free recycle', async () => {
+      const url = serveTaxi([rule('*', 'recycle', [['free', 'sats', 0]])])
+      vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
+      const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })), { sats: 0 })
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+      expect(sentWith()).toMatchObject({ mode: 'recycle', taxi: { url, fareId: 'free' } })
+    })
+
+    it('sends a partial asset plainly when its asset coin carries the receiver’s output', async () => {
+      vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'either', [['fee', 'sameAsset', 200]])]))
+      const navigate = renderTaxiForm(assetSend(), { sats: 400 })
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
     })
 
     it.each<[string, () => string, RegExp]>([
@@ -1771,7 +1796,7 @@ describe('Send screen', () => {
       ],
     ])('refuses a partial asset send out loud when %s', async (_, taxi, reason) => {
       vi.stubEnv('VITE_TAXI_URL', taxi())
-      renderTaxiForm(assetSend(), { sats: 400 })
+      renderTaxiForm(assetSend(), { sats: 300 })
       expect(await screen.findByTestId('error-message')).toHaveTextContent(reason)
       expect(screen.getByText('Continue').closest('button')).toBeDisabled()
     })
@@ -1821,18 +1846,51 @@ describe('Send screen', () => {
       expect(screen.queryByTestId('error-message')).toBeNull()
     })
 
-    it('clears a failed Taxi send’s error once the amount changes, so the sender can try again', async () => {
-      vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])]))
-      const refusal = 'operator-fare output is below the covenant dust floor 330'
-      vi.mocked(sendDirectTaxi).mockRejectedValue(new Error(refusal))
-      renderTaxiForm(assetSend())
+    it('re-reads the Taxi after a failed send, so the retry follows its current terms', async () => {
+      let paused = false
+      vi.stubEnv(
+        'VITE_TAXI_URL',
+        serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])], { paused: () => paused }),
+      )
+      vi.mocked(sendDirectTaxi).mockImplementation(async () => {
+        paused = true
+        throw new Error('Taxi is paused')
+      })
+      const navigate = renderTaxiForm(assetSend())
       const button = await continueWhenReady()
       fireEvent.click(button)
-      await screen.findByText(refusal)
+      await screen.findByText('Taxi is paused')
       expect(button).toBeDisabled()
       fireEvent.change(document.querySelector('input[name="send-amount"]')!, { target: { value: '20' } })
       await waitFor(() => expect(button).toBeEnabled())
-      expect(screen.queryByText(refusal)).toBeNull()
+      expect(screen.queryByText('Taxi is paused')).toBeNull()
+      fireEvent.click(button)
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).toHaveBeenCalledOnce()
+    })
+
+    it('plans again from fresh terms after the sender cancels a fee the Taxi added', async () => {
+      const rules = [rule(null, 'either', [['free', 'sats', 0]])]
+      const url = serveTaxi(rules)
+      vi.mocked(sendDirectTaxi).mockImplementationOnce(async ({ confirmPayment }) => {
+        rules[0] = rule(null, 'either', [['free', 'sats', 5]])
+        await confirmPayment({
+          mode: 'recycle',
+          assetAmount: 100n,
+          fareCurrency: 'sats',
+          fareUnits: 5n,
+          carrierSats: 333n,
+        })
+        throw new PaymentDeclined()
+      })
+      const navigate = renderTaxiForm({ recipient: satsRequest({ payer: 'receiver', url }) })
+      const button = await continueWhenReady()
+      fireEvent.click(button)
+      await screen.findByTestId('taxi-confirm-costs')
+      fireEvent.click(screen.getByText('Cancel'))
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).toHaveBeenCalledOnce()
     })
 
     it.each<[string, () => Promise<void>]>([
@@ -1849,6 +1907,12 @@ describe('Send screen', () => {
           fireEvent.click(await screen.findByRole('menuitem', { name: /Bitcoin/ }))
         },
       ],
+      [
+        'amount, through Max,',
+        async () => {
+          fireEvent.click(screen.getByTestId('input-amount-max'))
+        },
+      ],
     ])('clears a failed Taxi send’s error once the %s changes', async (_, edit) => {
       vi.stubGlobal('PointerEvent', MouseEvent)
       vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])]))
@@ -1859,6 +1923,22 @@ describe('Send screen', () => {
       await screen.findByText(refusal)
       await edit()
       await waitFor(() => expect(screen.queryByText(refusal)).toBeNull())
+    })
+
+    it('never lets a request’s recycle consent for one asset carry another', async () => {
+      vi.stubGlobal('PointerEvent', MouseEvent)
+      const url = serveTaxi([rule('*', 'either', [['free', 'sats', 0]])])
+      vi.stubEnv('VITE_TAXI_URL', url)
+      vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
+      const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })), { other: 5_000n })
+      await continueWhenReady()
+      fireEvent.click(screen.getByTestId('asset-selector'))
+      fireEvent.click(await screen.findByTestId('asset-bbb-option'))
+      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('BBB'))
+      fireEvent.change(document.querySelector('input[name="send-amount"]')!, { target: { value: '10' } })
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
     })
 
     it('keeps a request that names a sats amount a bitcoin send, even when an asset is picked', async () => {

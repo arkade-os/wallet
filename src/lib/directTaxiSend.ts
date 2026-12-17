@@ -26,7 +26,6 @@ export {
   ReturnedDirectTaxi,
   UnreadableTaxiPayment,
   taxiActivityFromPending,
-  type DirectTaxiMode,
   type DirectTaxiTerms,
 } from '@arkade-taxi/client/wallet'
 

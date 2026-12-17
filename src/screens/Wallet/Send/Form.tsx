@@ -439,7 +439,8 @@ export default function SendForm() {
               : { ok: false, reason: 'unreachable' },
           amount: assetAmt,
           balance: activeAsset.balance,
-          sats: BigInt(Math.floor(availableBalance)),
+          // `available` nets out one carrier whenever an asset coin is spendable; the plan counts those sats.
+          sats: BigInt(Math.floor(availableBalance)) + (availableAssetBalances.length > 0 ? operatorInfo.dust : 0n),
           dust: operatorInfo.dust,
         })
       : undefined
@@ -1395,6 +1396,8 @@ export default function SendForm() {
       setProceed(true)
     } catch (error) {
       if (error instanceof UnreadableTaxiPayment || error instanceof UnreadableAssetPayment) taxiGuard.retry()
+      // The send read the Taxi afresh and may have found it paused or repriced: plan the retry from that.
+      if (payViaDirectTaxi) taxiRead.refresh()
       if (stale()) return setProcessing(false)
       if (error instanceof PaymentDeclined) return setProcessing(false)
       try {
@@ -1428,6 +1431,7 @@ export default function SendForm() {
   }
 
   const applySendAll = () => {
+    clearSendFailure()
     if (sendInfo.account) {
       setSendInfo({
         ...sendInfo,
