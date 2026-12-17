@@ -1,5 +1,7 @@
 import { verifyReceiveQuote } from '@arkade-taxi/client'
 import {
+  receiverFareUnits,
+  ruleFor,
   taxiClient,
   taxiAssetId,
   type Bip21Taxi,
@@ -27,7 +29,11 @@ export const receiverPaidCarrier = async (
   if (taxi.payer === 'sender') throw new Error('This request requires sender-covered delivery')
   const { senderKey } = payer
   const assetId = taxiAssetId(ctx.assetId)
-  const fare = taxi.fareId ? { fareId: taxi.fareId } : {}
+  // A request names no fare: ask for the free one, the only one the verification below accepts.
+  const fareId =
+    taxi.fareId ??
+    ruleFor(info, ctx.assetId)?.fares.find((f) => f.currency === 'sats' && receiverFareUnits(f, ctx.dust) === 0n)?.id
+  const fare = fareId ? { fareId } : {}
   const fundingExpiry = { kind: ctx.locktimeDomain, value: payer.fundingExpiry }
   const minimum = { kind: ctx.locktimeDomain, value: payer.minimum }
   const quote = await taxiClient(taxi.url, ctx.fetch).requestReceiveQuote({
