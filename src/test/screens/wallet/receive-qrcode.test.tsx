@@ -17,7 +17,7 @@ import { MUTINYNET_DEPIX_ASSET_ID, MUTINYNET_USDT_ASSET_ID } from '../../../lib/
 import { AssetsContext } from '../../../providers/assets'
 import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
-import { NavigationContext, Pages } from '../../../providers/navigation'
+import { NavigationContext } from '../../../providers/navigation'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { NotificationsContext } from '../../../providers/notifications'
