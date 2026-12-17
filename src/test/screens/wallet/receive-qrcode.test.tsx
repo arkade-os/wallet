@@ -29,23 +29,21 @@ import { Currencies, Language, Unit } from '../../../lib/types'
 import ReceiveQRCode from '../../../screens/Wallet/Receive/QrCode'
 import fixtures from '../../fixtures.json'
 
-vi.mock('../../../screens/Wallet/Receive/TaxiChoice', () => ({
-  default: ({ onChange, receiverAddress }: { onChange: (taxi: unknown) => void; receiverAddress: string }) => (
-    <button
-      data-receiver={receiverAddress}
-      onClick={() =>
-        onChange({
-          url: 'http://localhost:3001',
-          fareId: 'free',
-          payer: 'receiver',
-          operatorKey: 'ab'.repeat(32),
-        })
-      }
-    >
-      Choose Taxi
-    </button>
-  ),
-}))
+type TaxiAsk = { url: string; receiverAddress: string } | undefined
+type TaxiAnswer = (ask: TaxiAsk) => { checking: boolean; taxi?: { payer: string; url: string; operatorKey: string } }
+const requestTaxi = vi.hoisted(() => ({ answer: (() => ({ checking: false })) as TaxiAnswer }))
+vi.mock('../../../hooks/useRequestTaxi', () => ({ useRequestTaxi: (ask: TaxiAsk) => requestTaxi.answer(ask) }))
+const TAXI_URL = 'http://localhost:7070'
+const taxiFor =
+  (address: string, payer = 'receiver') =>
+  (ask: TaxiAsk) =>
+    ask?.receiverAddress === address
+      ? { checking: false, taxi: { payer, url: ask.url, operatorKey: 'ab'.repeat(32) } }
+      : { checking: false }
+beforeEach(() => {
+  requestTaxi.answer = () => ({ checking: false })
+  vi.unstubAllEnvs()
+})
 
 // Mock qr module used by QrCode component
 vi.mock('qr', () => ({
@@ -1143,28 +1141,28 @@ describe('Receive QR Code screen — Executor addresses', () => {
     await waitFor(async () => expect(await copied()).toContain(DELEGATED))
   })
 
-  it('binds the Taxi choice and its request to the renewal contract it shows', async () => {
+  it('asks the Taxi about the renewal contract it shows', async () => {
+    vi.stubEnv('VITE_TAXI_URL', TAXI_URL)
+    requestTaxi.answer = taxiFor(TWIN)
     const svcWallet = walletOf(async () => DELEGATED)
     const executorSettled = async (): Promise<Settlement> => ({ status: 'success' })
     render(<Harness wallet={{ svcWallet, executorSettled } as any} />)
 
-    const choose = await screen.findByText('Choose Taxi')
-    expect(choose).toHaveAttribute('data-receiver', TWIN)
-    fireEvent.click(choose)
     const uri = await copied()
     expect(uri).toContain(`ark=${TWIN}`)
-    expect(uri).toContain('taxi=')
+    expect(uri).toContain('&taxi=receiver&taxiurl=http%3A%2F%2Flocalhost%3A7070')
     expect(uri).not.toContain(OWN)
   })
 
-  it('drops a Taxi choice made for the own address once the QR moves to the renewal contract', async () => {
+  it('drops the Taxi answered for the own address once the QR moves to the renewal contract', async () => {
+    vi.stubEnv('VITE_TAXI_URL', TAXI_URL)
+    requestTaxi.answer = taxiFor(OWN)
     let registered = false
     const svcWallet = { ...walletOf(async () => DELEGATED), getAddress: async () => (registered ? TWIN : OWN) }
     const failed = async (): Promise<Settlement> => ({ status: 'failure' })
     const { rerender } = render(
       <Harness wallet={{ svcWallet, executorSettled: failed, executorSettledCount: 0 } as any} />,
     )
-    fireEvent.click(await screen.findByText('Choose Taxi'))
     expect(await copied()).toContain(`ark=${OWN}`)
     expect(await copied()).toContain('taxi=')
 
@@ -1174,7 +1172,6 @@ describe('Receive QR Code screen — Executor addresses', () => {
 
     await waitFor(async () => expect(await copied()).toContain(`ark=${TWIN}`))
     expect(await copied()).not.toContain('taxi=')
-    expect(screen.getByText('Choose Taxi')).toHaveAttribute('data-receiver', TWIN)
   })
 
   it('keeps an amount entered while the addresses were still being read', async () => {
@@ -1190,26 +1187,58 @@ describe('Receive QR Code screen — Executor addresses', () => {
   })
 })
 
-describe('Receive QR Taxi selection', () => {
-  it('encodes the verified Taxi only in the Any wallet link, without its local operator pin', async () => {
+describe('Receive QR Taxi request', () => {
+  const lastCopied = () => copyToClipboardMock.mock.calls.at(-1)?.[0] as string
+  beforeEach(() => copyToClipboardMock.mockClear())
+
+  it('names the Taxi only in the Any wallet link, without its operator key', async () => {
+    vi.stubEnv('VITE_TAXI_URL', TAXI_URL)
+    requestTaxi.answer = taxiFor('ark1testaddr')
     renderReceiveQrCode(tapFixture())
-    fireEvent.click(await screen.findByText('Choose Taxi'))
-    fireEvent.click(screen.getByRole('button', { name: 'Copy QR code' }))
-    await waitFor(() => expect(copyToClipboardMock.mock.calls.at(-1)?.[0]).toContain('taxi='))
-    expect(copyToClipboardMock.mock.calls.at(-1)?.[0]).not.toContain('ab'.repeat(32))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    await waitFor(() => expect(lastCopied()).toContain('&taxi=receiver&taxiurl='))
+    expect(lastCopied()).not.toContain('ab'.repeat(32))
     fireEvent.click(await screen.findByRole('button', { name: /^Other formats/ }))
     fireEvent.click(screen.getByRole('radio', { name: /^Arkade address/ }))
-    expect(screen.getByText('Choose Taxi')).not.toBeVisible()
     fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
-    await waitFor(() => expect(copyToClipboardMock.mock.calls.at(-1)?.[0]).toBe('ark1testaddr'))
+    await waitFor(() => expect(lastCopied()).toBe('ark1testaddr'))
   })
 
-  it('drops the prior Taxi choice when the receive address changes', async () => {
+  it('holds the QR while the Taxi is checked, then shows it once', async () => {
+    vi.stubEnv('VITE_TAXI_URL', TAXI_URL)
+    const checking = vi.fn<TaxiAnswer>(() => ({ checking: true }))
+    requestTaxi.answer = checking
     const view = renderReceiveQrCode(tapFixture())
-    fireEvent.click(await screen.findByText('Choose Taxi'))
-    view.rerender(buildTree(tapFixture({ off: 'ark1newaddr', bd: 'bc1newaddr' })))
+    await waitFor(() =>
+      expect(checking).toHaveBeenCalledWith(expect.objectContaining({ receiverAddress: 'ark1testaddr' })),
+    )
+    expect(screen.queryByTestId('receive-qr')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
+
+    requestTaxi.answer = taxiFor('ark1testaddr')
+    view.rerender(buildTree(tapFixture()))
     fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
-    await waitFor(() => expect(copyToClipboardMock.mock.calls.at(-1)?.[0]).toContain('ark1newaddr'))
-    expect(copyToClipboardMock.mock.calls.at(-1)?.[0]).not.toContain('taxi=')
+    await waitFor(() => expect(lastCopied()).toContain('&taxi=receiver'))
+  })
+
+  it("leaves the Taxi's URL out of an asset request when it is the network's own", async () => {
+    const assetId = 'ab'.repeat(32)
+    requestTaxi.answer = taxiFor('ark1testaddr', 'sender')
+    renderReceiveQrCode({
+      ...tapFixture(),
+      network: 'mutinynet',
+      flow: { recvInfo: { ...tapFixture().flow!.recvInfo!, assetId } },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    await waitFor(() => expect(lastCopied()).toMatch(new RegExp(`assetid=${assetId}&amount=0&taxi=sender$`)))
+  })
+
+  it('asks nothing of a Taxi on a network without one', async () => {
+    const asked = vi.fn(() => ({ checking: false }))
+    requestTaxi.answer = asked
+    renderReceiveQrCode(tapFixture())
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    await waitFor(() => expect(lastCopied()).toContain('ark1testaddr'))
+    expect(asked).not.toHaveBeenCalledWith(expect.anything())
   })
 })

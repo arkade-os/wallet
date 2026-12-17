@@ -1537,7 +1537,7 @@ describe('Send screen', () => {
         arkAddress: receiver,
         recipient:
           rail === 'native'
-            ? encodeBip21Asset(receiver, assetId, 1000n, 2, { url: 'http://localhost:7070' })
+            ? encodeBip21Asset(receiver, assetId, 1000n, 2, { payer: 'receiver', url: 'http://localhost:7070' })
             : receiver,
         assets: [{ assetId, amount: 1000n }],
         satoshis: 0,

@@ -10,7 +10,10 @@ export {
   receiverFareUnits,
   ruleFor,
   taxiClient,
+  vetAssetTaxi,
+  vetBitcoinTaxi,
   type TaxiFare,
+  type TaxiParams,
   type TaxiProbeContext,
 } from '@arkade-taxi/client/wallet'
 

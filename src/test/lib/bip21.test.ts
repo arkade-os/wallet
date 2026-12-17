@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import fixtures from '../fixtures.json'
-import { Bip21Taxi, decodeBip21, encodeBip21, encodeBip21Asset, encodeBitcoinLink } from '../../lib/bip21'
+import { decodeBip21, encodeBip21, encodeBip21Asset, encodeBitcoinLink } from '../../lib/bip21'
 import { toSatoshis } from '../../lib/format'
 
 const ARK = 'ark1qtaxitest'
 const ASSET = 'testasset'
-const KEY = 'a'.repeat(64)
 
 describe('bip21 utilities', () => {
   describe('decodeBip21', () => {
@@ -75,42 +74,24 @@ describe('bip21 utilities', () => {
       expect(() => decodeBip21('invalidBip21')).toThrow('Invalid BIP21 URI')
     })
 
-    it('accepts uppercase param names with a lowercase key value', () => {
-      const uri = `bitcoin:?ark=${ARK}&ASSETID=${ASSET}&amount=500&TAXI=https%3A%2F%2Ftaxi.example&TaxiKey=${KEY}`
-      expect(decodeBip21(uri).taxi).toEqual({ url: 'https://taxi.example', operatorKey: KEY })
+    it('reads the Taxi payer in any case, and the Taxi only when the request names one', () => {
+      expect(decodeBip21(`bitcoin:?ark=${ARK}&ASSETID=${ASSET}&amount=500&TAXI=Receiver`).taxi).toEqual({
+        payer: 'receiver',
+      })
+      expect(decodeBip21(`bitcoin:?ark=${ARK}&taxi=sender&taxiurl=http%3A%2F%2Flocalhost%3A7070`).taxi).toEqual({
+        payer: 'sender',
+        url: 'http://localhost:7070',
+      })
     })
 
-    it('drops all three taxi params when the key value has uppercase letters', () => {
-      const uri = `bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&taxi=https%3A%2F%2Ftaxi.example&taxikey=${KEY.toUpperCase()}`
-      const out = decodeBip21(uri)
-      expect(out.taxi).toBeUndefined()
-      expect(out.assetId).toBe(ASSET)
-      expect(out.assetAmount).toBe('500')
-    })
-
-    it('accepts a Taxi URL without taxikey', () => {
-      const out = decodeBip21(`bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&taxi=https%3A%2F%2Ftaxi.example`)
-      expect(out.taxi).toEqual({ url: 'https://taxi.example' })
-      expect(out.assetAmount).toBe('500')
-    })
-
-    it('drops a taxikey that is not 64 lowercase hex characters', () => {
-      expect(decodeBip21(`bitcoin:?ark=${ARK}&taxi=https%3A%2F%2Ftaxi.example&taxikey=NOTHEX`).taxi).toBeUndefined()
-    })
-
-    it('drops a non-http taxi url', () => {
-      expect(decodeBip21(`bitcoin:?ark=${ARK}&taxi=file%3A%2F%2F%2Fetc&taxikey=${KEY}`).taxi).toBeUndefined()
-    })
-
-    it('drops an orphan taxifare with no valid taxi/taxikey', () => {
-      const out = decodeBip21(`bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&taxifare=flat`)
+    it.each([
+      'taxi=https%3A%2F%2Ftaxi.example&taxipayer=receiver',
+      'taxi=both',
+      'taxi=receiver&taxiurl=file%3A%2F%2F%2Fetc',
+    ])('reads no Taxi from %s, and still reads the rest', (taxi) => {
+      const out = decodeBip21(`bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&${taxi}`)
       expect(out.taxi).toBeUndefined()
       expect(out.assetAmount).toBe('500')
-    })
-
-    it('treats an empty taxifare as absent', () => {
-      const out = decodeBip21(`bitcoin:?ark=${ARK}&taxi=https%3A%2F%2Ftaxi.example&taxikey=${KEY}&taxifare=`)
-      expect(out.taxi).toEqual({ url: 'https://taxi.example', operatorKey: KEY })
     })
 
     it('should decode a bip21 URI with an asset ID', () => {
@@ -146,32 +127,13 @@ describe('bip21 utilities', () => {
         'bitcoin:?lightning=alice@lnurl.test',
       )
     })
-  })
 
-  describe('URL-only Taxi requests', () => {
-    it('encodes and decodes the URL and preference without a public key', () => {
-      const taxi = { url: 'https://taxi.example', payer: 'sender' as const }
-      const uri = encodeBip21Asset(ARK, ASSET, 500n, 0, taxi)
-      expect(uri).not.toContain('taxikey')
-      expect(decodeBip21(uri).taxi).toEqual(taxi)
-    })
-  })
-
-  describe('Taxi repayment preference', () => {
-    it.each(['receiver', 'sender'] as const)('round trips %s for bitcoin and assets', (payer) => {
-      const taxi = { url: 'https://taxi.example', operatorKey: KEY, fareId: 'flat', payer }
-      for (const uri of [encodeBip21('bc1x', ARK, '', 50, '', taxi), encodeBip21Asset(ARK, ASSET, 500n, 0, taxi)]) {
-        expect(uri).toContain('&taxipayer=' + payer)
-        expect(decodeBip21(uri).taxi).toEqual(taxi)
-      }
-    })
-    it('refuses to weaken sender-covered requests when their Taxi descriptor is invalid', () => {
-      expect(() => decodeBip21('bitcoin:?taxikey=broken&taxipayer=sender')).toThrow('Invalid Taxi repayment preference')
-    })
-    it.each(['invalid', '', 'receiver&TaxiPayer=sender'])('refuses an ambiguous preference %s', (value) => {
-      expect(() =>
-        decodeBip21('bitcoin:?taxi=https%3A%2F%2Ftaxi.example&taxikey=' + KEY + '&taxipayer=' + value),
-      ).toThrow('Invalid Taxi repayment preference')
+    it('names a Taxi only beside ark=, and decodes it back', () => {
+      const taxi = { payer: 'receiver' as const, url: 'http://localhost:7070' }
+      const uri = encodeBitcoinLink({ address: 'bc1x', ark: ARK, sats: 100, taxi })
+      expect(uri).toBe(`bitcoin:bc1x?ark=${ARK}&amount=0.000001&taxi=receiver&taxiurl=http%3A%2F%2Flocalhost%3A7070`)
+      expect(decodeBip21(uri)).toMatchObject({ satoshis: 100, taxi })
+      expect(encodeBitcoinLink({ address: 'bc1x', sats: 100, taxi })).toBe('bitcoin:bc1x?amount=0.000001')
     })
   })
 
@@ -193,42 +155,23 @@ describe('bip21 utilities', () => {
       expect(uri).not.toContain(',')
       expect(uri).toContain('amount=1000')
     })
-
-    it('names a Taxi for a sub-dust amount, and decodes it back', () => {
-      const taxi: Bip21Taxi = { url: 'https://taxi.example', operatorKey: KEY, fareId: 'flat' }
-      const uri = encodeBip21('bc1x', ARK, '', 100, '', taxi)
-      expect(uri).toBe(
-        `bitcoin:bc1x?ark=${ARK}&amount=0.000001&taxi=https%3A%2F%2Ftaxi.example&taxikey=${KEY}&taxifare=flat`,
-      )
-      expect(decodeBip21(uri)).toMatchObject({ satoshis: 100, taxi })
-      expect(encodeBip21('bc1x', ARK, '', 100, '')).toBe(`bitcoin:bc1x?ark=${ARK}&amount=0.000001`)
-    })
   })
 
   describe('encodeBip21Asset taxi params', () => {
-    it('encodes the three taxi params', () => {
-      expect(
-        encodeBip21Asset(ARK, ASSET, 500n, 0, { url: 'https://taxi.example', operatorKey: KEY, fareId: 'flat' }),
-      ).toBe(
-        `bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&taxi=https%3A%2F%2Ftaxi.example&taxikey=${KEY}&taxifare=flat`,
+    it('names the payer, and the Taxi only when given one', () => {
+      expect(encodeBip21Asset(ARK, ASSET, 500n, 0, { payer: 'receiver' })).toBe(
+        `bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&taxi=receiver`,
       )
+      const taxi = { payer: 'sender' as const, url: 'https://taxi.example/a?b=c' }
+      const uri = encodeBip21Asset(ARK, ASSET, 500n, 0, taxi)
+      expect(uri).toBe(
+        `bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&taxi=sender&taxiurl=https%3A%2F%2Ftaxi.example%2Fa%3Fb%3Dc`,
+      )
+      expect(decodeBip21(uri).taxi).toEqual(taxi)
     })
 
     it('omits the taxi params when none are given', () => {
       expect(encodeBip21Asset(ARK, ASSET, 500n, 0)).toBe(`bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500`)
-    })
-
-    it('round-trips through decode', () => {
-      const taxi: Bip21Taxi = { url: 'https://taxi.example', operatorKey: KEY, fareId: 'flat' }
-      const uri = encodeBip21Asset(ARK, ASSET, 500n, 0, taxi)
-      expect(decodeBip21(uri).taxi).toEqual(taxi)
-    })
-
-    it('percent-encodes the taxikey like its siblings, so it cannot add a parameter', () => {
-      const uri = encodeBip21Asset(ARK, ASSET, 500n, 0, { url: 'https://taxi.example', operatorKey: 'k&taxi=x' })
-      expect(uri).toBe(
-        `bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&taxi=https%3A%2F%2Ftaxi.example&taxikey=k%26taxi%3Dx`,
-      )
     })
   })
 

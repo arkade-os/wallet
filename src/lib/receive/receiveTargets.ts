@@ -1,4 +1,4 @@
-import { encodeBitcoinLink, type Bip21Taxi } from '../bip21'
+import { encodeBitcoinLink, type TaxiParams } from '../bip21'
 
 export type ReceiveMethod = 'full' | 'lnaddress' | 'lightning' | 'ark' | 'btc' | 'token'
 /** Names what Copy puts on the clipboard; the copy button's test id is `${kind}-address-copy`. */
@@ -18,7 +18,7 @@ export interface ReceiveInputs {
   quote?: TokenQuoteInput
   tokensOffered: boolean
   /** A Taxi request; only the Any wallet link carries it. */
-  taxi?: Bip21Taxi
+  taxi?: TaxiParams
 }
 export interface ReceiveTarget {
   qr: string

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button'
 import Padded from '../../../components/Padded'
 import QrCode from '../../../components/QrCode'
@@ -12,9 +12,9 @@ import { canBrowserShareData, shareData } from '../../../lib/share'
 import FlexCol from '../../../components/FlexCol'
 import FlexRow from '../../../components/FlexRow'
 import { LimitsContext } from '../../../providers/limits'
-import { Asset, Coin, ExtendedVirtualCoin, type WalletUpdate } from '@arkade-os/sdk'
+import { Asset, Coin, ExtendedVirtualCoin, type NetworkName, type WalletUpdate } from '@arkade-os/sdk'
 import LoadingLogo from '../../../components/LoadingLogo'
-import { encodeBip21, encodeBip21Asset, type Bip21Taxi } from '../../../lib/bip21'
+import { encodeBip21, encodeBip21Asset } from '../../../lib/bip21'
 import { atomicToUnits, unitsToAtomic } from '../../../lib/assets'
 import ErrorMessage from '../../../components/Error'
 import { getDisplayAddresses } from '../../../lib/operator'
@@ -62,7 +62,9 @@ import {
 import { decodeInvoice } from '../../../lib/bolt11'
 import LnurlRailPanel from './LnurlRail'
 import { ReceiverClaimsContext } from '../../../providers/receiverClaims'
-import TaxiChoice from './TaxiChoice'
+import { useRequestTaxi } from '../../../hooks/useRequestTaxi'
+import { getDefaultTaxiUrlForNetwork, getReceiverTaxiUrlForNetwork } from '../../../lib/constants'
+import { taxiParamsFor } from '../../../lib/taxiPlan'
 import ReceiveFormats, { FormatsCard, type FormatRow } from './ReceiveFormats'
 import { useTranslation } from '../../../providers/language'
 import { TokenOnChainLogo } from '../../../components/ChainLogo'
@@ -133,7 +135,6 @@ export default function ReceiveQRCode() {
   const copyToClipboard = useCopyToClipboard()
 
   const [assetAmount, setAssetAmount] = useState(BigInt(0))
-  const [taxiSelection, setTaxiSelection] = useState<{ requestId: string; value: Bip21Taxi }>()
   const [amountTextValue, setAmountTextValue] = useState('')
   // The sheet's amount as typed, so a denomination switch re-expresses it without the rounding of re-parsing.
   const [sheetSats, setSheetSats] = useState(0)
@@ -208,10 +209,19 @@ export default function ReceiveQRCode() {
   const [btcAddress, setBtcAddress] = useState(boardingAddr)
   const [bip21Uri, setBip21Uri] = useState('')
   const bitcoinTaxiRequest = !isAssetReceive && (satoshis ?? 0) >= 0 && (satoshis ?? 0) < Number(operatorInfo.dust)
-  // Keyed to the address the QR and TaxiChoice both read, so a choice never outlives it.
-  const taxiRequestId = `${operatorInfo.network}:${assetId ?? ''}:${satoshis}:${arkAddress}`
-  const taxi = taxiSelection?.requestId === taxiRequestId ? taxiSelection.value : undefined
-  const setTaxi = (value?: Bip21Taxi) => setTaxiSelection(value ? { requestId: taxiRequestId, value } : undefined)
+  const network = operatorInfo.network as NetworkName
+  const taxiUrl = operatorInfo.network ? getReceiverTaxiUrlForNetwork(network) : undefined
+  // The address the QR will carry, which a claim repays from: not `arkAddress`, which trails it by a render.
+  const taxiReceiver = addressesCurrent && vtxoTxsAllowed() ? ownAddresses?.offchainAddr : undefined
+  const requestTaxi = useRequestTaxi(
+    taxiUrl && taxiReceiver && (isAssetReceive || bitcoinTaxiRequest)
+      ? { url: taxiUrl, assetId: assetId || undefined, satoshis: satoshis ?? 0, receiverAddress: taxiReceiver }
+      : undefined,
+    operatorInfo,
+    svcWallet,
+  )
+  const taxi = requestTaxi.taxi
+  const taxiParams = taxi && taxiParamsFor(taxi.payer, taxi.url, getDefaultTaxiUrlForNetwork(network))
 
   // Fetch addresses on mount, and again once the Executor registration settles: until then the SDK may answer with
   // the wallet's own boarding address, which the Executor does not watch. The read waits (bounded) for it.
@@ -293,7 +303,6 @@ export default function ReceiveQRCode() {
     method === 'token' ? tokenId : undefined,
   )
   const activeToken = tokenRails.rails.find((r) => r.id === tokenId)
-  const requestTaxi = taxi ? { url: taxi.url, fareId: taxi.fareId, payer: taxi.payer } : undefined
   const inputs: ReceiveInputs = {
     ark: addressesCurrent ? arkAddress : '',
     btc: addressesCurrent ? btcAddress : '',
@@ -307,7 +316,7 @@ export default function ReceiveQRCode() {
       lnurlConfigured &&
       config.receiveViaTokens &&
       (satoshis ? tokenRails.rails : tokenRails.options).length > 0,
-    taxi: bitcoinTaxiRequest ? requestTaxi : undefined,
+    taxi: bitcoinTaxiRequest ? taxiParams : undefined,
   }
   const methods = receiveMethods(inputs)
   // A method with nothing to put in the QR (its invoice failed, its token left the amount's bounds) shows Any wallet;
@@ -318,26 +327,28 @@ export default function ReceiveQRCode() {
     methods.includes(method) && holdsQr ? method : methods[0] === 'lnaddress' ? 'lnaddress' : 'full'
   // Only the BIP21 link carries ark= and so a Taxi request: an asset's QR always, bitcoin's as Any wallet.
   const taxiShown = Boolean(isAssetReceive) || shown === 'full'
+  // Shown once, with or without the Taxi: a QR that changed under a payer's camera could be paid as either.
+  const qrReady = addressesCurrent && !(requestTaxi.checking && taxiShown)
   // The bare Arkade address would drop assetid= and have the payer send BTC, so the asset QR is always its link.
   const target = isAssetReceive
     ? bip21Uri
       ? { qr: bip21Uri, copy: bip21Uri, kind: 'bip21' as const }
       : undefined
     : receiveTarget(shown, inputs)
-  const qrCodeValue = addressesCurrent ? (target?.qr ?? '') : ''
+  const qrCodeValue = qrReady ? (target?.qr ?? '') : ''
   const generating = shown === 'token' ? tokenRails.quoting : generatingInvoice
   const createBip21 = (): { ark: string; btc: string; bip21: string } => {
     const ark = vtxoTxsAllowed() ? ownAddresses?.offchainAddr || '' : ''
     const btc = utxoTxsAllowed() ? ownAddresses?.boardingAddr || '' : ''
     const bip21 = isAssetReceive
-      ? encodeBip21Asset(ark, assetId, assetAmount, assetMeta?.metadata?.decimals, ark ? requestTaxi : undefined)
+      ? encodeBip21Asset(ark, assetId, assetAmount, assetMeta?.metadata?.decimals, ark ? taxiParams : undefined)
       : encodeBip21(btc, ark, invoice, satoshis, lnurl)
 
     return { ark, btc, bip21 }
   }
 
-  // Build BIP21 URI
-  useEffect(() => {
+  // Before paint: the asset QR shows this URI, which must already carry the Taxi when the QR first appears.
+  useLayoutEffect(() => {
     if (!addressesLoaded) return
 
     const { ark, btc, bip21 } = createBip21()
@@ -566,7 +577,7 @@ export default function ReceiveQRCode() {
   const quoteExpired = shown === 'token' && tokenRails.expired
   const data = { title: t('wallet.receive'), text: qrCodeValue }
   const shareDisabled =
-    !addressesCurrent ||
+    !qrReady ||
     !canBrowserShareData(data) ||
     sharing ||
     hasError ||
@@ -574,8 +585,8 @@ export default function ReceiveQRCode() {
     generating ||
     quoteExpired ||
     (shown === 'token' && !tokenRails.quote)
-  const copyValue = addressesCurrent ? (target?.copy ?? '') : ''
-  const copyDisabled = hasError || !addressesCurrent || !copyValue || generating || quoteExpired || noPaymentMethods
+  const copyValue = qrReady ? (target?.copy ?? '') : ''
+  const copyDisabled = hasError || !qrReady || !copyValue || generating || quoteExpired || noPaymentMethods
 
   // Whether an amount is currently requested. Keyed off assetMeta to match how
   // handleAmountConfirm/handleAmountClear decide between asset units and sats.
@@ -742,7 +753,7 @@ export default function ReceiveQRCode() {
     </>
   )
   const pillClass = 'flex min-w-0 items-center gap-2 rounded-full bg-neutral-50 py-1.5 pr-4 pl-1.5 font-semibold'
-  const showingQr = addressesCurrent && !hasError && !noPaymentMethods && Boolean(bip21Uri)
+  const showingQr = qrReady && !hasError && !noPaymentMethods && Boolean(bip21Uri)
 
   return (
     <>
@@ -777,7 +788,7 @@ export default function ReceiveQRCode() {
           <FlexCol gap='0.75rem' centered>
             {hasError ? (
               <ErrorMessage error text={t('receive.failedToGetAddress', { error: addressError ?? '' })} />
-            ) : !addressesCurrent || (!bip21Uri && !noPaymentMethods) ? (
+            ) : !qrReady || (!bip21Uri && !noPaymentMethods) ? (
               <LoadingLogo text={t('common.loading')} />
             ) : noPaymentMethods ? (
               <p>{t('receive.noPaymentMethods')}</p>
@@ -912,29 +923,6 @@ export default function ReceiveQRCode() {
               </>
             )}
             {showingQr ? <LnurlRailPanel rail={lnurlRail} /> : null}
-            {showingQr && (assetId || bitcoinTaxiRequest) && arkAddress ? (
-              <div hidden={!taxiShown}>
-                {assetId ? (
-                  <TaxiChoice
-                    key={taxiRequestId}
-                    assetId={assetId}
-                    receiverAddress={arkAddress}
-                    ticker={assetPresentation.ticker}
-                    decimals={assetMeta?.metadata?.decimals}
-                    value={taxi}
-                    onChange={setTaxi}
-                  />
-                ) : (
-                  <TaxiChoice
-                    key={taxiRequestId}
-                    satoshis={satoshis}
-                    receiverAddress={arkAddress}
-                    value={taxi}
-                    onChange={setTaxi}
-                  />
-                )}
-              </div>
-            ) : null}
             {/* In the flow, not a fixed footer: pinned, it covered the buttons on short phones. */}
             {showingQr && !isAssetReceive ? <FormatsCard onClick={() => setFormatsOpen(true)} /> : null}
           </FlexCol>

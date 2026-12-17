@@ -88,7 +88,8 @@ import {
   DropdownMenuTrigger,
 } from '../../../components/ui/dropdown-menu'
 import { hapticLight } from '../../../lib/haptics'
-import { getReceiverTaxiUrlForNetwork, testDomains } from '../../../lib/constants'
+import { getDefaultTaxiUrlForNetwork, getReceiverTaxiUrlForNetwork, testDomains } from '../../../lib/constants'
+import { taxiTargetFor } from '../../../lib/taxiPlan'
 import UnverifiedBadge from '../../../components/UnverifiedBadge'
 import { useTranslation } from '../../../providers/language'
 import {
@@ -658,9 +659,9 @@ export default function SendForm() {
         return setRecipient(url.searchParams.get('lightning')!)
       }
       if (lowerCaseData.trim().startsWith('bitcoin:')) {
-        const { address, arkAddress, invoice, lnUrl, satoshis, assetId, assetAmount, taxi } = decodeBip21(
-          recipient.trim(),
-        )
+        const decoded = decodeBip21(recipient.trim())
+        const { address, arkAddress, invoice, lnUrl, satoshis, assetId, assetAmount } = decoded
+        const taxi = taxiTargetFor(decoded.taxi, getDefaultTaxiUrlForNetwork(operatorInfo.network as NetworkName))
         if (!address && !arkAddress && !invoice && !lnUrl) return setRecipientError(t('send.unableToParseBip21'))
         if (assetId) {
           setReceiverTaxi(taxi ? { taxi, assetId } : undefined)

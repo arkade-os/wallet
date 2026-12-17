@@ -152,8 +152,8 @@ export const getExecutorParams = (network: NetworkName): DelegationOptions => ({
   maxFee: 1_000,
 })
 
-// The Taxi a receiver may name in his own asset requests. Its operator key is read from its
-// /v1/info, never pinned; a network with no entry hides the option.
+// The Taxi a receiver's requests use, and a payer's when a request names none. Its operator key is read from its
+// /v1/info, never pinned; a network with no entry has no Taxi.
 const RECEIVER_TAXI_URL: Record<NetworkName, string | null> = {
   bitcoin: null,
   mutinynet: 'https://taxi.mutinynet.arkade.sh',
@@ -164,3 +164,7 @@ const RECEIVER_TAXI_URL: Record<NetworkName, string | null> = {
 
 export const getReceiverTaxiUrlForNetwork = (network: NetworkName): string | undefined =>
   serviceUrlForNetwork(import.meta.env.VITE_TAXI_URL, RECEIVER_TAXI_URL, network)
+
+// Not the env override: a request leaves out only the Taxi every payer's wallet already knows.
+export const getDefaultTaxiUrlForNetwork = (network: NetworkName): string | undefined =>
+  RECEIVER_TAXI_URL[network] ?? undefined
