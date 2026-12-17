@@ -1,4 +1,4 @@
-import type { PendingAssetPayment } from '../../../lib/pendingAssetPayment'
+import { UnreadableAssetPayment, type PendingAssetPayment } from '../../../lib/pendingAssetPayment'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BrantaEnvironment, BrantaService, VerifyStatus, type Payment, type VerifyResult } from '@branta-ops/branta'
 import Button from '../../../components/Button'
@@ -99,6 +99,8 @@ import {
   resumePendingDirectTaxi,
   ReturnedDirectTaxi,
   sendDirectTaxi,
+  UnreadableTaxiPayment,
+  withTaxiPaymentLock,
   type DirectTaxiMode,
   type DirectTaxiTerms,
 } from '../../../lib/directTaxiSend'
@@ -1308,7 +1310,7 @@ export default function SendForm() {
         )
         // The journal no longer names this transfer: replay the attempt still held here rather than
         // free the screen, since a dropped journal write leaves a payment in flight with no record.
-        txid = resumed ?? (await pending.resume())
+        txid = resumed ?? (await withTaxiPaymentLock(svcWallet, operatorInfo.network, () => pending.resume()))
       } else {
         const [asset] = canUseDirectTaxi ? originalSend.assets! : []
         const url = asset ? directTaxiUrl : subdustTaxiUrl
@@ -1424,6 +1426,7 @@ export default function SendForm() {
       }
       setProceed(true)
     } catch (error) {
+      if (error instanceof UnreadableTaxiPayment || error instanceof UnreadableAssetPayment) taxiGuard.retry()
       if (stale()) return setProcessing(false)
       if (error instanceof PaymentDeclined) return setProcessing(false)
       try {

@@ -47,6 +47,7 @@ import {
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { ArkAddress, SingleKey } from '@arkade-os/sdk'
+import { hex } from '@scure/base'
 
 vi.mock('../../../components/SheetModal', () => ({
   default: ({ isOpen, children }: { isOpen: boolean; children?: React.ReactNode }) =>
@@ -1378,19 +1379,59 @@ describe('Send screen', () => {
     expect(resume).toHaveBeenCalledOnce()
   })
 
-  it('replays the held payment when the journal no longer names its transfer', async () => {
-    const { payment, resume } = pendingPayment()
-    vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
-    vi.mocked(resumePendingDirectTaxi).mockResolvedValue(undefined)
-    const { navigate, setSendInfo } = appSendSetup(false)
-    fireEvent.click(await screen.findByText('Check Taxi payment'))
-    await waitFor(() => expect(resume).toHaveBeenCalledOnce())
-    expect(setSendInfo).toHaveBeenCalledWith({
-      arkAddress: 'old-taxi-recipient',
-      satoshis: 100,
-      txid: 'old-taxi-txid',
+  it('replays the held payment under the same lock when the journal no longer names its transfer', async () => {
+    const locks = navigator.locks
+    let locked = false
+    const request = vi.fn(async (_key: string, run: () => Promise<unknown>) => {
+      locked = true
+      try {
+        return await run()
+      } finally {
+        locked = false
+      }
     })
-    expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess)
+    Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true })
+    try {
+      const { payment, resume } = pendingPayment()
+      const insideLock: boolean[] = []
+      resume.mockImplementation(async () => {
+        insideLock.push(locked)
+        return 'old-taxi-txid'
+      })
+      vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+      vi.mocked(resumePendingDirectTaxi).mockResolvedValue(undefined)
+      const { navigate, setSendInfo } = appSendSetup(false)
+      fireEvent.click(await screen.findByText('Check Taxi payment'))
+      await waitFor(() => expect(resume).toHaveBeenCalledOnce())
+      expect(insideLock).toEqual([true])
+      const sender = hex.encode(await mockSvcWallet.identity.xOnlyPublicKey())
+      expect(request).toHaveBeenCalledWith(`directTaxiPending:regtest:${sender}`, expect.any(Function))
+      expect(setSendInfo).toHaveBeenCalledWith({
+        arkAddress: 'old-taxi-recipient',
+        satoshis: 100,
+        txid: 'old-taxi-txid',
+      })
+      expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess)
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
+    }
+  })
+
+  it('blocks every send when the held Taxi payment turns unreadable during its check', async () => {
+    const { payment, resume } = pendingPayment()
+    const refusal = new UnreadableTaxiPayment('directTaxiPending:regtest:11', undefined)
+    vi.mocked(getPendingDirectTaxi)
+      .mockResolvedValueOnce(payment)
+      .mockResolvedValueOnce(payment)
+      .mockRejectedValue(refusal)
+    vi.mocked(resumePendingDirectTaxi).mockRejectedValue(refusal)
+    appSendSetup(false)
+    fireEvent.click(await screen.findByText('Check Taxi payment'))
+    await screen.findByText("An unfinished payment record can't be read.")
+    expect(screen.getByText('Discard record')).toBeInTheDocument()
+    expect(screen.getByText('Check Taxi payment').closest('button')).toBeDisabled()
+    expect(resume).not.toHaveBeenCalled()
     expect(sendDirectTaxi).not.toHaveBeenCalled()
   })
 
@@ -2244,6 +2285,29 @@ describe('a changed recipient', () => {
     await waitFor(() => expect(current.invoice).toBe(fixtures.lib.bolt11.invoice.toLowerCase()), settle)
     expect(sendDestination(current)).toBeUndefined()
     expect(screen.queryByText('Save this payee as a contact')).not.toBeInTheDocument()
+  })
+
+  it('blocks every send when the asset journal at Continue cannot be read after the amount changed', async () => {
+    const refusal = new UnreadableAssetPayment('pending-asset-payment:regtest:11', undefined)
+    let fail: (error: unknown) => void = () => {}
+    vi.mocked(getPendingDirectTaxi).mockReset().mockResolvedValue(undefined)
+    vi.mocked(getPendingAssetPayment)
+      .mockReset()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+      .mockRejectedValue(refusal)
+    try {
+      const { type } = renderStateful()
+      type(ARK)
+      await waitFor(() => expect(current.arkAddress).toBe(ARK), settle)
+      await clickContinue()
+      act(() => setFlow((prev) => ({ ...prev, satoshis: SATS + 1 })))
+      await act(async () => fail(refusal))
+      await screen.findByText("An unfinished payment record can't be read.")
+      expect(continueButton()).toBeDisabled()
+    } finally {
+      vi.mocked(getPendingAssetPayment).mockReset().mockResolvedValue(undefined)
+    }
   })
 })
 

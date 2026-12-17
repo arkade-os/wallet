@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IWallet } from '@arkade-os/sdk'
 import { useTaxiPaymentGuard } from '../../hooks/useTaxiPaymentGuard'
 import {
@@ -97,6 +97,57 @@ it('clears a transient failure when a retry succeeds', async () => {
   vi.mocked(getPendingDirectTaxi).mockResolvedValue(undefined)
   await act(async () => result.current.retry())
   expect(result.current.state).toBe('clear')
+})
+
+it('ignores a check that a newer one superseded', async () => {
+  let finish: (payment?: PendingDirectTaxi) => void = () => {}
+  vi.mocked(getPendingDirectTaxi)
+    .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    .mockImplementation(() => new Promise(() => {}))
+  const { result } = renderGuard()
+  act(() => result.current.retry())
+  await act(async () => finish(undefined))
+  expect(result.current.state).toBe('checking')
+})
+
+it('stops retrying once the screen is gone', async () => {
+  vi.useFakeTimers()
+  vi.mocked(getPendingDirectTaxi).mockRejectedValue(new Error('the worker is gone'))
+  const { unmount } = renderGuard()
+  await act(async () => {})
+  unmount()
+  await act(() => vi.advanceTimersByTimeAsync(60_000))
+  expect(getPendingDirectTaxi).toHaveBeenCalledTimes(1)
+})
+
+describe('with the real journal readers', () => {
+  const sender = { identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(1) } } as IWallet
+  const renderReal = async (wallet: IWallet) => {
+    const actual = await vi.importActual<typeof import('../../lib/directTaxiSend')>('../../lib/directTaxiSend')
+    vi.mocked(getPendingDirectTaxi).mockImplementation(actual.getPendingDirectTaxi)
+    vi.mocked(getPendingAssetPayment).mockImplementation(actual.getPendingAssetPayment)
+    return renderHook(() => useTaxiPaymentGuard({ wallet, network: 'regtest', serverUrl: 'https://arkade.example' }))
+  }
+
+  it.each(['directTaxiPending', 'pending-asset-payment'])('pins a corrupt %s journal', async (prefix) => {
+    const key = `${prefix}:regtest:${'01'.repeat(32)}`
+    localStorage.setItem(key, '{')
+    const { result } = await renderReal(sender)
+    await act(async () => {})
+    expect(result.current.state).toBe('unreadable')
+    expect(result.current.unreadableKey).toBe(key)
+  })
+
+  it('retries a failing identity instead of offering a discard', async () => {
+    vi.useFakeTimers()
+    const failing = {
+      identity: { xOnlyPublicKey: () => Promise.reject(new Error('the worker is gone')) },
+    } as unknown as IWallet
+    const { result } = await renderReal(failing)
+    await act(() => vi.advanceTimersByTimeAsync(7000))
+    expect(result.current.state).toBe('failed')
+    expect(result.current.unreadableKey).toBeUndefined()
+  })
 })
 
 it.each([
