@@ -127,8 +127,8 @@ export default function ClaimSheet({ claim, plan, claiming, spent, error, onClai
       {descriptor.unclaimedMode === 'reclaim' || descriptor.params.recoveryRecipient !== 'receiver' ? (
         <Text wrap small color='neutral-500' testId='unclaimed-note'>
           {descriptor.params.recoveryRecipient === 'receiver'
-            ? `If you don't claim, this returns to you at ${locktime} and no fare is charged.`
-            : `If you don't claim, Taxi can return this to the sender at ${locktime}.`}
+            ? `If you don't claim by ${locktime}, the Taxi holds it for you.`
+            : `If you don't claim by ${locktime}, the Taxi holds it for the sender.`}
         </Text>
       ) : null}
       {error ? <ErrorMessage error text={error} /> : null}

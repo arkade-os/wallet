@@ -145,3 +145,26 @@ describe('Taxi claim asset amounts', () => {
     },
   )
 })
+
+describe('Taxi claim unclaimed note', () => {
+  it.each([
+    ['receiver', "If you don't claim by block 100, the Taxi holds it for you."],
+    ['sender', "If you don't claim by block 100, the Taxi holds it for the sender."],
+  ] as const)('says the Taxi holds an unclaimed %s-owned payment', (recoveryRecipient, note) => {
+    const descriptor = claim.claim!
+    const owned: ReceiverClaim = {
+      ...claim,
+      claim: { ...descriptor, params: { ...descriptor.params, recoveryRecipient } },
+    }
+    render(
+      <OperatorContext.Provider value={mockOperatorContextValue}>
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <WalletContext.Provider value={mockWalletContextValue}>
+            <ClaimSheet claim={owned} plan={plan} />
+          </WalletContext.Provider>
+        </ConfigContext.Provider>
+      </OperatorContext.Provider>,
+    )
+    expect(screen.getByTestId('unclaimed-note')).toHaveTextContent(note)
+  })
+})
