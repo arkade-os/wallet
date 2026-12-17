@@ -2,7 +2,6 @@ import { UnreadableAssetPayment, type PendingAssetPayment } from '../../../lib/p
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BrantaEnvironment, BrantaService, VerifyStatus, type Payment, type VerifyResult } from '@branta-ops/branta'
 import Button from '../../../components/Button'
-import TaxiDeliveryOptions from '../../../components/TaxiDeliveryOptions'
 import ErrorMessage from '../../../components/Error'
 import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import { NavigationContext, Pages } from '../../../providers/navigation'
@@ -34,7 +33,7 @@ import Content from '../../../components/Content'
 import FlexCol from '../../../components/FlexCol'
 import FlexRow from '../../../components/FlexRow'
 import Keyboard, { KeyboardInputMode } from '../../../components/Keyboard'
-import Text, { TextSecondary } from '../../../components/Text'
+import Text from '../../../components/Text'
 import Shadow from '../../../components/Shadow'
 import Scanner from '../../../components/Scanner'
 import LoadingLogo from '../../../components/LoadingLogo'
@@ -89,7 +88,7 @@ import {
 } from '../../../components/ui/dropdown-menu'
 import { hapticLight } from '../../../lib/haptics'
 import { getDefaultTaxiUrlForNetwork, getReceiverTaxiUrlForNetwork, testDomains } from '../../../lib/constants'
-import { taxiTargetFor } from '../../../lib/taxiPlan'
+import { planAssetSend, planSubdustSend, taxiTargetFor } from '../../../lib/taxiPlan'
 import UnverifiedBadge from '../../../components/UnverifiedBadge'
 import { useTranslation } from '../../../providers/language'
 import {
@@ -101,11 +100,17 @@ import {
   sendDirectTaxi,
   UnreadableTaxiPayment,
   withTaxiPaymentLock,
-  type DirectTaxiMode,
   type DirectTaxiTerms,
 } from '../../../lib/directTaxiSend'
 import { useTaxiPaymentGuard } from '../../../hooks/useTaxiPaymentGuard'
-import { arkadeContextOf, boundedFetch, probeBitcoinTaxi, TAXI_REFUSAL_TEXT } from '../../../lib/receiverTaxi'
+import { useTaxiInfo } from '../../../hooks/useTaxiInfo'
+import {
+  arkadeContextOf,
+  TAXI_REFUSAL_TEXT,
+  vetAssetTaxi,
+  vetBitcoinTaxi,
+  type TaxiInfo,
+} from '../../../lib/receiverTaxi'
 import ContactPicker from '../../../components/ContactPicker'
 import Checkbox from '../../../components/Checkbox'
 import InputContainer from '../../../components/InputContainer'
@@ -212,36 +217,22 @@ function AssetIcon({ asset }: { asset: AssetOption | null }) {
   )
 }
 
-const TAXI_SEND_MODES = {
-  normal: 'Sender pays sats',
-  recycle: 'Receiver uses own sats',
-  purchase: 'Sender pays asset fare',
-  sponsored: 'Sender sponsors carrier',
-} as const
+type VetContext = ReturnType<typeof arkadeContextOf>
 
-const BITCOIN_TAXI_MODES = {
-  normal: 'No Taxi: sub-dust coin',
-  recycle: 'Receiver uses own sats',
-  purchase: 'Receiver needs no sats',
-  sponsored: 'Direct delivery, no claim',
-} as const
+// An operator info this wallet cannot read yet vets no Taxi.
+const vetContextOf = (operatorInfo: Parameters<typeof arkadeContextOf>[0]): VetContext | undefined => {
+  try {
+    return arkadeContextOf(operatorInfo, () => Promise.reject(new Error('planning a Taxi reads no chain tip')))
+  } catch {
+    return undefined
+  }
+}
 
-type SubdustOffer =
-  | { status: 'checking' }
-  | { status: 'unavailable'; reason: string }
-  | { status: 'available'; modes: DirectTaxiMode[]; requestId: string; fareUnits: bigint }
-
-const bitcoinTaxiTerms = ({ mode, assetAmount: sent, fareUnits, carrierSats: topup }: DirectTaxiTerms): string => {
-  const coin = sent + topup
-  const unclaimed = ` If it isn't claimed, your ${sent} sats come back to you.`
-  return (
-    `Send ${sent} sats. Service fee: ${fareUnits === 0n ? 'Free' : `${fareUnits} sats`}. Taxi adds ${topup} sats so it arrives as a full ${coin}-sat coin. ` +
-    (mode === 'recycle'
-      ? `The receiver claims it with a coin of at least ${topup - sent} sats of their own, repaying Taxi.${unclaimed}`
-      : mode === 'purchase'
-        ? `The receiver claims the whole ${coin}-sat coin without sats of their own.${unclaimed}`
-        : `The receiver gets the ${coin}-sat coin directly, with no claim needed.`)
-  )
+// Named, because without a fareId vetBitcoinTaxi prices the Taxi's first fare.
+const freeSubdustOffer = (info: TaxiInfo, ctx: VetContext, receiverAddress: string, amount: bigint) => {
+  const offer = vetBitcoinTaxi(info, ctx, { receiverAddress, amount })
+  const free = offer.ok ? offer.fares.find(({ units }) => units === 0n) : undefined
+  return free ? vetBitcoinTaxi(info, ctx, { receiverAddress, amount, fareId: free.fare.id }) : offer
 }
 
 export default function SendForm() {
@@ -298,7 +289,6 @@ export default function SendForm() {
   const [receiverTaxi, setReceiverTaxi] = useState<{ taxi: Bip21Taxi; assetId: string }>()
   // Apart from receiverTaxi, which routesToReceiverTaxi reads as an asset request.
   const [bitcoinTaxi, setBitcoinTaxi] = useState<Bip21Taxi>()
-  const [subdustOffer, setSubdustOffer] = useState<SubdustOffer>()
   const [approval, setApproval] = useState<{
     terms: AssetPaymentTerms | DirectTaxiTerms
     asset?: Pick<AssetOption, 'decimals' | 'ticker'>
@@ -313,13 +303,12 @@ export default function SendForm() {
       approvalAnswer.current = undefined
     }
   }, [])
-  const directTaxiUserChoice = useRef(false)
-  const [directTaxiMode, setDirectTaxiMode] = useState<'normal' | DirectTaxiMode>('normal')
   const pendingDirectTaxi = useRef<{ payment: PendingDirectTaxi; send: SendInfo }>()
   const [pendingAssetPayment, setPendingAssetPayment] = useState<PendingAssetPayment>()
   const assetPaymentAttempt = useRef<{ quoteId: string; appIntent: typeof appIntent }>()
   const assetPaymentScope = useRef<{ wallet: typeof svcWallet; network: typeof operatorInfo.network }>()
   const [returnedTaxiNotice, setReturnedTaxiNotice] = useState('')
+  const sendFailure = useRef('')
   const [discardingRecord, setDiscardingRecord] = useState(false)
   // Read during render so the guard is paused on the very render the wallet changes, and never
   // reads a journal it cannot own.
@@ -419,8 +408,8 @@ export default function SendForm() {
       sendInfo.arkAddress &&
       directTaxiUrl,
   )
-  // A Taxi the request names is used or refused, never swapped for the network's.
-  const subdustTaxiUrl = bitcoinTaxi?.url ?? getReceiverTaxiUrlForNetwork(operatorInfo.network as NetworkName)
+  // Recycle makes the receiver repay the carrier with its own coin, so only its own request can ask for it.
+  const subdustTaxiUrl = bitcoinTaxi?.payer === 'receiver' ? bitcoinTaxi.url : undefined
   const sendSats = sendInfo.satoshis ?? 0
   const wantsSubdustTaxi = Boolean(
     !isAssetSend &&
@@ -429,86 +418,42 @@ export default function SendForm() {
       sendSats < Number(operatorInfo.dust) &&
       subdustTaxiUrl,
   )
-  const subdustRequestId = `${operatorInfo.url}:${operatorInfo.signerPubkey}:${sendInfo.arkAddress}:${sendSats}:${subdustTaxiUrl}:${bitcoinTaxi?.operatorKey}:${bitcoinTaxi?.fareId}:${bitcoinTaxi?.payer}`
-  const subdustModes =
-    wantsSubdustTaxi && subdustOffer?.status === 'available' && subdustOffer.requestId === subdustRequestId
-      ? subdustOffer.modes
+  // Read whatever the amount, so the plan below never waits on the network when it changes.
+  const taxiUrl = !sendInfo.arkAddress || sendInfo.account ? undefined : isAssetSend ? directTaxiUrl : subdustTaxiUrl
+  const taxiRead = useTaxiInfo(taxiUrl)
+  const taxiChecking = (canUseDirectTaxi || wantsSubdustTaxi) && taxiRead.checking
+  const vetContext = taxiRead.info && vetContextOf(operatorInfo)
+  const assetAmt = sendInfo.account?.amount ?? sendInfo.assets?.[0]?.amount ?? BigInt(0)
+  const assetPlan =
+    activeAsset && !payViaReceiverTaxi && !taxiChecking && assetAmt > BigInt(0) && assetAmt <= activeAsset.balance
+      ? planAssetSend({
+          payer: directRequestTaxi?.payer,
+          taxi: !canUseDirectTaxi
+            ? undefined
+            : taxiRead.info && vetContext
+              ? vetAssetTaxi(taxiRead.info, vetContext, {
+                  receiverAddress: sendInfo.arkAddress!,
+                  assetId: activeAsset.assetId,
+                  amount: assetAmt,
+                })
+              : { ok: false, reason: 'unreachable' },
+          amount: assetAmt,
+          balance: activeAsset.balance,
+          sats: BigInt(Math.floor(availableBalance)),
+          dust: operatorInfo.dust,
+        })
       : undefined
-  const payViaDirectTaxi = (canUseDirectTaxi || Boolean(subdustModes)) && directTaxiMode !== 'normal'
-
-  useEffect(() => {
-    directTaxiUserChoice.current = false
-    setDirectTaxiMode('normal')
-  }, [
-    sendInfo.arkAddress,
-    sendInfo.assets?.[0]?.assetId,
-    sendSats,
-    subdustTaxiUrl,
-    bitcoinTaxi?.operatorKey,
-    bitcoinTaxi?.fareId,
-    bitcoinTaxi?.payer,
-    directRequestTaxi?.payer,
-    directRequestTaxi?.operatorKey,
-    directTaxiUrl,
-  ])
-
-  useEffect(() => {
-    setSubdustOffer(undefined)
-    if (!wantsSubdustTaxi) return
-    if (bitcoinTaxi?.payer === 'sender') {
-      setSubdustOffer({
-        status: 'unavailable',
-        reason:
-          'Sender-covered delivery cannot preserve this exact sub-dust amount. Ask the receiver to request at least the dust amount or use their own sats.',
-      })
-      return
-    }
-    let cancelled = false
-    setSubdustOffer({ status: 'checking' })
-    const check = async (): Promise<SubdustOffer> => {
-      const ctx = {
-        ...arkadeContextOf(operatorInfo, () => Promise.reject(new Error('offering a Taxi reads no chain tip'))),
-        fetch: boundedFetch,
-        pageProtocol: window.location.protocol,
-      }
-      // ponytail: one /v1/info per amount edit; cache per URL if volume matters
-      const offer = await probeBitcoinTaxi(
-        { url: subdustTaxiUrl!, operatorKey: bitcoinTaxi?.operatorKey, fareId: bitcoinTaxi?.fareId },
-        ctx,
-        sendInfo.arkAddress!,
-        BigInt(sendSats),
-      )
-      if (!offer.ok) return { status: 'unavailable', reason: TAXI_REFUSAL_TEXT[offer.reason] }
-      const modes = offer.modes.filter((mode) => mode === 'recycle')
-      return modes.length
-        ? { status: 'available', modes, requestId: subdustRequestId, fareUnits: offer.fareUnits }
-        : { status: 'unavailable', reason: 'it cannot deliver this exact amount' }
-    }
-    check()
-      .catch((error): SubdustOffer => {
-        consoleError(error, 'cannot check the Taxi against this wallet')
-        return { status: 'unavailable', reason: TAXI_REFUSAL_TEXT.unverifiable }
-      })
-      .then((next) => {
-        if (cancelled) return
-        setSubdustOffer(next)
-        if (next.status === 'available' && !directTaxiUserChoice.current) {
-          setDirectTaxiMode(next.modes.includes('recycle') ? 'recycle' : next.modes[0])
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    wantsSubdustTaxi,
-    subdustTaxiUrl,
-    bitcoinTaxi,
-    sendInfo.arkAddress,
-    sendSats,
-    operatorInfo.url,
-    operatorInfo.signerPubkey,
-  ])
+  const subdustPlan =
+    wantsSubdustTaxi && !taxiChecking
+      ? planSubdustSend(
+          bitcoinTaxi?.payer,
+          taxiRead.info && vetContext
+            ? freeSubdustOffer(taxiRead.info, vetContext, sendInfo.arkAddress!, BigInt(Math.floor(sendSats)))
+            : undefined,
+        )
+      : undefined
+  const taxiPlan = isAssetSend ? assetPlan : subdustPlan
+  const payViaDirectTaxi = taxiPlan?.kind === 'taxi'
 
   const RECIPIENT_DEBOUNCE_MS = 800
   const hasAssets = assetBalances.length > 0
@@ -700,12 +645,14 @@ export default function SendForm() {
           }))
         }
         setBitcoinTaxi(taxi)
+        // A request that names its sats is a bitcoin send, whatever asset was picked before it.
+        if (satoshis) setSelectedAsset(null)
         setSendInfo((prev) => ({
           ...prev,
-          account: prev.account,
+          account: satoshis ? undefined : prev.account,
           address,
           arkAddress,
-          assets: prev.assets,
+          assets: satoshis ? undefined : prev.assets,
           invoice,
           lnUrl,
           recipient,
@@ -760,6 +707,7 @@ export default function SendForm() {
         }
       }
       if (isValidLnUrl(lowerCaseData)) {
+        if (isAssetSend) return setRecipientError(t('send.assetsOnlyToArkade'))
         return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, lnUrl: lowerCaseData }))
       }
       setRecipientError(t('send.invalidRecipient'))
@@ -852,7 +800,7 @@ export default function SendForm() {
   // check lnurl conditions
   useEffect(() => {
     // Keyed on the target, not the keystroke: re-entering the same LNURL keeps its conditions.
-    if (!sendInfo.lnUrl || sendInfo.arkAddress) return setLnUrlResponse(undefined)
+    if (!sendInfo.lnUrl || sendInfo.arkAddress || isAssetSend) return setLnUrlResponse(undefined)
     if (sendInfo.invoice && lnUrlResponse) return
     setLnUrlResponse(undefined)
     // A BIP21 carrying an address or invoice beside the LNURL still pays that when the LNURL fails.
@@ -895,7 +843,7 @@ export default function SendForm() {
     return () => {
       live = false
     }
-  }, [sendInfo.arkAddress, sendInfo.lnUrl])
+  }, [sendInfo.arkAddress, sendInfo.lnUrl, isAssetSend])
 
   // check if user wants to send all funds
   useEffect(() => {
@@ -1084,7 +1032,14 @@ export default function SendForm() {
     setProcessing(false)
   }
 
+  // With no delivery left to pick, an edit is how a refused send gets another try; other errors stay.
+  const clearSendFailure = () => {
+    if (pendingAssetPayment || pendingDirectTaxi.current) return
+    setError((current) => (current === sendFailure.current ? '' : current))
+  }
+
   const handleAmountChange = (value: string) => {
+    clearSendFailure()
     setValueSats(undefined)
     setSendAll(false)
     setAmountTextValue(value)
@@ -1124,6 +1079,7 @@ export default function SendForm() {
   }
 
   const handleKeyboardAmountSave = (value: string, inputMode: KeyboardInputMode) => {
+    clearSendFailure()
     setKeys(false)
     if (inputMode === 'asset') return handleAmountChange(value)
     // the form field adopts whichever denomination the keyboard was last in,
@@ -1137,6 +1093,7 @@ export default function SendForm() {
   }
 
   const handleSelectAsset = (asset: AssetOption | null) => {
+    clearSendFailure()
     setShowAssetSelector(false)
     setSelectedAsset(asset)
     if (asset) {
@@ -1158,6 +1115,7 @@ export default function SendForm() {
 
   const handleRecipientChange = (recipient: string) => {
     if (pendingAssetPayment) return
+    clearSendFailure()
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     setRecipient(recipient)
     setValueSats(undefined)
@@ -1169,6 +1127,7 @@ export default function SendForm() {
   }
 
   const handleSelectContact = (address: string) => {
+    clearSendFailure()
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     setRecipient(address)
     setValueSats(undefined)
@@ -1226,6 +1185,18 @@ export default function SendForm() {
     approvalAnswer.current?.(ok)
     approvalAnswer.current = undefined
     setApproval(undefined)
+  }
+
+  // From the quote alone: a plan that said free may meet a fare, and this is where the sender sees it.
+  const taxiTermsText = (
+    { assetId, assetAmount, fareCurrency, fareUnits }: DirectTaxiTerms,
+    asset?: Pick<AssetOption, 'decimals' | 'ticker'>,
+  ) => {
+    const sats = (units: bigint) => `${prettyNumber(Number(units))} ${t('common.sats')}`
+    const units = (value: bigint) => `${prettyAssetAmount(value, asset?.decimals ?? 0)} ${asset?.ticker ?? ''}`
+    const amount = assetId === undefined ? sats(assetAmount) : units(assetAmount)
+    if (fareUnits === BigInt(0)) return t('send.taxiSend', { amount })
+    return t('send.taxiSendFee', { amount, fee: fareCurrency === 'sats' ? sats(fareUnits) : units(fareUnits) })
   }
 
   const assetPaymentSend = (payment: PendingAssetPayment): SendInfo => ({
@@ -1313,18 +1284,15 @@ export default function SendForm() {
         txid = resumed ?? (await withTaxiPaymentLock(svcWallet, operatorInfo.network, () => pending.resume()))
       } else {
         const [asset] = canUseDirectTaxi ? originalSend.assets! : []
-        const url = asset ? directTaxiUrl : subdustTaxiUrl
-        if (!svcWallet || !url || directTaxiMode === 'normal') throw new Error('Taxi payment is unavailable')
+        if (!svcWallet || !taxiUrl || taxiPlan?.kind !== 'taxi') throw new Error('Taxi payment is unavailable')
         txid = await sendDirectTaxi({
           wallet: svcWallet,
           operatorInfo,
-          taxi: asset
-            ? { url, operatorKey: directRequestTaxi?.operatorKey, payer: directRequestTaxi?.payer }
-            : { url, operatorKey: bitcoinTaxi?.operatorKey, fareId: bitcoinTaxi?.fareId, payer: bitcoinTaxi?.payer },
+          taxi: { ...(asset ? directRequestTaxi : bitcoinTaxi), url: taxiUrl, fareId: taxiPlan.fareId },
           receiverAddress: originalSend.arkAddress!,
           assetId: asset?.assetId,
           amount: asset ? asset.amount : BigInt(originalSend.satoshis ?? 0),
-          mode: directTaxiMode,
+          mode: taxiPlan.mode,
           confirmPayment,
         })
       }
@@ -1444,6 +1412,7 @@ export default function SendForm() {
         taxiGuard.retry()
         return handleError(storageError)
       }
+      sendFailure.current = extractError(error)
       handleError(error)
     }
   }
@@ -1524,30 +1493,14 @@ export default function SendForm() {
 
   const { address, arkAddress, lnUrl, invoice, satoshis } = sendInfo
 
-  const assetAmt = sendInfo.account?.amount ?? sendInfo.assets?.[0]?.amount ?? BigInt(0)
-
-  // a partial asset send leaves asset change, and that change needs a second
-  // dust carrier; without one the SDK fails with a bare "Insufficient funds".
-  // Derived, not stored: the server-status effect owns `error` and would
-  // clear this on recovery.
-  const carrierError =
-    !processing &&
-    !payViaReceiverTaxi &&
-    !payViaDirectTaxi &&
-    activeAsset &&
-    assetAmt > BigInt(0) &&
-    assetAmt < activeAsset.balance &&
-    availableBalance < 2 * Number(operatorInfo.dust)
-      ? t('send.partialSendError')
+  // Derived, not stored: the server-status effect owns `error` and would clear this on recovery.
+  const assetRefusal =
+    !processing && assetPlan?.kind === 'refuse'
+      ? assetPlan.taxiRefusal
+        ? `Taxi unavailable: ${TAXI_REFUSAL_TEXT[assetPlan.taxiRefusal]}`
+        : t('send.partialSendError')
       : ''
 
-  const carrierModes: Partial<Record<keyof typeof TAXI_SEND_MODES, string>> | undefined = canUseDirectTaxi
-    ? directRequestTaxi?.payer === 'sender'
-      ? { normal: TAXI_SEND_MODES.normal, purchase: TAXI_SEND_MODES.purchase, sponsored: TAXI_SEND_MODES.sponsored }
-      : TAXI_SEND_MODES
-    : subdustModes
-      ? Object.fromEntries((['normal', ...subdustModes] as const).map((mode) => [mode, BITCOIN_TAXI_MODES[mode]]))
-      : undefined
   const buttonDisabled =
     // 'pending' is the last check's finding, so the records this screen still holds decide, not the state.
     walletChanged || (taxiGuard.state !== 'clear' && taxiGuard.state !== 'pending')
@@ -1560,12 +1513,13 @@ export default function SendForm() {
             ? !(arkAddress && assetAmt > 0) ||
               (activeAsset ? assetAmt > activeAsset.balance && !payViaReceiverTaxi : true) ||
               taxiLacksSats ||
-              Boolean(carrierError) ||
+              taxiChecking ||
+              assetPlan?.kind === 'refuse' ||
               operatorInfo.unreachable ||
               Boolean(error) ||
               processing
-            : (wantsSubdustTaxi && bitcoinTaxi?.payer === 'sender') ||
-              !((address || arkAddress || lnUrl || invoice) && satoshis && satoshis > 0) ||
+            : !((address || arkAddress || lnUrl || invoice) && satoshis && satoshis > 0) ||
+              taxiChecking ||
               (lnUrl && !arkAddress && !address && !invoice && !lnUrlResponse) ||
               (lnUrlArkMethodAvailable && !receivingAddresses?.offchainAddr) ||
               lnurlAmountUnavailable ||
@@ -1672,8 +1626,8 @@ export default function SendForm() {
           <Padded>
             <FlexCol gap='1.25rem' className='send-form-stack'>
               <ErrorMessage
-                error={Boolean(error || carrierError || returnedTaxiNotice)}
-                text={error || carrierError || returnedTaxiNotice}
+                error={Boolean(error || assetRefusal || returnedTaxiNotice)}
+                text={error || assetRefusal || returnedTaxiNotice}
               />
               {taxiGuard.state === 'failed' ? (
                 <FlexCol gap='0.5rem'>
@@ -1851,55 +1805,6 @@ export default function SendForm() {
                   focus={focus === 'amount' && !isMobileBrowser}
                 />
               </FlexCol>
-              {subdustOffer && subdustOffer.status !== 'available' ? (
-                <TextSecondary>
-                  {subdustOffer.status === 'checking' ? 'Checking Taxi…' : `Taxi unavailable: ${subdustOffer.reason}`}
-                </TextSecondary>
-              ) : null}
-              {carrierModes ? (
-                <TaxiDeliveryOptions
-                  testId='taxi-send-mode'
-                  value={directTaxiMode}
-                  disabled={Boolean(pendingDirectTaxi.current)}
-                  onChange={(mode) => {
-                    directTaxiUserChoice.current = true
-                    // A refusal belongs to the mode it was asked for; left in place it would keep Continue disabled.
-                    smartSetError('')
-                    setDirectTaxiMode(mode as keyof typeof TAXI_SEND_MODES)
-                  }}
-                  description={
-                    directTaxiMode === 'normal'
-                      ? isAssetSend
-                        ? 'Use sats from your wallet to carry the asset.'
-                        : 'This amount arrives as a sub-dust coin and cannot be spent directly.'
-                      : directTaxiMode === 'recycle'
-                        ? isAssetSend
-                          ? 'The receiver claims the asset using their own sats to repay Taxi.'
-                          : `Taxi adds ${operatorInfo.dust} sats. The receiver needs a coin of at least ${Number(operatorInfo.dust) - sendSats} sats to claim your ${sendSats} sats and repay Taxi.`
-                        : directTaxiMode === 'purchase'
-                          ? 'The receiver claims the delivery without using sats from their wallet.'
-                          : 'The receiver gets a spendable delivery with no claim needed. You pay for the carrier.'
-                  }
-                  options={(Object.keys(carrierModes) as (keyof typeof TAXI_SEND_MODES)[]).map((mode) => ({
-                    value: mode,
-                    label: carrierModes[mode]!,
-                    cost:
-                      subdustOffer?.status === 'available' && mode === 'recycle' && subdustOffer.fareUnits === 0n
-                        ? 'Free'
-                        : undefined,
-                    description:
-                      mode === 'normal'
-                        ? isAssetSend
-                          ? 'Use your own sats for the carrier.'
-                          : 'Receive a sub-dust coin that cannot be spent directly.'
-                        : mode === 'recycle'
-                          ? 'The receiver uses their own sats to repay Taxi when claiming.'
-                          : mode === 'purchase'
-                            ? 'Buy the carrier so the receiver needs no sats to claim.'
-                            : 'Pay for the carrier and deliver directly, without a claim.',
-                  }))}
-                />
-              ) : null}
               {deductFromAmount ? <InfoLine color='orange' text={t('send.feesDeductedFromAmount')} /> : null}
             </FlexCol>
           </Padded>
@@ -1960,9 +1865,7 @@ export default function SendForm() {
           >
             {approval
               ? 'mode' in approval.terms
-                ? approval.terms.assetId === undefined
-                  ? bitcoinTaxiTerms(approval.terms)
-                  : `Send ${prettyAssetAmount(approval.terms.assetAmount, approval.asset?.decimals ?? 0)} ${approval.asset?.ticker ?? ''}. Service fee: ${approval.terms.fareUnits === 0n ? 'Free' : approval.terms.fareCurrency === 'sats' ? `${approval.terms.fareUnits} sats` : `${prettyAssetAmount(approval.terms.fareUnits, approval.asset?.decimals ?? 0)} ${approval.asset?.ticker ?? ''}`}. Taxi carrier: ${approval.terms.carrierSats} sats. ${approval.terms.mode === 'recycle' ? 'The receiver uses their own sats to repay the carrier.' : approval.terms.mode === 'purchase' ? 'The receiver claims the purchased carrier without their own sats.' : 'The receiver gets a direct delivery with no claim needed.'}`
+                ? taxiTermsText(approval.terms, approval.asset)
                 : `Pay ${prettyNumber(Number(approval.terms.payAmountSats))} sats to send ${prettyAssetAmount(approval.terms.assetAmount, approval.asset?.decimals ?? 0)} ${approval.asset?.ticker ?? ''}`
               : ''}
           </Text>
