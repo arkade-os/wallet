@@ -10,8 +10,8 @@ import { parseEnv, promisify } from 'node:util'
 import { configureRegtestEsplora } from './regtest-esplora.mjs'
 
 export const refs = Object.freeze({
-  solver: 'f0f8dcfbea87bbbdc77fb442c422d7d6f2277e1d',
-  taxi: 'bb5acbf4839c89951884c215f9837d6343849487',
+  solver: 'e2a3d7a87b93855c19bb8486eb452c89cf8bfc09',
+  taxi: 'bd681ab7d954620afbefa412edf0720f36ce1fa6',
   regtest: '206768d2ca85068d460f6ae8316c8d5d2cf9e8bf',
 })
 const projects = ['Mobile Chrome', 'Google Chrome']
