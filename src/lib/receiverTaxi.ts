@@ -13,6 +13,7 @@ export {
   vetAssetTaxi,
   vetBitcoinTaxi,
   type TaxiFare,
+  type TaxiInfo,
   type TaxiParams,
   type TaxiProbeContext,
 } from '@arkade-taxi/client/wallet'
