@@ -9,6 +9,7 @@ import {
   pay,
   restorePolicy,
   rule,
+  satsRequest,
   send,
   tr,
   taxiUrl,
@@ -38,7 +39,7 @@ test('Ambiguous Taxi claim keeps its unspent input reserved across tab and worke
     const { arkAddress } = await admin<{ arkAddress: string }>('funding')
     const parties = { alice: alice.address, bob: bob.address, charlie: charlie.address, taxi: arkAddress }
     const known = await advances()
-    await send(alice, bob.address, '100', 'Receiver uses own sats')
+    await send(alice, satsRequest(bob.address, 100), '100')
     await testInfo.attach('Subdust delivery approval', {
       body: await alice.page.screenshot(),
       contentType: 'image/png',
@@ -157,7 +158,6 @@ test('Ambiguous Taxi claim keeps its unspent input reserved across tab and worke
       await amount.click()
       await handleKeyboardInput(next, 500)
     } else await amount.fill('500')
-    await expect(next.getByTestId('taxi-send-mode')).not.toBeVisible()
     await expect(next.getByRole('button', { name: tr.send.insufficientFunds, exact: true })).toBeDisabled()
     await expect(next.getByText('0 sats available', { exact: true })).toBeVisible()
     expect(await ledger(parties)).toEqual(before)

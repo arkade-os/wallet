@@ -13,6 +13,7 @@ import {
   pay,
   restorePolicy,
   rule,
+  satsRequest,
   send,
   shift,
   status,
@@ -57,7 +58,7 @@ test('A finalized competing reclaim releases only the provably unspent held rece
     const bob = await actor(await contexts[1].newPage(), 1000)
     const charlie = await actor(await contexts[2].newPage(), 0)
     const known = await advances()
-    await send(alice, bob.address, '100', 'Receiver uses own sats')
+    await send(alice, satsRequest(bob.address, 100), '100')
     await pay(alice)
     const [transfer] = await fresh(known)
     const parties = { alice: alice.address, bob: bob.address, charlie: charlie.address }

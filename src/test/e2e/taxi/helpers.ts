@@ -4,13 +4,13 @@ import { hex } from '@scure/base'
 import type { TaxiClient } from '@arkade-taxi/client'
 import type { SwapRecord } from '@arkade-os/swap'
 import { faucetOffchain } from '../fundedWallet'
+import { encodeBitcoinLink } from '../../../lib/bip21'
 import { translations } from '../../../lib/i18n'
 import {
   createWallet,
   receiveOffchain,
   waitForPaymentReceived,
   navigateHome,
-  handleKeyboardInput,
   navigateToAssets,
   dismissPaymentSuccess,
 } from '../utils'
@@ -93,27 +93,24 @@ export async function status(id: string) {
   return (await response.json()) as Advance
 }
 
-export async function send(alice: Actor, request: string, amount: string, mode: string) {
+export const satsRequest = (address: string, sats: number) =>
+  encodeBitcoinLink({ ark: address, sats, taxi: { payer: 'receiver', url: taxiUrl } })
+
+export async function compose(alice: Actor, request: string, amount: string) {
   const page = alice.page
   await navigateHome(page)
   await page.getByText(tr.wallet.send, { exact: true }).click()
   await page.locator('input[name="send-address"]').fill(request)
-  const input = page.locator('input[name="send-amount"]')
-  if ((await input.inputValue()) !== amount) {
-    if (await page.evaluate(() => 'ontouchstart' in window || navigator.maxTouchPoints > 0)) {
-      await input.click()
-      await handleKeyboardInput(page, Number(amount))
-    } else await input.fill(amount)
-  }
-  await page.getByTestId('taxi-send-mode').click()
-  await page.getByRole('radio', { name: mode, exact: true }).click()
-  await expect(page.getByTestId('taxi-send-mode')).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByTestId('taxi-send-mode')).toBeFocused()
-  await test.info().attach(`Collapsed Delivery: ${mode} (${amount})`, {
-    body: await page.screenshot({ animations: 'disabled' }),
+  await expect(page.locator('input[name="send-amount"]')).toHaveValue(amount)
+}
+
+export async function send(alice: Actor, request: string, amount: string) {
+  await compose(alice, request, amount)
+  await test.info().attach(`Send form (${amount})`, {
+    body: await alice.page.screenshot({ animations: 'disabled' }),
     contentType: 'image/png',
   })
-  await page.getByRole('button', { name: tr.common.continue, exact: true }).click()
+  await alice.page.getByRole('button', { name: tr.common.continue, exact: true }).click()
 }
 
 export async function pay(alice: Actor) {

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { RestIndexerProvider } from '@arkade-os/sdk'
-import { atomicToUnits, truncatedAssetId } from '../../../lib/assets'
+import { atomicToUnits } from '../../../lib/assets'
+import { encodeBip21Asset } from '../../../lib/bip21'
 import { prettyNumber } from '../../../lib/format'
 import { dismissPaymentSuccess, navigateHome, prePay } from '../utils'
 import {
@@ -8,6 +9,7 @@ import {
   admin,
   advances,
   claim,
+  compose,
   fresh,
   importAsset,
   ledger,
@@ -15,6 +17,7 @@ import {
   nativeOffers,
   pay,
   rule,
+  satsRequest,
   send,
   shift,
   status,
@@ -86,17 +89,16 @@ test('Sub-dust approval, claim and live Taxi receipts', async ({ browser }, test
     const { arkAddress } = await admin<{ arkAddress: string }>('funding')
     const parties = { alice: alice.address, bob: bob.address, taxi: arkAddress }
     const before = await ledger(parties)
-    await send(alice, bob.address, '100', 'Receiver uses own sats')
-    await expect(alice.page.getByTestId('taxi-confirm-costs')).toContainText(
-      'Send 100 sats. Service fee: Free. Taxi adds 330 sats',
-    )
+    const request = satsRequest(bob.address, 100)
+    await send(alice, request, '100')
+    await expect(alice.page.getByTestId('taxi-confirm-costs')).toHaveText('Send 100 sats.')
     await test.step('Leaving approval releases the payment lock without debiting anyone', async () => {
       await alice.page.goBack({ waitUntil: 'commit' })
       await expect(alice.page.getByTestId('home-action-receive')).toBeVisible()
       await expect(alice.page.getByTestId('taxi-confirm-costs')).not.toBeVisible()
       expect(await ledger(parties)).toEqual(before)
       known = await advances()
-      await send(alice, bob.address, '100', 'Receiver uses own sats')
+      await send(alice, request, '100')
       await expect(alice.page.getByTestId('taxi-confirm-costs')).toBeVisible()
     })
     await pay(alice)
@@ -149,7 +151,7 @@ for (const queuedOnly of [true, false]) {
   test(
     queuedOnly
       ? 'Assets: queued free claims recycle and preserve every balance'
-      : 'Assets: purchase, sponsored delivery and paused refusal preserve every balance',
+      : 'Assets: plain send, sponsored delivery and paused refusal preserve every balance',
     async ({ browser }, testInfo) => {
       const contexts = await Promise.all(
         [0, 1, 2].map(() =>
@@ -170,8 +172,8 @@ for (const queuedOnly of [true, false]) {
         for (const receiver of [bob, dave]) await importAsset(receiver, assetId)
         const { arkAddress } = await admin<{ arkAddress: string }>('funding')
         const parties = { alice: alice.address, bob: bob.address, dave: dave.address, taxi: arkAddress }
-        const request = (address: string, payer: string) =>
-          `bitcoin:?ark=${address}&assetid=${assetId}&amount=1&taxi=${encodeURIComponent(taxiUrl)}&taxipayer=${payer}`
+        const request = (address: string, payer: 'receiver' | 'sender', units = 1n) =>
+          encodeBip21Asset(address, assetId, units, 0, { payer, url: taxiUrl })
         const conserved = async (expected: Awaited<ReturnType<typeof ledger>>) => {
           await expect.poll(() => ledger(parties, assetId), { timeout: 60_000 }).toEqual(expected)
         }
@@ -181,7 +183,7 @@ for (const queuedOnly of [true, false]) {
             const known = await advances()
             await bob.page.close()
             for (let i = 0; i < 3; i++) {
-              await send(alice, request(bob.address, 'receiver'), '1', 'Receiver uses own sats')
+              await send(alice, request(bob.address, 'receiver'), '1')
               await pay(alice)
             }
             const queued = await fresh(known)
@@ -206,70 +208,58 @@ for (const queuedOnly of [true, false]) {
             ).toHaveCount(3)
           })
         } else {
-          await test.step('A receiver without sats purchases the carrier paid in sender assets', async () => {
+          await test.step('A sender with sats for both carriers pays the receiver plainly, without a Taxi', async () => {
             const before = await ledger(parties, assetId)
             const known = await advances()
-            await send(alice, request(dave.address, 'sender'), '1', 'Sender pays asset fare')
-            await pay(alice)
-            const [transfer] = await fresh(known)
-            expect(await fresh(known)).toHaveLength(1)
-            const claimAsset = dave.page.getByRole('dialog').getByTestId(new RegExp(`^asset-row-.*-${assetId}$`))
-            await expect(claimAsset.locator('.asset-card__balance')).toHaveText(`1 ${truncatedAssetId(assetId)}`)
-            await expect(claimAsset.getByText('Unverified', { exact: true })).toBeVisible()
-            await claim(dave, 'No sats needed to claim.')
-            await expect.poll(async () => (await status(transfer.id)).state, { timeout: 60_000 }).toBe('purchased')
+            await send(alice, request(dave.address, 'sender', 4n), '4')
+            await alice.page.getByText(tr.send.tapToSign, { exact: true }).click()
+            await dismissPaymentSuccess(alice.page)
             await conserved({
               ...before,
-              alice: shift(before.alice, 0n, -2n),
-              dave: shift(before.dave, 330n, 1n),
-              taxi: shift(before.taxi, -330n, 1n),
+              alice: shift(before.alice, -330n, -4n),
+              dave: shift(before.dave, 330n, 4n),
             })
-            await navigateHome(dave.page)
-            await dave.page.getByTestId('activity-view-all').click()
-            await dave.page
-              .getByTestId('tx-row')
-              .filter({
-                has: dave.page.locator('.activity-row__meta', { hasText: /^Claimed · / }),
-              })
-              .click()
-            await expect(dave.page.getByTestId('Transfer ID')).toContainText(transfer.id.slice(0, 11))
-            await expect(dave.page.getByTestId('Carrier sats purchased')).toHaveText('330 sats')
-            await expect(dave.page.getByTestId('Delivery')).toHaveText('Claimed')
+            expect(await fresh(known)).toEqual([])
           })
-          await test.step('Sponsored assets arrive directly with their carrier and no claim', async () => {
+          await test.step('A sender holding only its asset carrier sponsors delivery with an asset fare', async () => {
             const before = await ledger(parties, assetId)
             const known = await advances()
-            await send(alice, request(dave.address, 'sender'), '1', 'Sender sponsors carrier')
-            await pay(alice)
+            await send(dave, request(bob.address, 'sender'), '1')
+            await pay(dave)
             const transfers = await fresh(known)
             expect(transfers).toMatchObject([{ kind: 'sponsored', state: 'locked' }])
             const [transfer] = transfers
             await conserved({
               ...before,
-              alice: shift(before.alice, 0n, -2n),
-              dave: shift(before.dave, 330n, 1n),
+              dave: shift(before.dave, 0n, -2n),
+              bob: shift(before.bob, 330n, 1n),
               taxi: shift(before.taxi, -330n, 1n),
             })
-            await expect(dave.page.getByText('Claim your Taxi delivery', { exact: true })).not.toBeVisible()
-            await navigateHome(alice.page)
-            await alice.page.getByTestId('activity-view-all').click()
-            await alice.page
+            await expect(bob.page.getByText('Claim your Taxi delivery', { exact: true })).not.toBeVisible()
+            await navigateHome(dave.page)
+            await dave.page.getByTestId('activity-view-all').click()
+            await dave.page
               .getByTestId('tx-row')
               .filter({
-                has: alice.page.locator('.activity-row__meta', { hasText: /^Completed · / }),
+                has: dave.page.locator('.activity-row__meta', { hasText: /^Completed · / }),
               })
               .click()
-            await expect(alice.page.getByTestId('Transfer ID')).toContainText(transfer.id.slice(0, 11))
-            await expect(alice.page.getByTestId('Carrier sats purchased')).toHaveText('330 sats')
-            await expect(alice.page.getByTestId('Delivery')).toHaveText('Completed')
+            await expect(dave.page.getByTestId('Transfer ID')).toContainText(transfer.id.slice(0, 11))
+            await expect(dave.page.getByTestId('Carrier sats purchased')).toHaveText('330 sats')
+            await expect(dave.page.getByTestId('Delivery')).toHaveText('Completed')
           })
           await test.step('A paused service creates no payment and changes no balances', async () => {
             const before = await ledger(parties, assetId)
             const known: Advance[] = await advances()
             await admin('pause', 'POST', {})
             try {
-              await send(alice, request(dave.address, 'sender'), '1', 'Sender pays asset fare')
-              await expect(alice.page.getByText('Taxi is paused', { exact: false })).toBeVisible()
+              // The wallet reuses a Taxi's terms for 30 s; a fresh page reads the pause.
+              await dave.page.reload()
+              await compose(dave, request(bob.address, 'sender'), '1')
+              await expect(dave.page.getByTestId('error-message')).toHaveText('Taxi unavailable: it is paused', {
+                timeout: 30_000,
+              })
+              await expect(dave.page.getByRole('button', { name: tr.common.continue, exact: true })).toBeDisabled()
               expect(await fresh(known)).toEqual([])
               await conserved(before)
             } finally {
@@ -334,7 +324,7 @@ test('Native BTC exact-out asset payment repays the Taxi loan once', async ({ br
     const previous = await nativeOffers(alice.page)
     await navigateHome(alice.page)
     await alice.page.getByTestId('home-action-send').click()
-    const request = `bitcoin:?ark=${bob.address}&assetid=${assetId}&amount=${amount}&taxi=${encodeURIComponent(taxiUrl)}&taxifare=sats&taxipayer=receiver`
+    const request = encodeBip21Asset(bob.address, assetId, units, decimals, { payer: 'receiver', url: taxiUrl })
     await alice.page.locator('input[name="send-address"]').fill(request)
     await expect(alice.page.locator('input[name="send-amount"]')).toHaveValue(amount)
     await alice.page.getByRole('button', { name: 'Continue', exact: true }).click()
