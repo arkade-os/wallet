@@ -181,6 +181,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       .info()
       .then((info) => {
         if (stopped) return
+        // No emulator key to check: /v1/info carries none, and every covenant leaf names the operator signer.
         if (info.serverKey !== toXOnlySignerHex(operatorInfo.signerPubkey))
           throw new Error('Configured Taxi uses a different Arkade server')
         remember({ network, url, operatorKey: info.operatorKey })
