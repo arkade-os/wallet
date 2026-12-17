@@ -83,13 +83,18 @@ const stateView = (r: TaxiActivity, { claimable = false, pending = false } = {})
         : view('transaction.taxiAwaitingClaim', 'pending', 'transaction.taxiExplainAwaitingClaim', 'check')
     case 'recovering':
       return view(
-        'transaction.taxiReturning',
+        'transaction.taxiNotClaimed',
         'pending',
         sender || r.returnsTo === 'receiver'
-          ? 'transaction.taxiExplainReturningToYou'
-          : 'transaction.taxiExplainReturningToSender',
+          ? 'transaction.taxiExplainTakingBackForYou'
+          : 'transaction.taxiExplainTakingBackForSender',
         'check',
       )
+    case 'recovered':
+      // The reclaim pays the Taxi alone: the owner is owed a custody row, not a coin.
+      return sender || r.returnsTo === 'receiver'
+        ? view('transaction.taxiHeld', 'pending', 'transaction.taxiExplainHeldForYou')
+        : view('transaction.taxiNotClaimed', 'void', 'transaction.taxiExplainHeldForSender')
     case 'recycled':
     case 'purchased':
       return view(
