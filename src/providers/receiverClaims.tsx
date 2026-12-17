@@ -241,7 +241,9 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
         consoleError(err, 'could not watch Taxi claims at Executor renewal contracts')
         return []
       }),
-    ]).then(([own, renewal]) => watch([...new Set([...own, ...renewal])]))
+    ])
+      .then(([own, renewal]) => watch([...new Set([...own, ...renewal])]))
+      .catch((err) => consoleError(err, 'could not watch Taxi claims'))
     return () => {
       stopped = true
       stop()

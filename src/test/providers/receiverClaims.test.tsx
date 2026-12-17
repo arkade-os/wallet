@@ -22,6 +22,7 @@ const feed = vi.hoisted(() => ({
   claims: [] as unknown[],
   subscribed: [] as string[],
   calls: [] as string[][],
+  failToStart: false,
   purchase: vi.fn(),
 }))
 const activity = vi.hoisted(() => {
@@ -40,8 +41,9 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
     ...actual,
     walletClaimWatch: (args: Parameters<typeof walletClaimWatch>[0]): ClaimWatch => ({
       ...args,
-      clientFor: () =>
-        ({
+      clientFor: () => {
+        if (feed.failToStart) throw new Error('no client')
+        return {
           subscribeClaims: ({
             receiverAddresses,
             onSnapshot,
@@ -56,7 +58,8 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
           },
           verifyIncomingClaim: async () => ({}),
           purchase: feed.purchase,
-        }) as never,
+        } as never
+      },
       trust: {} as never,
       spendConfig: async () => ({}) as never,
     }),
@@ -161,6 +164,7 @@ describe('Taxi claim watch', () => {
     feed.claims = []
     feed.subscribed = []
     feed.calls = []
+    feed.failToStart = false
     feed.purchase.mockReset()
     rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
   })
@@ -178,6 +182,17 @@ describe('Taxi claim watch', () => {
 
     await waitFor(() => expect(feed.subscribed.sort()).toEqual([OWN, RENEWAL].sort()))
     expect(feed.calls).toEqual([[OWN, RENEWAL]])
+  })
+
+  it('logs a claim watch that cannot start', async () => {
+    feed.failToStart = true
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      renderClaims({ svcWallet: walletWith(async () => []) })
+      await waitFor(() => expect(logged).toHaveBeenCalledWith(expect.stringContaining('could not watch Taxi claims')))
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   it('picks up a renewal contract registered after the watch started', async () => {
