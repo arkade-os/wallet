@@ -23,6 +23,7 @@ vi.mock('../../../lib/directTaxiSend', async () => {
     ...actual,
     getPendingAssetPayment: vi.fn(async () => undefined),
     getPendingDirectTaxi: vi.fn(),
+    resumePendingDirectTaxi: vi.fn(),
     sendDirectTaxi: vi.fn(),
   }
 })
@@ -32,15 +33,18 @@ vi.mock('../../../lib/assetRfqSend', async () => {
 })
 import { payAssetRequest, PaymentDeclined } from '../../../lib/assetRfqSend'
 import { encodeBip21Asset } from '../../../lib/bip21'
+import { UnreadableAssetPayment } from '../../../lib/pendingAssetPayment'
 import {
   FailedDirectTaxi,
   PendingDirectTaxi,
   ReturnedDirectTaxi,
+  UnreadableTaxiPayment,
   getPendingAssetPayment,
   getPendingDirectTaxi,
+  resumePendingDirectTaxi,
   sendDirectTaxi,
 } from '../../../lib/directTaxiSend'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { ArkAddress, SingleKey } from '@arkade-os/sdk'
 
@@ -132,8 +136,16 @@ const sendFormTree = ({
 describe('Send screen', () => {
   const sendForm = sendFormTree
   beforeEach(() => {
+    vi.useRealTimers()
     vi.mocked(getPendingAssetPayment).mockReset().mockResolvedValue(undefined)
     vi.mocked(getPendingDirectTaxi).mockReset().mockResolvedValue(undefined)
+    // Mirrors the lib: it reads the journal under the payment lock and resumes the transfer it names.
+    vi.mocked(resumePendingDirectTaxi)
+      .mockReset()
+      .mockImplementation(async (wallet, network, transferId, serverUrl) => {
+        const payment = await getPendingDirectTaxi(wallet, network, serverUrl)
+        return payment?.record.transferId === transferId ? payment.resume() : undefined
+      })
     vi.mocked(sendDirectTaxi).mockReset()
     vi.mocked(payAssetRequest).mockReset()
     vi.mocked(redirectToCallback).mockClear()
@@ -1342,11 +1354,99 @@ describe('Send screen', () => {
   )
 
   it('keeps Continue disabled when the native journal cannot be read', async () => {
+    vi.useFakeTimers()
     vi.mocked(getPendingAssetPayment).mockRejectedValue(new Error('corrupt pending state'))
     appSendSetup(false)
-    await screen.findByText('corrupt pending state')
+    await act(() => vi.advanceTimersByTimeAsync(7000))
+    expect(screen.getByText("Couldn't check for an unfinished Taxi payment.")).toBeInTheDocument()
     expect(screen.getByText('Continue').closest('button')).toBeDisabled()
     expect(sendDirectTaxi).not.toHaveBeenCalled()
+  })
+
+  it('checks the Taxi payment under the lock a new send takes', async () => {
+    const { payment, resume } = pendingPayment()
+    vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+    const { navigate } = appSendSetup(false)
+    fireEvent.click(await screen.findByText('Check Taxi payment'))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+    expect(resumePendingDirectTaxi).toHaveBeenCalledWith(
+      expect.anything(),
+      'regtest',
+      'old-taxi-transfer',
+      'http://operator.local',
+    )
+    expect(resume).toHaveBeenCalledOnce()
+  })
+
+  it('replays the held payment when the journal no longer names its transfer', async () => {
+    const { payment, resume } = pendingPayment()
+    vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+    vi.mocked(resumePendingDirectTaxi).mockResolvedValue(undefined)
+    const { navigate, setSendInfo } = appSendSetup(false)
+    fireEvent.click(await screen.findByText('Check Taxi payment'))
+    await waitFor(() => expect(resume).toHaveBeenCalledOnce())
+    expect(setSendInfo).toHaveBeenCalledWith({
+      arkAddress: 'old-taxi-recipient',
+      satoshis: 100,
+      txid: 'old-taxi-txid',
+    })
+    expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess)
+    expect(sendDirectTaxi).not.toHaveBeenCalled()
+  })
+
+  it.each(['Taxi', 'asset'] as const)(
+    'blocks every send when the %s journal at Continue cannot be read',
+    async (journal) => {
+      const refusal =
+        journal === 'Taxi'
+          ? new UnreadableTaxiPayment('directTaxiPending:regtest:11', undefined)
+          : new UnreadableAssetPayment('pending-asset-payment:regtest:11', undefined)
+      const read = journal === 'Taxi' ? getPendingDirectTaxi : getPendingAssetPayment
+      vi.mocked(read)
+        .mockResolvedValueOnce(undefined as never)
+        .mockRejectedValue(refusal)
+      appSendSetup(false)
+      const button = screen.getByText('Continue').closest('button')!
+      await waitFor(() => expect(button).toBeEnabled())
+      fireEvent.click(button)
+      await screen.findByText("An unfinished payment record can't be read.")
+      expect(screen.getByText('Continue').closest('button')).toBeDisabled()
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    },
+  )
+
+  it('offers one retry line after three automatic checks fail', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getPendingAssetPayment).mockRejectedValue(new Error('the worker is gone'))
+    appSendSetup(false)
+    await act(() => vi.advanceTimersByTimeAsync(7000))
+    expect(screen.getByText("Couldn't check for an unfinished Taxi payment.")).toBeInTheDocument()
+    expect(screen.getByText('Continue').closest('button')).toBeDisabled()
+    expect(getPendingAssetPayment).toHaveBeenCalledTimes(4)
+    vi.mocked(getPendingAssetPayment).mockResolvedValue(undefined)
+    fireEvent.click(screen.getByText('Retry'))
+    await act(async () => {})
+    expect(screen.queryByText("Couldn't check for an unfinished Taxi payment.")).not.toBeInTheDocument()
+    expect(screen.getByText('Continue').closest('button')).toBeEnabled()
+  })
+
+  it('discards an unreadable record only after warning once', async () => {
+    localStorage.clear()
+    const key = 'directTaxiPending:regtest:11'
+    localStorage.setItem(key, '{"half":')
+    vi.mocked(getPendingDirectTaxi).mockRejectedValueOnce(new UnreadableTaxiPayment(key, undefined))
+    appSendSetup(false)
+    fireEvent.click(await screen.findByText('Discard record'))
+    const sheet = screen.getByTestId('sheet-modal')
+    expect(
+      within(sheet).getByText('If that payment went through, sending again pays twice. Check Activity first.'),
+    ).toBeInTheDocument()
+    expect(localStorage.getItem(key)).toBe('{"half":')
+    fireEvent.click(within(sheet).getByText('Discard record'))
+    await waitFor(() => expect(screen.getByText('Continue').closest('button')).toBeEnabled())
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(Object.keys(localStorage).filter((stored) => stored.startsWith(`${key}:discarded:`))).toHaveLength(1)
+    localStorage.clear()
   })
 
   it('refuses the restored native payment after switching wallet identity', async () => {

@@ -1,5 +1,5 @@
 import type { PendingAssetPayment } from '../../../lib/pendingAssetPayment'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BrantaEnvironment, BrantaService, VerifyStatus, type Payment, type VerifyResult } from '@branta-ops/branta'
 import Button from '../../../components/Button'
 import TaxiDeliveryOptions from '../../../components/TaxiDeliveryOptions'
@@ -96,11 +96,13 @@ import {
   getPendingAssetPayment,
   getPendingDirectTaxi,
   PendingDirectTaxi,
+  resumePendingDirectTaxi,
   ReturnedDirectTaxi,
   sendDirectTaxi,
   type DirectTaxiMode,
   type DirectTaxiTerms,
 } from '../../../lib/directTaxiSend'
+import { useTaxiPaymentGuard } from '../../../hooks/useTaxiPaymentGuard'
 import { arkadeContextOf, boundedFetch, probeBitcoinTaxi, TAXI_REFUSAL_TEXT } from '../../../lib/receiverTaxi'
 import ContactPicker from '../../../components/ContactPicker'
 import Checkbox from '../../../components/Checkbox'
@@ -315,9 +317,20 @@ export default function SendForm() {
   const [pendingAssetPayment, setPendingAssetPayment] = useState<PendingAssetPayment>()
   const assetPaymentAttempt = useRef<{ quoteId: string; appIntent: typeof appIntent }>()
   const assetPaymentScope = useRef<{ wallet: typeof svcWallet; network: typeof operatorInfo.network }>()
-  const [checkingTaxiPayment, setCheckingTaxiPayment] = useState(true)
-  const [taxiGuardFailed, setTaxiGuardFailed] = useState(false)
   const [returnedTaxiNotice, setReturnedTaxiNotice] = useState('')
+  const [discardingRecord, setDiscardingRecord] = useState(false)
+  // Read during render so the guard is paused on the very render the wallet changes, and never
+  // reads a journal it cannot own.
+  const walletChanged = Boolean(
+    assetPaymentScope.current &&
+      (assetPaymentScope.current.wallet !== svcWallet || assetPaymentScope.current.network !== operatorInfo.network),
+  )
+  const taxiGuard = useTaxiPaymentGuard({
+    wallet: svcWallet,
+    network: operatorInfo.network,
+    serverUrl: operatorInfo.url,
+    paused: walletChanged,
+  })
 
   const pendingSendInfo = ({ record }: PendingDirectTaxi | ReturnedDirectTaxi): SendInfo =>
     record.assetId === undefined
@@ -329,48 +342,29 @@ export default function SendForm() {
         }
 
   useEffect(() => {
-    const scope = assetPaymentScope.current
-    if (scope && (scope.wallet !== svcWallet || scope.network !== operatorInfo.network)) {
-      setPendingAssetPayment(undefined)
-      assetPaymentAttempt.current = undefined
-      setTaxiGuardFailed(true)
-      setCheckingTaxiPayment(false)
-      setError('Wallet changed. Start a new send from your wallet.')
-      return
+    if (!walletChanged) return
+    setPendingAssetPayment(undefined)
+    assetPaymentAttempt.current = undefined
+    setError('Wallet changed. Start a new send from your wallet.')
+  }, [walletChanged])
+
+  // Before paint: a passive effect would leave one frame where the check has found a payment but
+  // this screen has not recorded it yet, with Continue live.
+  useLayoutEffect(() => {
+    const found = taxiGuard.found
+    if (!found) return
+    if (found.assetPayment) {
+      if (appIntent?.status === 'send') return leaveAppSend()
+      restorePendingAssetPayment(found.assetPayment)
+      setError('Check asset payment: its funding is still unresolved')
     }
-    if (!svcWallet) return
-    let active = true
-    setCheckingTaxiPayment(true)
-    Promise.all([
-      getPendingDirectTaxi(svcWallet, operatorInfo.network, operatorInfo.url),
-      getPendingAssetPayment(svcWallet, operatorInfo.network),
-    ])
-      .then(([payment, assetPayment]) => {
-        if (!active) return
-        if (assetPayment) {
-          if (appIntent?.status === 'send') return leaveAppSend()
-          restorePendingAssetPayment(assetPayment)
-          setError('Check asset payment: its funding is still unresolved')
-        }
-        if (payment && !pendingDirectTaxi.current) {
-          if (appIntent?.status === 'send') return leaveAppSend()
-          pendingDirectTaxi.current = { payment, send: pendingSendInfo(payment) }
-          setError(payment.message)
-        }
-        setTaxiGuardFailed(false)
-      })
-      .catch((error) => {
-        if (!active) return
-        setTaxiGuardFailed(true)
-        setError(extractError(error))
-      })
-      .finally(() => {
-        if (active) setCheckingTaxiPayment(false)
-      })
-    return () => {
-      active = false
+    if (found.payment && !pendingDirectTaxi.current) {
+      if (appIntent?.status === 'send') return leaveAppSend()
+      pendingDirectTaxi.current = { payment: found.payment, send: pendingSendInfo(found.payment) }
+      setError(found.payment.message)
     }
-  }, [svcWallet, operatorInfo.network, operatorInfo.url])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taxiGuard.found])
 
   const timeoutRef = useRef<NodeJS.Timeout>()
   const sendInfoRef = useRef(sendInfo)
@@ -1303,8 +1297,19 @@ export default function SendForm() {
     try {
       let txid: string
       const pending = pendingDirectTaxi.current?.payment
-      if (pending) txid = await pending.resume()
-      else {
+      if (pending) {
+        if (!svcWallet) throw new Error('Taxi payment is unavailable')
+        // Through the lib, so the resume takes the same Web Lock a new send takes.
+        const resumed = await resumePendingDirectTaxi(
+          svcWallet,
+          operatorInfo.network,
+          pending.record.transferId,
+          operatorInfo.url,
+        )
+        // The journal no longer names this transfer: replay the attempt still held here rather than
+        // free the screen, since a dropped journal write leaves a payment in flight with no record.
+        txid = resumed ?? (await pending.resume())
+      } else {
         const [asset] = canUseDirectTaxi ? originalSend.assets! : []
         const url = asset ? directTaxiUrl : subdustTaxiUrl
         if (!svcWallet || !url || directTaxiMode === 'normal') throw new Error('Taxi payment is unavailable')
@@ -1342,11 +1347,7 @@ export default function SendForm() {
   }
 
   const handleContinue = async () => {
-    const scope = assetPaymentScope.current
-    if (scope && (scope.wallet !== svcWallet || scope.network !== operatorInfo.network)) {
-      setTaxiGuardFailed(true)
-      return handleError('Wallet changed. Start a new send from your wallet.')
-    }
+    if (walletChanged) return handleError('Wallet changed. Start a new send from your wallet.')
     setProcessing(true)
     setReturnedTaxiNotice('')
     const satoshis = sendInfo.satoshis ?? 0
@@ -1365,7 +1366,11 @@ export default function SendForm() {
         restorePendingAssetPayment(assetPayment)
         return await checkPendingAssetPayment(assetPayment)
       }
-      const recorded = await getPendingDirectTaxi(svcWallet, operatorInfo.network, operatorInfo.url)
+      // A journal found unreadable here blocks every send, not only this one.
+      const recorded = await getPendingDirectTaxi(svcWallet, operatorInfo.network, operatorInfo.url).catch((error) => {
+        taxiGuard.retry()
+        throw error
+      })
       if (recorded && !pendingDirectTaxi.current) {
         if (appIntent?.status === 'send') return leaveAppSend()
         pendingDirectTaxi.current = { payment: recorded, send: pendingSendInfo(recorded) }
@@ -1433,7 +1438,7 @@ export default function SendForm() {
           restorePendingAssetPayment(pending)
         } else setPendingAssetPayment(undefined)
       } catch (storageError) {
-        setTaxiGuardFailed(true)
+        taxiGuard.retry()
         return handleError(storageError)
       }
       handleError(error)
@@ -1541,7 +1546,8 @@ export default function SendForm() {
       ? Object.fromEntries((['normal', ...subdustModes] as const).map((mode) => [mode, BITCOIN_TAXI_MODES[mode]]))
       : undefined
   const buttonDisabled =
-    checkingTaxiPayment || taxiGuardFailed
+    // 'pending' is the last check's finding, so the records this screen still holds decide, not the state.
+    walletChanged || (taxiGuard.state !== 'clear' && taxiGuard.state !== 'pending')
       ? true
       : pendingAssetPayment || pendingDirectTaxi.current
         ? processing
@@ -1666,6 +1672,18 @@ export default function SendForm() {
                 error={Boolean(error || carrierError || returnedTaxiNotice)}
                 text={error || carrierError || returnedTaxiNotice}
               />
+              {taxiGuard.state === 'failed' ? (
+                <FlexCol gap='0.5rem'>
+                  <InfoLine color='orange' text={t('send.taxiCheckFailed')} />
+                  <Button onClick={taxiGuard.retry} label={t('send.retry')} secondary />
+                </FlexCol>
+              ) : null}
+              {taxiGuard.state === 'unreadable' ? (
+                <FlexCol gap='0.5rem'>
+                  <InfoLine color='orange' text={t('send.taxiRecordUnreadable')} />
+                  <Button onClick={() => setDiscardingRecord(true)} label={t('send.discardRecord')} secondary />
+                </FlexCol>
+              ) : null}
               <OpenInApp />
               <InputAddress
                 disabled={processing}
@@ -1893,6 +1911,24 @@ export default function SendForm() {
           />
         </ButtonsOnBottom>
       </div>
+      <SheetModal isOpen={discardingRecord} onClose={() => setDiscardingRecord(false)}>
+        <FlexCol gap='1rem'>
+          <Text bold>{t('send.taxiRecordUnreadable')}</Text>
+          <Text color='neutral-500' small wrap>
+            {t('send.discardRecordWarning')}
+          </Text>
+          <FlexCol gap='0.5rem'>
+            <Button
+              onClick={() => {
+                setDiscardingRecord(false)
+                taxiGuard.discard()
+              }}
+              label={t('send.discardRecord')}
+            />
+            <Button onClick={() => setDiscardingRecord(false)} label={t('common.cancel')} secondary />
+          </FlexCol>
+        </FlexCol>
+      </SheetModal>
       <SheetModal isOpen={showReserveModal} onClose={() => setShowReserveModal(false)}>
         <FlexCol gap='1rem'>
           <Text bold>{t('send.balanceReserve')}</Text>
