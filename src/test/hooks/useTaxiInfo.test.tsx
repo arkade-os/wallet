@@ -51,3 +51,19 @@ it('keeps the newer Taxi’s terms when an older read answers late', async () =>
   await act(async () => answerA({ operatorKey: 'a' }))
   expect(result.current).toMatchObject({ checking: false, info: { operatorKey: 'b' } })
 })
+
+it('reads the terms again behind the cached ones it shows, without checking', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    let answer: (value: unknown) => void = () => {}
+    info.mockResolvedValueOnce({ operatorKey: 'ab' }).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const { result } = renderHook(() => useTaxiInfo('https://a.test'))
+    await waitFor(() => expect(result.current).toMatchObject({ checking: false, info: { operatorKey: 'ab' } }))
+    expect(info).toHaveBeenLastCalledWith({ maxAgeMs: 1 })
+
+    await act(async () => answer({ operatorKey: 'cd' }))
+    expect(result.current).toMatchObject({ checking: false, info: { operatorKey: 'cd' } })
+  } finally {
+    vi.useRealTimers()
+  }
+})

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
-import { RestIndexerProvider } from '@arkade-os/sdk'
+import { ArkAddress, RestIndexerProvider } from '@arkade-os/sdk'
+import { hex } from '@scure/base'
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
@@ -96,6 +97,31 @@ test('A finalized competing reclaim releases only the provably unspent held rece
     await expect.poll(async () => (await status(transfer.id)).state, { timeout: 120_000 }).toBe('recovered')
     const spentClaim = (await indexer.getVtxos({ outpoints: [claimPoint] })).vtxos
     expect(spentClaim).toMatchObject([{ ...claimPoint, isSpent: true }])
+    // Bitcoin recovers to the sender, free here: her wallet collects it by itself and folds the payout into the send.
+    const collected = { ...before, alice: shift(before.alice, 100n) }
+    await expect.poll(() => ledger(parties), { timeout: 120_000 }).toEqual(collected)
+    const releaseTxid: string = await alice.page.evaluate(
+      (transferId) =>
+        JSON.parse(localStorage.getItem('taxiActivity') ?? '[]').find(
+          (r: { role: string; transferId: string }) => r.role === 'sender' && r.transferId === transferId,
+        )?.releaseTxid,
+      transfer.id,
+    )
+    expect(releaseTxid).toMatch(/^[0-9a-f]{64}$/)
+    const aliceScript = hex.encode(ArkAddress.decode(alice.address).pkScript)
+    expect((await indexer.getVtxos({ scripts: [aliceScript], spendableOnly: true })).vtxos).toContainEqual(
+      expect.objectContaining({ txid: releaseTxid }),
+    )
+    await navigateHome(alice.page)
+    await alice.page.getByTestId('activity-view-all').click()
+    const returned = alice.page
+      .getByTestId('tx-row')
+      .filter({ has: alice.page.locator('.activity-row__meta', { hasText: /^Returned · / }) })
+    await expect(returned).toHaveCount(1, { timeout: 60_000 })
+    await returned.click()
+    await expect(
+      alice.page.getByTestId(/^Related transaction/).filter({ hasText: releaseTxid.slice(0, 11) }),
+    ).toBeVisible()
     await bob.page.bringToFront()
     const dismiss = bob.page.getByRole('button', { name: 'Not now', exact: true })
     if (await dismiss.isVisible()) await dismiss.click()
@@ -104,7 +130,7 @@ test('A finalized competing reclaim releases only the provably unspent held rece
       .toBe(false)
     expect((await durableHolds(bob.page)).some((row) => row.id === id)).toBe(false)
     expect(await original()).toMatchObject([{ ...held.outpoints[0], value: 1000, isSpent: false }])
-    expect(await ledger(parties)).toEqual(before)
+    expect(await ledger(parties)).toEqual(collected)
     // Bob's ordinary send below posts to the same arkd endpoint.
     await contexts[1].unroute(submitEndpoint)
     await bob.page.reload()
@@ -112,7 +138,7 @@ test('A finalized competing reclaim releases only the provably unspent held rece
     await prePay(bob.page, charlie.address, Boolean(info.project.use.isMobile), 500)
     await bob.page.getByText(tr.send.tapToSign, { exact: true }).click()
     await dismissPaymentSuccess(bob.page)
-    const expected = { ...before, bob: shift(before.bob, -500n), charlie: shift(before.charlie, 500n) }
+    const expected = { ...collected, bob: shift(before.bob, -500n), charlie: shift(before.charlie, 500n) }
     await expect.poll(() => ledger(parties), { timeout: 60_000 }).toEqual(expected)
     expect(submissions).toBe(1)
     await info.attach('Terminal competing spend safely unlocks the receiver input', {

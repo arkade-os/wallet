@@ -8,6 +8,7 @@ import { buildAssetSwapActivityTx } from './swapDisplay'
 import type { ExitRecord } from './exitHistory'
 import type { WalletAssetSwap } from './swapRepository'
 import { arkTransactionToTx, sortLocalTxs, txidOfArkTransaction } from './transactionHistory'
+import { isCanonicalTxid } from './carrierActivity'
 import type { TaxiActivity } from './taxiActivity'
 import type { Tx } from './types'
 
@@ -291,7 +292,11 @@ const taxiOnlyTx = (r: TaxiActivity): Tx => ({
  * `ungroupedLnSendTx` way. A record that cannot be read leaves history as it was: this runs in WalletProvider. */
 const graftTaxi = (rows: Tx[], records: TaxiActivity[]): Tx[] => {
   try {
-    const out = [...rows]
+    // A release spends the owner's coin to pay it back with what the Taxi held: the record's outcome, not a payment.
+    const releases = new Set(records.map(({ releaseTxid }) => releaseTxid).filter(isCanonicalTxid))
+    const out = rows.filter(
+      (row) => ![row.redeemTxid, row.roundTxid, row.boardingTxid].some((txid) => releases.has(txid)),
+    )
     for (const r of records) {
       const txids = new Set(taxiTxids(r))
       let matched = false

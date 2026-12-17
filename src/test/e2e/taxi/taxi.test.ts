@@ -170,7 +170,6 @@ for (const queuedOnly of [true, false]) {
         const assetId = await mint(alice)
         await admin('policy', 'PATCH', { assetRules: [rule(null), rule(assetId)] })
         for (const receiver of [bob, dave]) await importAsset(receiver, assetId)
-        for (const sender of [alice, dave]) await sender.page.reload()
         const { arkAddress } = await admin<{ arkAddress: string }>('funding')
         const parties = { alice: alice.address, bob: bob.address, dave: dave.address, taxi: arkAddress }
         const request = (address: string, payer: 'receiver' | 'sender', units = 1n) =>
@@ -254,8 +253,6 @@ for (const queuedOnly of [true, false]) {
             const known: Advance[] = await advances()
             await admin('pause', 'POST', {})
             try {
-              // The wallet reuses a Taxi's terms for 30 s; a fresh page reads the pause.
-              await dave.page.reload()
               await compose(dave, request(bob.address, 'sender'), '1')
               await expect(dave.page.getByTestId('error-message')).toHaveText('Taxi unavailable: it is paused', {
                 timeout: 30_000,

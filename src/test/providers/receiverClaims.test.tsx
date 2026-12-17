@@ -24,6 +24,8 @@ const BOARDING = arkAddress(5)
 
 const feed = vi.hoisted(() => ({
   claims: [] as unknown[],
+  held: undefined as unknown[] | undefined,
+  senderKeys: [] as (string[] | undefined)[],
   subscribed: [] as string[],
   calls: [] as string[][],
   failToStart: false,
@@ -35,8 +37,16 @@ const activity = vi.hoisted(() => {
     stop,
     watch: vi.fn<(network: string) => () => void>(() => stop),
     poll: vi.fn<(network: string) => Promise<void>>(async () => {}),
+    release: vi.fn(),
   }
 })
+
+const collecting = vi.hoisted(() => ({ coins: [] as unknown[], collectHeld: vi.fn() }))
+vi.mock('@arkade-taxi/client/wallet', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@arkade-taxi/client/wallet')>()),
+  heldCoin: (_held: unknown, coins: unknown[]) => coins[0],
+  collectHeld: collecting.collectHeld,
+}))
 
 // The real watch and triage; only the Taxi's stream is stubbed, and it lists every claim whatever was asked.
 vi.mock('../../lib/receiverClaims', async (importOriginal) => {
@@ -50,14 +60,17 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
         return {
           subscribeClaims: ({
             receiverAddresses,
+            senderKeys,
             onSnapshot,
           }: {
             receiverAddresses: string[]
-            onSnapshot: (snapshot: { claims: unknown[] }) => void
+            senderKeys?: string[]
+            onSnapshot: (snapshot: { claims: unknown[]; held?: unknown[] }) => void
           }) => {
             feed.subscribed.push(...receiverAddresses)
             feed.calls.push([...receiverAddresses])
-            queueMicrotask(() => onSnapshot({ claims: feed.claims }))
+            feed.senderKeys.push(senderKeys)
+            queueMicrotask(() => onSnapshot({ claims: feed.claims, held: feed.held }))
             return () => {}
           },
           verifyIncomingClaim: async () => ({}),
@@ -74,6 +87,8 @@ vi.mock('../../lib/taxiActivity', () => ({
   watchTaxiActivity: activity.watch,
   readTaxiActivity: () => [],
   recordTaxiActivity: () => {},
+  recordTaxiRelease: activity.release,
+  isTaxiReleased: () => false,
   refreshTaxiActivity: async () => {},
 }))
 vi.mock('../../lib/directTaxiSend', () => ({
@@ -84,8 +99,10 @@ vi.mock('../../lib/directTaxiSend', () => ({
 vi.mock('../../lib/taxiInputReservations', () => ({
   reconcileTaxiInputReservations: async () => {},
   reserveTaxiClaim: async () => {},
+  readTaxiInputReservations: async () => [],
+  reserveTaxiInputs: async () => ({ release: async () => {} }),
 }))
-vi.mock('../../lib/swapRepository', () => ({ unreservedCoins: async () => [] }))
+vi.mock('../../lib/swapRepository', () => ({ unreservedCoins: async () => collecting.coins }))
 vi.mock('../../screens/Wallet/Receive/ClaimSheet', () => ({
   default: ({ plan, claiming, spent, error, onClaim }: Record<string, unknown> & { onClaim: () => void }) => (
     <>
@@ -166,6 +183,8 @@ describe('Taxi claim watch', () => {
   beforeEach(() => {
     localStorage.clear()
     feed.claims = []
+    feed.held = undefined
+    feed.senderKeys = []
     feed.subscribed = []
     feed.calls = []
     feed.failToStart = false
@@ -302,6 +321,87 @@ describe('Taxi activity', () => {
       expect(activity.stop).toHaveBeenCalledTimes(1)
     } finally {
       intervals.mockRestore()
+    }
+  })
+
+  it('watches what a Taxi holds for this wallet as a sender, and records the release that paid it out', async () => {
+    feed.claims = []
+    feed.senderKeys = []
+    rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
+    const released = {
+      transferId: 't9',
+      owner: 'sender',
+      ownerKey: '07'.repeat(32),
+      state: 'released',
+      owedSats: '100',
+      fareSats: '0',
+      neededSats: '500',
+      collectable: false,
+      expiresAt: 2_000_000_000,
+      releaseTxid: 'ee'.repeat(32),
+      updatedAt: 2,
+    }
+    feed.held = [released, { ...released, transferId: 't8', ownerKey: '08'.repeat(32) }]
+    renderClaims({
+      svcWallet: {
+        ...walletWith(async () => []),
+        identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(7) },
+      },
+    })
+
+    await waitFor(() =>
+      expect(activity.release).toHaveBeenCalledWith(
+        mockOperatorContextValue.operatorInfo.network,
+        TAXI,
+        released,
+        released.releaseTxid,
+      ),
+    )
+    expect(activity.release).toHaveBeenCalledTimes(1)
+    expect(feed.senderKeys).toEqual([['07'.repeat(32)]])
+  })
+
+  it('collects a free entry a Taxi holds for this wallet by itself, and records its release', async () => {
+    rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
+    const coin = { txid: '33'.repeat(32), vout: 0, value: 1_000 }
+    const entry = {
+      transferId: 't9',
+      owner: 'sender',
+      ownerKey: '07'.repeat(32),
+      state: 'held',
+      owedSats: '100',
+      fareSats: '0',
+      neededSats: '500',
+      collectable: true,
+      expiresAt: 2_000_000_000,
+      updatedAt: 1,
+    }
+    collecting.coins = [coin]
+    collecting.collectHeld.mockResolvedValue('ee'.repeat(32))
+    feed.held = [entry]
+    Object.defineProperty(navigator, 'locks', { value: {}, configurable: true })
+    try {
+      renderClaims({
+        svcWallet: {
+          ...walletWith(async () => []),
+          identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(7) },
+        },
+      })
+
+      await waitFor(() =>
+        expect(activity.release).toHaveBeenCalledWith(
+          mockOperatorContextValue.operatorInfo.network,
+          TAXI,
+          entry,
+          'ee'.repeat(32),
+        ),
+      )
+      expect(collecting.collectHeld).toHaveBeenCalledOnce()
+      expect(collecting.collectHeld).toHaveBeenCalledWith(expect.objectContaining({ held: entry, coin }))
+    } finally {
+      delete (navigator as { locks?: unknown }).locks
+      collecting.coins = []
+      collecting.collectHeld.mockReset()
     }
   })
 })

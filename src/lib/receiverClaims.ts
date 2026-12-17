@@ -34,6 +34,8 @@ export const walletClaimWatch = (args: {
   initialOffers?: ClaimWatch['initialOffers']
   onOffer: ClaimWatch['onOffer']
   onGone: ClaimWatch['onGone']
+  senderKey?: ClaimWatch['senderKey']
+  onHeld?: ClaimWatch['onHeld']
 }): ClaimWatch => {
   const { operatorInfo, ...rest } = args
   return createClaimWatch({

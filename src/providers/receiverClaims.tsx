@@ -10,8 +10,9 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { toXOnlySignerHex, type NetworkName } from '@arkade-os/sdk'
-import { TaxiClaimQueue, type ClaimQueueSnapshot, type RememberedTaxi } from '@arkade-taxi/client/wallet'
+import { toXOnlySignerHex, type NetworkName, type ServiceWorkerWallet } from '@arkade-os/sdk'
+import { TaxiClaimQueue, collectHeld, type ClaimQueueSnapshot, type RememberedTaxi } from '@arkade-taxi/client/wallet'
+import { hex } from '@scure/base'
 import ErrorBoundary from '../components/ErrorBoundary'
 import SheetModal from '../components/SheetModal'
 import ClaimSheet from '../screens/Wallet/Receive/ClaimSheet'
@@ -35,22 +36,43 @@ import {
 import { readReceiverTaxis, rememberReceiverTaxi } from '../lib/storage'
 import { unreservedCoins } from '../lib/swapRepository'
 import { getReceiverTaxiUrlForNetwork } from '../lib/constants'
-import { taxiClient } from '../lib/receiverTaxi'
+import { boundedFetch, taxiClient } from '../lib/receiverTaxi'
 import { getPendingDirectTaxi, taxiActivityFromPending, withTaxiPaymentLock } from '../lib/directTaxiSend'
 import {
+  isTaxiReleased,
   pollTaxiActivity,
   readTaxiActivity,
   recordTaxiActivity,
+  recordTaxiRelease,
   refreshTaxiActivity,
   watchTaxiActivity,
 } from '../lib/taxiActivity'
 import { isCanonicalTxid } from '../lib/carrierActivity'
 import { reconcileTaxiInputReservations, reserveTaxiClaim } from '../lib/taxiInputReservations'
+import {
+  HeldCollectQueue,
+  collectReservations,
+  type HeldEntry,
+  type HeldSnapshot,
+  type HeldView,
+} from '../lib/heldCollect'
 
 const RESERVATION_CHECK_MS = 30_000
 const EMPTY_QUEUE: ClaimQueueSnapshot = { offers: [], plans: new Map(), errors: new Map(), spent: new Set() }
 const emptySnapshot = () => EMPTY_QUEUE
+const EMPTY_HELD: HeldSnapshot = { held: new Map() }
+const emptyHeld = () => EMPTY_HELD
 const noSubscribe = () => () => {}
+
+/** Spendable coins no Taxi payment holds; reads only, so it needs no lock. */
+const freeCoins = async (svcWallet: ServiceWorkerWallet, network: string, serverUrl: string) => {
+  const [coins, pending] = await Promise.all([
+    unreservedCoins(svcWallet),
+    getPendingDirectTaxi(svcWallet, network, serverUrl),
+  ])
+  const held = new Set(pending?.record.attempt?.senderInputs?.map(({ txid, vout }) => `${txid}:${vout}`) ?? [])
+  return coins.filter((coin) => !held.has(`${coin.txid}:${coin.vout}`))
+}
 
 interface ReceiverClaimsContextProps {
   /** Record a Taxi this wallet named in a request, so its claims are watched from now on. */
@@ -59,12 +81,18 @@ interface ReceiverClaimsContextProps {
   claimable: ReadonlySet<string>
   /** Put this delivery's claim sheet back in front of the user, even one he put off. */
   openClaim: (key: string) => void
+  /** What each watched Taxi holds for this wallet, by `claimKey`. */
+  held: ReadonlyMap<string, HeldView>
+  /** Collect an entry that charges a fare: the owner's tap on the entry shown. Free entries collect themselves. */
+  collect: (key: string, shown: HeldEntry) => void
 }
 
 export const ReceiverClaimsContext = createContext<ReceiverClaimsContextProps>({
   remember: (taxi) => void rememberReceiverTaxi(taxi),
   claimable: new Set(),
   openClaim: () => {},
+  held: new Map(),
+  collect: () => {},
 })
 
 const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => {
@@ -114,12 +142,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       allowed: () => unlockedRef.current,
       getCoins: async () => {
         await reconcileTaxiInputReservations(svcWallet, network, operatorInfo.url)
-        const [coins, pending] = await Promise.all([
-          unreservedCoins(svcWallet),
-          getPendingDirectTaxi(svcWallet, network, operatorInfo.url),
-        ])
-        const held = new Set(pending?.record.attempt?.senderInputs?.map(({ txid, vout }) => `${txid}:${vout}`) ?? [])
-        return coins.filter((coin) => !held.has(`${coin.txid}:${coin.vout}`))
+        return freeCoins(svcWallet, network, operatorInfo.url)
       },
       coordinate: navigator.locks ? (run) => withTaxiPaymentLock(svcWallet, network, run) : undefined,
       reserve: navigator.locks
@@ -167,6 +190,41 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   )
   useEffect(() => queue?.wake(), [queue, vtxos])
 
+  const [collector, setCollector] = useState<HeldCollectQueue>()
+  useLayoutEffect(() => {
+    if (!svcWallet || !identity || !operatorInfo.url || !navigator.locks) {
+      setCollector(undefined)
+      return
+    }
+    const network = operatorInfo.network
+    const next = new HeldCollectQueue({
+      identity,
+      allowed: () => unlockedRef.current,
+      getCoins: () => freeCoins(svcWallet, network, operatorInfo.url),
+      // Only for the coin this queue holds, which every spendable read leaves out.
+      findCoin: async ({ txid, vout }) =>
+        (await svcWallet.getVtxos({ withRecoverable: false })).find((coin) => coin.txid === txid && coin.vout === vout),
+      coordinate: (run) => withTaxiPaymentLock(svcWallet, network, run),
+      reservations: collectReservations(svcWallet, network, operatorInfo.url),
+      collect: (url, held, coin, signer) =>
+        collectHeld({ client: taxiClient(url, boundedFetch), held, coin, identity: signer }),
+      collected: (url, entry) => isTaxiReleased(network, url, entry),
+      onCollected: (url, entry, txid) => {
+        recordTaxiRelease(network, url, entry, txid)
+        reloadRef.current().catch(consoleError)
+      },
+      onError: (err, key) => consoleError(err, `collecting Taxi transfer ${key} failed`),
+    })
+    next.setActive(unlockedRef.current)
+    setCollector(next)
+    return () => next.dispose()
+  }, [svcWallet, identity, operatorInfo.url, operatorInfo.network])
+  useLayoutEffect(() => {
+    collector?.setActive(unlocked)
+  }, [collector, unlocked])
+  const { held } = useSyncExternalStore(collector?.subscribe ?? noSubscribe, collector?.snapshot ?? emptyHeld)
+  useEffect(() => collector?.wake(), [collector, vtxos])
+
   const remember = useCallback((taxi: RememberedTaxi) => {
     if (rememberReceiverTaxi(taxi)) setTaxisVersion((version) => version + 1)
   }, [])
@@ -199,13 +257,20 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
     let stop = () => {}
     let stopped = false
     // A Taxi binds the address its request named, so every address Receive may have shown is watched.
-    const watch = (receiverAddresses: string[]) => {
+    const watch = (receiverAddresses: string[], senderKey?: string) => {
       if (stopped || receiverAddresses.length === 0) return
       stop = watchReceiverClaims(
         walletClaimWatch({
           operatorInfo,
           taxis,
           receiverAddresses,
+          senderKey,
+          onHeld: (url, entries) => {
+            if (stopped) return
+            for (const entry of entries)
+              if (entry.releaseTxid) recordTaxiRelease(operatorInfo.network, url, entry, entry.releaseTxid)
+            collector?.update(url, entries)
+          },
           initialOffers: queue.snapshot().offers,
           onOffer: (offer) => {
             if (stopped) return
@@ -242,15 +307,30 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
         consoleError(err, 'could not watch Taxi claims at Executor renewal contracts')
         return []
       }),
+      Promise.resolve()
+        .then(async () => hex.encode(await svcWallet.identity.xOnlyPublicKey()))
+        .catch((err) => {
+          consoleError(err, 'could not watch what Taxis hold for this wallet as a sender')
+          return undefined
+        }),
     ])
-      .then(([own, renewal]) => watch([...new Set([...own, ...renewal])]))
+      .then(([own, renewal, senderKey]) => watch([...new Set([...own, ...renewal])], senderKey))
       .catch((err) => consoleError(err, 'could not watch Taxi claims'))
     return () => {
       stopped = true
       stop()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queue, unlocked, svcWallet, operatorInfo.url, operatorInfo.network, taxisVersion, executorSettledCount])
+  }, [
+    queue,
+    collector,
+    unlocked,
+    svcWallet,
+    operatorInfo.url,
+    operatorInfo.network,
+    taxisVersion,
+    executorSettledCount,
+  ])
 
   useEffect(() => {
     if (!unlocked || !svcWallet) return
@@ -341,7 +421,11 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   }
 
   const claimable = useMemo(() => new Set(offers.map(offerKey)), [offers])
-  const value = useMemo(() => ({ remember, claimable, openClaim }), [remember, claimable, openClaim])
+  const collect = useCallback((key: string, shown: HeldEntry) => collector?.collect(key, shown), [collector])
+  const value = useMemo(
+    () => ({ remember, claimable, openClaim, held, collect }),
+    [remember, claimable, openClaim, held, collect],
+  )
 
   return (
     <ReceiverClaimsContext.Provider value={value}>

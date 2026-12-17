@@ -105,7 +105,10 @@ export async function compose(alice: Actor, request: string, amount: string) {
 }
 
 export async function send(alice: Actor, request: string, amount: string) {
+  // The form shows cached terms at once and reads them again behind; Continue must plan from that read.
+  const terms = alice.page.waitForResponse((response) => response.url() === `${taxiUrl}/v1/info`)
   await compose(alice, request, amount)
+  await (await terms).finished()
   await test.info().attach(`Send form (${amount})`, {
     body: await alice.page.screenshot({ animations: 'disabled' }),
     contentType: 'image/png',

@@ -900,6 +900,38 @@ describe('verified Taxi history', () => {
     expect(isBurn(unseen)).toBe(false)
   })
 
+  it('folds the release that pays a held send back into the send, never a row of its own', () => {
+    const release = 'ee'.repeat(32)
+    const payment = {
+      ...delivery,
+      transferId: 'payment',
+      role: 'sender',
+      state: 'recovered',
+      claimTxid: undefined,
+      lockupTxid: 'lockup',
+      releaseTxid: release,
+    } satisfies TaxiActivity
+    const lockup = arkTx('lockup', {
+      type: TxType.TxSent,
+      amount: 0,
+      assets: [{ assetId: payment.assetId, amount: -1000n }],
+    })
+    const payout = arkTx(release, {
+      type: TxType.TxReceived,
+      amount: 0,
+      assets: [{ assetId: payment.assetId, amount: 1000n }],
+    })
+    const rows = activitiesToTxs([activity('lockup', [lockup]), activity(release, [payout])], {
+      ...empty,
+      taxi: [payment],
+    })
+    expect(rows).toEqual([expect.objectContaining({ type: 'sent', redeemTxid: 'lockup', taxi: payment })])
+    expect(isBurn(rows[0])).toBe(false)
+    expect(activitiesToTxs([activity(release, [payout])], { ...empty, taxi: [payment] })).toEqual([
+      expect.objectContaining({ type: 'sent', taxi: payment, redeemTxid: '' }),
+    ])
+  })
+
   it('retains a pending delivery whose transaction has not reached history', () => {
     const pending = { ...delivery, state: 'locked' as const, claimTxid: undefined }
     expect(activitiesToTxs([], { ...empty, taxi: [pending] })).toEqual([

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { translate } from '../../lib/i18n'
-import { taxiActivityView, type TaxiActivity } from '../../lib/taxiActivity'
+import { taxiActivityTxids, taxiActivityView, type TaxiActivity } from '../../lib/taxiActivity'
 import { Language } from '../../lib/types'
 
 const record = (over: Partial<TaxiActivity>): TaxiActivity => ({
@@ -27,8 +27,8 @@ const read = (r: TaxiActivity) => {
 
 describe('taxiActivityView', () => {
   it.each([
-    ['sender', undefined, 'Held by Taxi', 'pending', 'The Taxi is holding it for you.'],
-    ['receiver', 'receiver', 'Held by Taxi', 'pending', 'The Taxi is holding it for you.'],
+    ['sender', undefined, 'Held by Taxi', 'pending', "The Taxi holds it for you until it's collected."],
+    ['receiver', 'receiver', 'Held by Taxi', 'pending', "The Taxi holds it for you until it's collected."],
     ['receiver', undefined, 'Not claimed', 'void', 'The Taxi is holding it for the sender.'],
   ] as const)(
     'reads a recovered %s record returning to %s as held, never as returned',
@@ -52,6 +52,22 @@ describe('taxiActivityView', () => {
       explanation: `It wasn't claimed in time. ${held}`,
     })
   })
+
+  it.each([
+    ['sender', undefined, 'Returned', 'void'],
+    ['receiver', 'receiver', 'Completed', 'done'],
+  ] as const)(
+    'reads a held %s record returning to %s as paid out once its release lands',
+    (role, returnsTo, label, tone) => {
+      expect(read(record({ role, returnsTo, releaseTxid: 'ee'.repeat(32) }))).toEqual({
+        label,
+        tone,
+        explanation: 'The Taxi returned this payment to you.',
+      })
+      expect(read(record({ role, returnsTo, releaseTxid: 'not-a-txid' })).label).toBe('Held by Taxi')
+      expect(taxiActivityTxids(record({ role, returnsTo, releaseTxid: 'ee'.repeat(32) }))).toContain('ee'.repeat(32))
+    },
+  )
 
   it('still reads a refunded send as returned', () => {
     expect(read(record({ state: 'refunded' }))).toEqual({

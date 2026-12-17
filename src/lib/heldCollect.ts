@@ -1,0 +1,375 @@
+import type { ExtendedVirtualCoin, Identity } from '@arkade-os/sdk'
+import { TaxiError } from '@arkade-taxi/client'
+import { CollectSent, claimKey, guardedClaimIdentity, heldCoin, isFreeHeld } from '@arkade-taxi/client/wallet'
+import { hex } from '@scure/base'
+import { getStorageItem, setStorageItemSafely } from './storage'
+import { readTaxiInputReservations, reserveTaxiInputs } from './taxiInputReservations'
+
+export type HeldEntry = Parameters<typeof isFreeHeld>[0]
+type Outpoint = { txid: string; vout: number }
+type Reservation = Awaited<ReturnType<typeof readTaxiInputReservations>>[number]
+type Hold = { release: (txid?: string) => Promise<void> }
+
+export const COLLECT_RETRY_MS = 5_000
+export const COLLECT_MAX_RETRY_MS = 300_000
+export const COLLECT_ATTEMPTS = 6
+export const COLLECT_CAP_BACKOFF_MS = 3_600_000
+export const COLLECT_ORPHAN_MS = 600_000
+/** Apart from the Taxi payment journal: a page from before collect rejects a journal holding `taxi-collect:` rows. */
+export const COLLECT_JOURNAL = 'taxi-collect-reservations'
+
+const PREFIX = 'taxi-collect:'
+const ACCEPTED_KEY = 'taxiCollectAccepted'
+const outpointKey = ({ txid, vout }: Outpoint) => `${txid}:${vout}`
+const fareOf = (entry: HeldEntry) => `${entry.fareSats}/${entry.asset?.fareUnits ?? '0'}`
+const accepted = (): Record<string, unknown> => {
+  const stored = getStorageItem<unknown>(ACCEPTED_KEY, {}, (value) => JSON.parse(value))
+  return stored && typeof stored === 'object' ? (stored as Record<string, unknown>) : {}
+}
+const accept = (key: string, fare: string) => {
+  const rest = Object.entries(accepted()).filter(([other]) => other !== key)
+  setStorageItemSafely(
+    ACCEPTED_KEY,
+    JSON.stringify(Object.fromEntries([...rest, [key, fare]].slice(-16))),
+    'Failed to remember an accepted Taxi fare',
+  )
+}
+
+export interface HeldCollectOptions {
+  identity: Identity
+  allowed: () => boolean
+  /** Spendable coins no other flow holds. */
+  getCoins: () => Promise<ExtendedVirtualCoin[]>
+  /** The coin a collect holds, read again after a reload; undefined once spent. */
+  findCoin: (outpoint: Outpoint) => Promise<ExtendedVirtualCoin | undefined>
+  coordinate: (run: () => Promise<void>) => Promise<void>
+  reservations: {
+    list: () => Promise<Reservation[]>
+    reserve: (id: string, coin: Outpoint, resume: boolean) => Promise<Hold>
+    free: (id: string) => Promise<void>
+  }
+  collect: (url: string, entry: HeldEntry, coin: ExtendedVirtualCoin, identity: Identity) => Promise<string>
+  /** Whether any tab already collected this entry. */
+  collected?: (url: string, entry: HeldEntry) => boolean
+  onCollected?: (url: string, entry: HeldEntry, txid: string) => void
+  onError?: (error: unknown, key: string) => void
+}
+
+export interface HeldView {
+  url: string
+  entry: HeldEntry
+  busy: boolean
+  /** Whether a coin can carry it out; undefined until checked. */
+  coin?: boolean
+}
+
+export interface HeldSnapshot {
+  held: ReadonlyMap<string, HeldView>
+}
+
+interface Slot {
+  /** An attempt ended in CollectSent, or its reservation outlived a page: only the entry's state frees that coin. */
+  sent: boolean
+  attempts: number
+  nextAt: number
+  refused: Set<string>
+  done?: boolean
+  fits?: boolean
+}
+
+export const collectReservations = (
+  wallet: Parameters<typeof reserveTaxiInputs>[0],
+  network: string,
+  serverUrl: string,
+): HeldCollectOptions['reservations'] => {
+  const list = () => readTaxiInputReservations(wallet, network, serverUrl, COLLECT_JOURNAL)
+  const reserve = (id: string, outpoints: Outpoint[], resume: boolean) =>
+    reserveTaxiInputs(wallet, network, serverUrl, id, outpoints, resume, undefined, COLLECT_JOURNAL)
+  return {
+    list,
+    reserve: (id, { txid, vout }, resume) => reserve(id, [{ txid, vout }], resume),
+    free: async (id) => {
+      const entry = (await list()).find((row) => row.id === id)
+      if (entry) await (await reserve(id, entry.outpoints, true)).release()
+    },
+  }
+}
+
+/** Collects, one at a time, what each trusted Taxi holds for this wallet: free entries by itself, others on a tap. */
+export class HeldCollectQueue {
+  private readonly entries = new Map<string, { url: string; entry: HeldEntry }>()
+  /** Since when a reserved entry has been left out of its Taxi's list. */
+  private readonly missing = new Map<string, number>()
+  private readonly slots = new Map<string, Slot>()
+  private readonly listeners = new Set<() => void>()
+  private running?: Promise<void>
+  private scheduled = false
+  private revision = 0
+  private busy?: string
+  private timer?: ReturnType<typeof setTimeout>
+  private senderKey?: string
+  private alive = true
+  private active = true
+  private epoch = 0
+  private state: HeldSnapshot = { held: new Map() }
+
+  constructor(private readonly options: HeldCollectOptions) {}
+
+  snapshot = (): HeldSnapshot => this.state
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  /** Everything `url` holds for this wallet now, in full. */
+  update(url: string, entries: readonly HeldEntry[]): void {
+    if (!this.alive) return
+    for (const [key, known] of this.entries) if (known.url === url) this.entries.delete(key)
+    for (const entry of entries) {
+      const key = claimKey(url, entry.transferId)
+      this.entries.set(key, { url, entry })
+      this.missing.delete(key)
+    }
+    this.publish()
+    this.wake()
+  }
+
+  /** The owner's tap on `shown`: accepts its fare, unless the Taxi has changed it since, and tries now. */
+  collect(key: string, shown: HeldEntry): void {
+    const known = this.entries.get(key)
+    if (!known || fareOf(known.entry) !== fareOf(shown)) return
+    accept(key, fareOf(shown))
+    Object.assign(this.slot(key), { attempts: 0, nextAt: 0 })
+    this.publish()
+    this.wake()
+  }
+
+  setActive(active: boolean): void {
+    if (!this.alive || this.active === active) return
+    this.active = active
+    this.epoch++
+    this.wake()
+  }
+
+  wake(): void {
+    this.revision++
+    if (!this.alive || !this.active || this.running || this.scheduled || !this.options.allowed()) return
+    this.scheduled = true
+    queueMicrotask(() => {
+      this.scheduled = false
+      if (!this.alive || !this.active || this.running || !this.options.allowed()) return
+      const revision = this.revision
+      this.running = this.drain(this.epoch)
+        .catch((error) => this.report(error, ''))
+        .finally(() => {
+          this.running = undefined
+          this.busy = undefined
+          this.publish()
+          if (this.revision !== revision) this.wake()
+          else this.arm()
+        })
+    })
+  }
+
+  dispose(): void {
+    this.alive = false
+    this.epoch++
+    clearTimeout(this.timer)
+    this.listeners.clear()
+  }
+
+  private async drain(epoch: number): Promise<void> {
+    const tried = new Set<string>()
+    while (this.authorized(epoch)) {
+      const reservations = await this.reservations()
+      await this.probe(reservations)
+      const keys = new Set([...this.entries.keys(), ...reservations.keys()])
+      const key = [...keys].find((key) => !tried.has(key) && this.decide(key, reservations.get(key)))
+      if (!key) return
+      tried.add(key)
+      await this.options.coordinate(() => this.act(key, epoch)).catch((error) => this.report(error, key))
+    }
+  }
+
+  private async reservations(): Promise<Map<string, Reservation>> {
+    const rows = await this.options.reservations.list()
+    return new Map(rows.filter(({ id }) => id.startsWith(PREFIX)).map((row) => [row.id.slice(PREFIX.length), row]))
+  }
+
+  /** Whether a coin can carry each open entry out, for the screen's Collect action. */
+  private async probe(reservations: ReadonlyMap<string, Reservation>): Promise<void> {
+    const open = [...this.entries].filter(
+      ([key, { entry }]) => entry.state === 'held' && entry.collectable && !reservations.has(key),
+    )
+    if (!open.length) return
+    const [coins, senderKey] = await Promise.all([this.options.getCoins(), this.ownKey()])
+    for (const [key, { entry }] of open) {
+      const slot = this.slot(key)
+      slot.fits = Boolean(heldCoin(entry, this.usable(coins, slot), senderKey))
+    }
+    this.publish()
+  }
+
+  private decide(key: string, reserved?: Reservation): 'collect' | 'free' | undefined {
+    const slot = this.slot(key)
+    const known = this.entries.get(key)
+    const collected = known && this.options.collected?.(known.url, known.entry)
+    if (reserved?.phase === 'reserving') return 'free'
+    if (reserved) {
+      if (!known) {
+        // A Taxi watched over several streams reports in parts, so only a lasting gap frees the coin.
+        const since = this.missing.get(key) ?? Date.now()
+        this.missing.set(key, since)
+        return Date.now() >= since + COLLECT_ORPHAN_MS ? 'free' : undefined
+      }
+      const { entry } = known
+      if (entry.state === 'releasing' || entry.state === 'released')
+        return entry.releaseTxid || collected ? 'free' : undefined
+      if (reserved.phase === 'submitted') return collected || entry.state !== 'held' ? 'free' : undefined
+      if (collected || entry.state !== 'held' || !entry.collectable || !this.mayCollect(key, entry)) return 'free'
+      return Date.now() >= slot.nextAt ? 'collect' : undefined
+    }
+    if (!known || collected || slot.done || slot.fits === false) return undefined
+    const { entry } = known
+    if (entry.state !== 'held' || !entry.collectable || !this.mayCollect(key, entry)) return undefined
+    return Date.now() >= slot.nextAt ? 'collect' : undefined
+  }
+
+  private mayCollect(key: string, entry: HeldEntry): boolean {
+    return isFreeHeld(entry) || accepted()[key] === fareOf(entry)
+  }
+
+  /** Under the lock: decides again from the journal as it is now, then frees or collects. */
+  private async act(key: string, epoch: number): Promise<void> {
+    if (!this.authorized(epoch)) return
+    const slot = this.slot(key)
+    const reserved = (await this.reservations()).get(key)
+    // Under the lock no tab is mid-call, so a reservation this page did not keep was left by a CollectSent or a crash.
+    if (reserved?.phase === 'submitting' && !slot.sent) {
+      slot.sent = true
+      slot.nextAt = Math.max(slot.nextAt, Date.now() + COLLECT_RETRY_MS)
+    }
+    const action = this.decide(key, reserved)
+    if (action === 'free') return this.free(key)
+    if (action !== 'collect') return
+    const { entry } = this.entries.get(key)!
+    this.busy = key
+    this.publish()
+    let coin: ExtendedVirtualCoin | undefined
+    let resume = false
+    if (reserved) {
+      const [outpoint] = reserved.outpoints
+      coin = await this.options.findCoin(outpoint)
+      if (!coin) {
+        // Most likely the release spent it: give the entry's state time to say so.
+        await this.free(key)
+        slot.nextAt = Date.now() + COLLECT_RETRY_MS
+        return
+      }
+      resume = true
+    }
+    coin ??= heldCoin(entry, this.usable(await this.options.getCoins(), slot), await this.ownKey())
+    slot.fits = Boolean(coin)
+    if (!coin) return
+    let hold: Hold
+    try {
+      hold = await this.options.reservations.reserve(PREFIX + key, coin, resume)
+    } catch (error) {
+      return this.backoff(key, slot, error)
+    }
+    const current = this.entries.get(key)
+    if (!current || this.decide(key, (await this.reservations()).get(key)) !== 'collect') {
+      if (!resume) await hold.release().catch((error) => this.report(error, key))
+      return
+    }
+    const { url } = current
+    let txid: string
+    try {
+      txid = await this.options.collect(
+        url,
+        current.entry,
+        coin,
+        guardedClaimIdentity(this.options.identity, () => this.authorized(epoch)),
+      )
+    } catch (error) {
+      if (error instanceof CollectSent) slot.sent = true
+      const cause = error instanceof CollectSent ? error.reason : error
+      const invalid = cause instanceof TaxiError && cause.code === 'custody_owner_coin_invalid'
+      if (invalid) slot.refused.add(outpointKey(coin))
+      if (invalid || !slot.sent) await hold.release().catch((error) => this.report(error, key))
+      return this.backoff(key, slot, error)
+    }
+    slot.done = true
+    try {
+      this.options.onCollected?.(url, current.entry, txid)
+    } catch (error) {
+      this.report(error, key)
+    }
+    await hold.release(txid).catch((error) => this.report(error, key))
+  }
+
+  private async backoff(key: string, slot: Slot, error: unknown): Promise<void> {
+    this.report(error, key)
+    slot.attempts++
+    if (slot.attempts < COLLECT_ATTEMPTS) {
+      slot.nextAt = Date.now() + Math.min(COLLECT_RETRY_MS * 2 ** (slot.attempts - 1), COLLECT_MAX_RETRY_MS)
+      return
+    }
+    // A Taxi that keeps failing must not pin the coin: a send racing a late release costs a failed spend, not funds.
+    await this.free(key)
+    slot.attempts = 0
+    slot.nextAt = Date.now() + COLLECT_CAP_BACKOFF_MS
+  }
+
+  private async free(key: string): Promise<void> {
+    await this.options.reservations.free(PREFIX + key).catch((error) => this.report(error, key))
+    this.missing.delete(key)
+  }
+
+  private usable(coins: readonly ExtendedVirtualCoin[], slot: Slot): ExtendedVirtualCoin[] {
+    return coins.filter((coin) => !slot.refused.has(outpointKey(coin)))
+  }
+
+  private async ownKey(): Promise<string> {
+    this.senderKey ??= hex.encode(await this.options.identity.xOnlyPublicKey())
+    return this.senderKey
+  }
+
+  private slot(key: string): Slot {
+    let slot = this.slots.get(key)
+    if (!slot) this.slots.set(key, (slot = { sent: false, attempts: 0, nextAt: 0, refused: new Set() }))
+    return slot
+  }
+
+  private arm(): void {
+    clearTimeout(this.timer)
+    if (!this.alive || !this.active) return
+    const now = Date.now()
+    const due = [...this.slots.values()].map(({ nextAt }) => nextAt)
+    for (const since of this.missing.values()) due.push(since + COLLECT_ORPHAN_MS)
+    const next = Math.min(...due.filter((at) => at > now))
+    if (Number.isFinite(next)) this.timer = setTimeout(() => this.wake(), next - now)
+  }
+
+  private authorized(epoch: number): boolean {
+    return this.alive && this.active && this.epoch === epoch && this.options.allowed()
+  }
+
+  private report(error: unknown, key: string): void {
+    try {
+      this.options.onError?.(error, key)
+    } catch {
+      // A reporting callback cannot stop the next collect.
+    }
+  }
+
+  private publish(): void {
+    const held = new Map<string, HeldView>()
+    for (const [key, { url, entry }] of this.entries) {
+      held.set(key, { url, entry, busy: this.busy === key, coin: this.slots.get(key)?.fits })
+    }
+    this.state = { held }
+    if (this.alive) for (const listener of this.listeners) listener()
+  }
+}

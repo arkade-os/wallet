@@ -1,7 +1,12 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import { TaxiActivityStore, type TaxiActivity } from '@arkade-taxi/client/wallet'
+import {
+  TaxiActivityStore,
+  taxiActivityTxids as storedTxids,
+  type TaxiActivity as StoredTaxiActivity,
+} from '@arkade-taxi/client/wallet'
 import { atomicToUnits } from './assets'
-import { pluralSats } from './carrierActivity'
+import { isCanonicalTxid, pluralSats } from './carrierActivity'
+import type { HeldEntry } from './heldCollect'
 import { prettyHide } from './format'
 import { translate } from './i18n'
 import { consoleError } from './logs'
@@ -9,7 +14,18 @@ import { boundedFetch, taxiClient } from './receiverTaxi'
 import type { CarrierReceiptRows } from './swapDisplay'
 import { Language, type Tx } from './types'
 
-export { taxiActivityKey, taxiActivityTxids, type TaxiActivity } from '@arkade-taxi/client/wallet'
+export { taxiActivityKey } from '@arkade-taxi/client/wallet'
+
+/** A record as stored, plus the release that paid out what its Taxi held, which the store keeps but never reads. */
+export type TaxiActivity = StoredTaxiActivity & { releaseTxid?: string }
+
+export const releaseTxidOf = (r: TaxiActivity): string | undefined =>
+  isCanonicalTxid(r.releaseTxid) ? r.releaseTxid : undefined
+
+export const taxiActivityTxids = (r: TaxiActivity): string[] => [
+  ...storedTxids(r),
+  ...[releaseTxidOf(r)].filter((txid): txid is string => Boolean(txid)),
+]
 
 export type TaxiTone = 'pending' | 'failed' | 'done' | 'void'
 
@@ -30,7 +46,7 @@ const activityStore = new TaxiActivityStore({
   onError: (error, message) => consoleError(error, message),
 })
 
-export const readTaxiActivity = activityStore.read
+export const readTaxiActivity: (network: string) => TaxiActivity[] = activityStore.read
 export const recordTaxiActivity = activityStore.record
 export const recordTaxiStatus = activityStore.recordStatus
 export const forgetTaxiActivity = activityStore.forget
@@ -46,6 +62,37 @@ export const useTaxiActivity = (network: string): TaxiActivity[] => {
   const version = useSyncExternalStore(subscribeTaxiActivity, getTaxiActivityVersion, getTaxiActivityVersion)
   return useMemo(() => readTaxiActivity(network), [version, network])
 }
+
+/** Notes on this wallet's record of `held` the release that paid it out. */
+export const recordTaxiRelease = (network: string, url: string, held: HeldEntry, releaseTxid: string): void => {
+  if (!isCanonicalTxid(releaseTxid)) return
+  const r = readTaxiActivity(network).find(
+    (r) => r.role === held.owner && r.taxiUrl === url && r.transferId === held.transferId,
+  )
+  if (!r || r.releaseTxid === releaseTxid) return
+  const next: TaxiActivity = { ...r, releaseTxid }
+  recordTaxiActivity(next)
+}
+
+export const isTaxiReleased = (network: string, url: string, held: HeldEntry): boolean =>
+  readTaxiActivity(network).some(
+    (r) => r.role === held.owner && r.taxiUrl === url && r.transferId === held.transferId && releaseTxidOf(r),
+  )
+
+/** What collecting `held` costs, in the receipt's units. */
+export const heldFareText = (
+  held: HeldEntry,
+  language: Language,
+  asset?: { ticker?: string; decimals?: number },
+): string =>
+  [
+    held.fareSats !== '0' && pluralSats(held.fareSats, language),
+    held.asset &&
+      held.asset.fareUnits !== '0' &&
+      `${atomicToUnits(BigInt(held.asset.fareUnits), asset?.decimals ?? 0)} ${asset?.ticker ?? ''}`.trim(),
+  ]
+    .filter(Boolean)
+    .join(' + ')
 
 const view = (
   label: string,
@@ -91,6 +138,10 @@ const stateView = (r: TaxiActivity, { claimable = false, pending = false } = {})
         'check',
       )
     case 'recovered':
+      if (releaseTxidOf(r) && (sender || r.returnsTo === 'receiver'))
+        return sender
+          ? view('transaction.taxiReturned', 'void', 'transaction.taxiExplainReturnedToYou')
+          : view('transaction.completed', 'done', 'transaction.taxiExplainReturnedToYou')
       // The reclaim pays the Taxi alone: the owner is owed a custody row, not a coin.
       return sender || r.returnsTo === 'receiver'
         ? view('transaction.taxiHeld', 'pending', 'transaction.taxiExplainHeldForYou')

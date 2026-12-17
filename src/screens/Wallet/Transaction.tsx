@@ -41,10 +41,12 @@ import { useCorridorSendReceipt } from '../../hooks/useCorridorSendReceipt'
 import { lnurlSends, subscribeLnurlSends } from '../../lib/lnurlSends'
 import TransactionAmountSummary from '../../components/TransactionAmountSummary'
 import { ClientErrorCode, TaxiError } from '@arkade-taxi/client'
+import { isFreeHeld } from '@arkade-taxi/client/wallet'
 import { ReceiverClaimsContext } from '../../providers/receiverClaims'
 import { claimKey } from '../../lib/receiverClaims'
 import { PendingDirectTaxi, ReturnedDirectTaxi, checkTaxiPayment, getPendingDirectTaxi } from '../../lib/directTaxiSend'
 import {
+  heldFareText,
   isTaxiOnlyTx,
   taxiActivityKey,
   taxiActivityTxids,
@@ -52,6 +54,7 @@ import {
   taxiCarrierRows,
   type TaxiTone,
 } from '../../lib/taxiActivity'
+import { pluralSats } from '../../lib/carrierActivity'
 import { consoleError } from '../../lib/logs'
 import { useTranslation } from '../../providers/language'
 import { truncatedAssetId } from '../../lib/assets'
@@ -97,7 +100,7 @@ export default function Transaction() {
     wallet,
     svcWallet,
   } = useContext(WalletContext)
-  const { claimable, openClaim } = useContext(ReceiverClaimsContext)
+  const { claimable, openClaim, held, collect } = useContext(ReceiverClaimsContext)
   const { language, t } = useTranslation()
 
   // By record key, not historyKey: the record survives its Taxi-only row giving way to the SDK row.
@@ -112,6 +115,11 @@ export default function Transaction() {
       pending: pendingTransfer === taxi.transferId,
     })
   const taxiSender = taxi?.role === 'sender'
+  const heldKey = taxi && claimKey(taxi.taxiUrl, taxi.transferId)
+  const heldView = heldKey ? held.get(heldKey) : undefined
+  const heldOpen =
+    heldView?.entry.owner === taxi?.role && heldView?.entry.state === 'held' && heldView.entry.collectable
+  const canCollect = Boolean(heldOpen && heldView?.coin && !isFreeHeld(heldView.entry))
 
   useEffect(() => {
     if (!taxiSender || !svcWallet || checkingTaxi) return
@@ -402,20 +410,15 @@ export default function Transaction() {
   const taxiOnly = isTaxiOnlyTx(tx)
   const taxiUnsettled = taxiOnly && taxiView?.tone !== 'done'
   const taxiAssetMetadata = taxi?.assetId ? assetMetadataCache.get(taxi.assetId)?.metadata : undefined
-  const carrier = taxi
-    ? taxiCarrierRows(
-        taxi,
-        language,
-        taxi.assetId
-          ? {
-              decimals: taxiAssetMetadata?.decimals,
-              ticker: isVerifiedAsset(taxi.assetId)
-                ? (taxiAssetMetadata?.ticker ?? truncatedAssetId(taxi.assetId))
-                : truncatedAssetId(taxi.assetId),
-            }
-          : undefined,
-      )
-    : carrierDetails(tx.assetPayment, language)
+  const taxiAsset = taxi?.assetId
+    ? {
+        decimals: taxiAssetMetadata?.decimals,
+        ticker: isVerifiedAsset(taxi.assetId)
+          ? (taxiAssetMetadata?.ticker ?? truncatedAssetId(taxi.assetId))
+          : truncatedAssetId(taxi.assetId),
+      }
+    : undefined
+  const carrier = taxi ? taxiCarrierRows(taxi, language, taxiAsset) : carrierDetails(tx.assetPayment, language)
   const taxiDetails = taxi
     ? {
         url: taxi.taxiUrl.replace(/^https?:\/\//, ''),
@@ -540,6 +543,15 @@ export default function Transaction() {
                 {taxi?.failureCode ? (
                   <TextSecondary>{t('transaction.taxiFailureCode', { code: taxi.failureCode })}</TextSecondary>
                 ) : null}
+                {heldOpen && heldView?.coin === false ? (
+                  <TextSecondary>
+                    {t('transaction.taxiCollectNeedsCoin', { amount: pluralSats(heldView.entry.neededSats, language) })}
+                  </TextSecondary>
+                ) : canCollect && heldView ? (
+                  <TextSecondary>
+                    {t('transaction.taxiCollectFare', { fare: heldFareText(heldView.entry, language, taxiAsset) })}
+                  </TextSecondary>
+                ) : null}
               </Info>
             ) : null}
             {swapTx && tx.assetSwap ? (
@@ -597,7 +609,15 @@ export default function Transaction() {
   const showSettleActions = showCompleteBoarding || showSettleButtons
 
   const Buttons = () =>
-    taxiView?.action === 'claim' ? (
+    canCollect && heldKey && heldView ? (
+      <ButtonsOnBottom>
+        <Button
+          label={heldView.busy ? t('transaction.taxiCollecting') : t('transaction.taxiCollect')}
+          disabled={heldView.busy}
+          onClick={() => collect(heldKey, heldView.entry)}
+        />
+      </ButtonsOnBottom>
+    ) : taxiView?.action === 'claim' ? (
       <ButtonsOnBottom>
         <Button
           label={t('transaction.taxiClaim')}

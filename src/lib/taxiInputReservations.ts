@@ -21,8 +21,13 @@ const operatorScope = (serverUrl: string) => {
   const url = new URL(serverUrl)
   return `${url.origin}${url.pathname.replace(/\/$/, '')}`
 }
-const storageKey = async (wallet: ReservationWallet, network: string, serverUrl: string) => {
-  const prefix = `taxi-input-reservations:${network}:`
+const storageKey = async (
+  wallet: ReservationWallet,
+  network: string,
+  serverUrl: string,
+  journal = 'taxi-input-reservations',
+) => {
+  const prefix = `${journal}:${network}:`
   const suffix = `:${hex.encode(await wallet.identity.xOnlyPublicKey())}`
   const scope = operatorScope(serverUrl)
   const key = `${prefix}${scope}${suffix}`
@@ -76,7 +81,7 @@ const read = (key: string): TaxiInputReservation[] => {
       (entry) =>
         !entry ||
         typeof entry.id !== 'string' ||
-        !/^taxi-(claim|send):/.test(entry.id) ||
+        !/^taxi-(claim|send|collect):/.test(entry.id) ||
         !Array.isArray(entry.outpoints) ||
         !entry.outpoints.length ||
         entry.outpoints.some(
@@ -162,8 +167,20 @@ const releaseObserved = async (
   remove(key, entry.id)
 }
 
-export const reconcileTaxiInputReservations = async (wallet: ReservationWallet, network: string, serverUrl: string) => {
-  const key = await storageKey(wallet, network, serverUrl)
+export const readTaxiInputReservations = async (
+  wallet: ReservationWallet,
+  network: string,
+  serverUrl: string,
+  journal?: string,
+) => read(await storageKey(wallet, network, serverUrl, journal))
+
+export const reconcileTaxiInputReservations = async (
+  wallet: ReservationWallet,
+  network: string,
+  serverUrl: string,
+  journal?: string,
+) => {
+  const key = await storageKey(wallet, network, serverUrl, journal)
   const entries = read(key)
   if (!entries.length) return
   if (!wallet.reserveVtxos) throw new Error('This wallet cannot safely reserve Taxi payment inputs')
@@ -181,11 +198,12 @@ export const reserveTaxiInputs = async (
   outpoints: Outpoint[],
   resume = false,
   claimOutpoint?: Outpoint,
+  journal?: string,
 ) => {
   if (!wallet.reserveVtxos) throw new Error('This wallet cannot safely reserve Taxi payment inputs')
   const selected = outpoints.map(({ txid, vout }) => ({ txid, vout }))
   const originalClaim = claimOutpoint && { txid: claimOutpoint.txid, vout: claimOutpoint.vout }
-  const key = await storageKey(wallet, network, serverUrl)
+  const key = await storageKey(wallet, network, serverUrl, journal)
   const known = read(key).find((entry) => entry.id === id)
   if (known && !resume) throw new Error('Check the previous Taxi payment before retrying')
   if (known && JSON.stringify(known.outpoints) !== JSON.stringify(selected))
