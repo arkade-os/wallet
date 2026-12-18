@@ -917,7 +917,7 @@ describe('verified Taxi history', () => {
       assets: [{ assetId: payment.assetId, amount: -1000n }],
     })
     const payout = arkTx(release, {
-      type: TxType.TxReceived,
+      type: TxType.TxSent,
       amount: 0,
       assets: [{ assetId: payment.assetId, amount: 1000n }],
     })
@@ -938,6 +938,8 @@ describe('verified Taxi history', () => {
     expect(activitiesToTxs([activity(release, [payout])], empty)).toEqual([
       expect.objectContaining({ type: 'received', amount: 100, redeemTxid: release }),
     ])
+    const sale = arkTx('sale', { type: TxType.TxSent, amount: -1670, assets: [{ assetId: 'aa', amount: -50n }] })
+    expect(activitiesToTxs([activity('sale', [sale])], empty)).toEqual([expect.objectContaining({ type: 'sent' })])
   })
 
   it('retains a pending delivery whose transaction has not reached history', () => {
