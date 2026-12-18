@@ -38,6 +38,7 @@ export default function CashDetail() {
 
   const [refreshing, setRefreshing] = useState(false)
   const [claiming, setClaiming] = useState(false)
+  const [writing, setWriting] = useState(false)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
 
@@ -150,10 +151,13 @@ export default function CashDetail() {
   const onWriteNfc = async () => {
     if (!record?.token) return
     setError('')
+    setWriting(true)
     try {
       await writeCashToNfc(record.token)
     } catch (err) {
       setError(extractError(err))
+    } finally {
+      setWriting(false)
     }
   }
 
@@ -244,7 +248,13 @@ export default function CashDetail() {
                   />
                   <Button secondary icon={<Share size={16} />} label={t('common.share')} onClick={onShare} />
                   {nfcSupported() && (
-                    <Button secondary icon={<Nfc size={16} />} label={t('cash.nfcWrite')} onClick={onWriteNfc} />
+                    <Button
+                      secondary
+                      loading={writing}
+                      onClick={onWriteNfc}
+                      icon={<Nfc size={16} />}
+                      label={t('cash.nfcWrite')}
+                    />
                   )}
                 </div>
                 <p className='voucher-hint'>

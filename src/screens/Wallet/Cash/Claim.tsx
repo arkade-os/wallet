@@ -26,6 +26,7 @@ export default function ClaimCash() {
 
   const [token, setToken] = useState(pendingToken.current ?? '')
   const [scanning, setScanning] = useState(false)
+  const [reading, setReading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -88,15 +89,19 @@ export default function ClaimCash() {
             {nfcSupported() && (
               <Button
                 secondary
-                label={t('cash.nfcRead')}
                 disabled={busy}
+                loading={reading}
+                label={t('cash.nfcRead')}
                 onClick={async () => {
                   setError('')
+                  setReading(true)
                   try {
                     const value = await readCashFromNfc(new AbortController().signal)
+                    setReading(false)
                     setToken(value)
                     void finish(value)
                   } catch (err) {
+                    setReading(false)
                     setError(extractError(err))
                   }
                 }}
