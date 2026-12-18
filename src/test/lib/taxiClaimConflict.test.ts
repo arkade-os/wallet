@@ -4,6 +4,9 @@ import { Transaction, type ArkadeReader, type Outpoint } from '@arkade-os/sdk'
 import { base64, hex } from '@scure/base'
 import { isFinalizedTaxiClaimConflict } from '../../lib/taxiClaimConflict'
 
+const logged = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/logs', () => ({ consoleError: logged }))
+
 const originalClaim = { txid: '11'.repeat(32), vout: 0 }
 const held = [{ txid: '22'.repeat(32), vout: 1 }]
 const foreign = { txid: '33'.repeat(32), vout: 2 }
@@ -86,6 +89,17 @@ describe('finalized Taxi claim conflicts', () => {
     const { reader, transactions, checkpoints, final } = setup()
     transactions.set(final.id, encode(checkpoints[0]))
     expect(await isFinalizedTaxiClaimConflict(reader, originalClaim, held)).toBe(false)
+  })
+
+  it.each([
+    ['a transaction it cannot parse', 'AQID'],
+    ['a transaction under another id', undefined],
+  ])('says why it keeps the hold when the indexer serves %s', async (_, raw) => {
+    const { reader, transactions, checkpoints, final } = setup()
+    transactions.set(final.id, raw ?? encode(checkpoints[0]))
+    logged.mockClear()
+    expect(await isFinalizedTaxiClaimConflict(reader, originalClaim, held)).toBe(false)
+    expect(logged).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('Taxi claim conflict'))
   })
 
   it('requires the claim to be indexed as spent', async () => {

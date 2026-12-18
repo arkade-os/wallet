@@ -1,5 +1,6 @@
 import { Transaction, type ArkadeReader, type Outpoint } from '@arkade-os/sdk'
 import { base64, hex } from '@scure/base'
+import { consoleError } from './logs'
 
 const point = ({ txid, vout }: Outpoint) => `${txid}:${vout}`
 const validPoint = ({ txid, vout }: Outpoint) => /^[0-9a-f]{64}$/.test(txid) && Number.isSafeInteger(vout) && vout >= 0
@@ -24,9 +25,10 @@ export const isFinalizedTaxiClaimConflict = async (
     for (const raw of txs) {
       try {
         const tx = Transaction.fromPSBT(base64.decode(raw))
-        if (!ids.includes(tx.id) || found.has(tx.id)) return
+        if (!ids.includes(tx.id) || found.has(tx.id)) throw new Error(`served ${tx.id}, which it did not ask for`)
         found.set(tx.id, tx)
-      } catch {
+      } catch (error) {
+        consoleError(error, 'Taxi claim conflict check kept its hold')
         return
       }
     }
