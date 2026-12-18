@@ -50,7 +50,7 @@ import {
   watchTaxiActivity,
   type TaxiActivity,
 } from '../lib/taxiActivity'
-import { isCanonicalTxid } from '../lib/carrierActivity'
+import { isBoundedSats, isCanonicalTxid } from '../lib/carrierActivity'
 import { reconcileTaxiInputReservations, reserveTaxiClaim } from '../lib/taxiInputReservations'
 import {
   HeldCollectQueue,
@@ -104,7 +104,9 @@ const heldAsSender = (records: readonly TaxiActivity[]) =>
     (r) => r.role === 'sender' && r.state === 'recovered' && r.returnsTo !== 'receiver' && !releaseTxidOf(r),
   )
 
-const takeHeld = (network: string, collector: HeldCollectQueue | undefined, url: string, entries: HeldEntry[]) => {
+const takeHeld = (network: string, collector: HeldCollectQueue | undefined, url: string, listed: HeldEntry[]) => {
+  // The client's decoder takes any decimal; the screens format these and throw past the Bitcoin supply.
+  const entries = listed.filter((entry) => [entry.owedSats, entry.fareSats, entry.neededSats].every(isBoundedSats))
   for (const entry of entries) if (entry.releaseTxid) recordTaxiRelease(network, url, entry, entry.releaseTxid)
   collector?.update(url, entries)
 }

@@ -480,4 +480,33 @@ describe('Taxi activity', () => {
       activity.records = []
     }
   })
+
+  it('takes no held entry whose amounts the screens cannot show', async () => {
+    const network = mockOperatorContextValue.operatorInfo.network
+    rememberReceiverTaxi({ network, url: TAXI, operatorKey: OPERATOR })
+    const released = {
+      transferId: 't9',
+      owner: 'sender',
+      ownerKey: '07'.repeat(32),
+      state: 'released',
+      owedSats: '100',
+      fareSats: '0',
+      neededSats: '500',
+      collectable: false,
+      expiresAt: 2_000_000_000,
+      releaseTxid: 'ee'.repeat(32),
+      updatedAt: 2,
+    }
+    feed.held = [
+      released,
+      { ...released, transferId: 't8', fareSats: '007' },
+      { ...released, transferId: 't7', neededSats: '2100000000000001' },
+    ]
+    Object.assign(feed, { claims: [], urls: [], calls: [], senderKeys: [] })
+    renderClaims({ svcWallet: asSender })
+
+    await waitFor(() => expect(activity.release).toHaveBeenCalledWith(network, TAXI, released, released.releaseTxid))
+    await settle()
+    expect(activity.release).toHaveBeenCalledTimes(1)
+  })
 })
