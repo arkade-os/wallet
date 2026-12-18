@@ -865,10 +865,14 @@ describe('verified Taxi history', () => {
   it('shows verified own claim gains as received and preserves unrelated sends', () => {
     const gain = arkTx('claim', {
       type: TxType.TxSent,
-      amount: -7,
+      amount: 0,
       assets: [{ assetId: delivery.assetId, amount: 1000n }],
     })
-    const unrelated = arkTx('other', { type: TxType.TxSent, amount: 7 })
+    const unrelated = arkTx('other', {
+      type: TxType.TxSent,
+      amount: 0,
+      assets: [{ assetId: 'ab'.repeat(34), amount: 5n }],
+    })
     const rows = activitiesToTxs([activity('claim', [gain]), activity('other', [unrelated])], {
       ...empty,
       taxi: [delivery],

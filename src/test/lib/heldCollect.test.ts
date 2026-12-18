@@ -577,12 +577,15 @@ describe('collecting what a Taxi holds for this wallet', () => {
 
     const collect = vi.fn(async () => RELEASE)
     const reloaded = tab(profile, collect)
-    const other = held({ transferId: 't2' })
-    reloaded.update(TAXI, [held({ updatedAt: 3 }), other])
+    const free = held({ updatedAt: 3 })
+    const charging = held({ transferId: 't2', fareSats: '10' })
+    reloaded.update(TAXI, [free, charging])
     await vi.advanceTimersByTimeAsync(COLLECT_CAP_BACKOFF_MS * 0.9)
     expect(collect).not.toHaveBeenCalled()
-    reloaded.collect(`${TAXI} t2`, other)
-    await vi.waitFor(() => expect(collect).toHaveBeenCalledWith(TAXI, other, expect.anything(), expect.anything()))
+    reloaded.collect(`${TAXI} t2`, charging)
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledTimes(2))
+    expect(collect).toHaveBeenCalledWith(TAXI, free, expect.anything(), expect.anything())
+    expect(collect).toHaveBeenCalledWith(TAXI, charging, expect.anything(), expect.anything())
   })
 
   describe('past the bound', () => {

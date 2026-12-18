@@ -450,7 +450,7 @@ describe('Taxi activity', () => {
     const network = mockOperatorContextValue.operatorInfo.network
     activity.records = [
       sentThrough(PAYEE),
-      { ...sentThrough(PAYEE, 't6'), releaseTxid: 'dd'.repeat(32) },
+      { ...sentThrough('https://released.test', 't6'), releaseTxid: 'dd'.repeat(32) },
       { ...sentThrough('https://claimed.test'), state: 'recycled' },
       { ...sentThrough('https://for-receiver.test'), returnsTo: 'receiver' },
     ]
@@ -560,11 +560,17 @@ describe('Taxi activity', () => {
       { ...released, transferId: 't7', neededSats: '2100000000000001' },
     ]
     Object.assign(feed, { claims: [], urls: [], calls: [], senderKeys: [] })
-    renderClaims({ svcWallet: asSender })
+    Object.defineProperty(navigator, 'locks', { value: {}, configurable: true })
+    try {
+      renderClaims({ svcWallet: asSender })
 
-    await waitFor(() => expect(activity.release).toHaveBeenCalledWith(network, TAXI, released, released.releaseTxid))
-    await settle()
-    expect(activity.release).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(activity.release).toHaveBeenCalledWith(network, TAXI, released, released.releaseTxid))
+      await settle()
+      expect(activity.release).toHaveBeenCalledTimes(1)
+      expect(screen.getByTestId('held').textContent).toBe(claimKey(TAXI, 't9'))
+    } finally {
+      delete (navigator as { locks?: unknown }).locks
+    }
   })
 
   describe('with navigator locks', () => {
