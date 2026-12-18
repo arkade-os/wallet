@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { toXOnlySignerHex, type NetworkName, type ServiceWorkerWallet } from '@arkade-os/sdk'
+import { sdkAssetId } from '@arkade-taxi/client'
 import {
   TaxiClaimQueue,
   collectHeld,
@@ -110,9 +111,21 @@ const heldAsSender = (records: readonly TaxiActivity[]) =>
     (r) => r.role === 'sender' && r.state === 'recovered' && r.returnsTo !== 'receiver' && !releaseTxidOf(r),
   )
 
+const assetOf = ({ asset }: HeldEntry) =>
+  asset && sdkAssetId({ txid: hex.decode(asset.assetId.txid), groupIndex: asset.assetId.groupIndex })
+
 const takeHeld = (network: string, collector: HeldCollectQueue | undefined, url: string, listed: HeldEntry[]) => {
+  const records = readTaxiActivity(network)
+  // The screen names a fare in units in its record's asset, so an entry in another asset could charge units unseen.
+  const named = (entry: HeldEntry) => {
+    if ((entry.asset?.fareUnits ?? '0') === '0') return true
+    const record = records.find((r) => r.role === entry.owner && r.taxiUrl === url && r.transferId === entry.transferId)
+    return !record || assetOf(entry) === record.assetId
+  }
   // The client's decoder takes any decimal; the screens format these and throw past the Bitcoin supply.
-  const entries = listed.filter((entry) => [entry.owedSats, entry.fareSats, entry.neededSats].every(isBoundedSats))
+  const entries = listed.filter(
+    (entry) => [entry.owedSats, entry.fareSats, entry.neededSats].every(isBoundedSats) && named(entry),
+  )
   for (const entry of entries) if (entry.releaseTxid) recordTaxiRelease(network, url, entry, entry.releaseTxid)
   collector?.update(url, entries)
 }

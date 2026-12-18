@@ -2,8 +2,9 @@ import { useContext, type ReactNode } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ArkAddress } from '@arkade-os/sdk'
-import { CovenantSpendBusyError } from '@arkade-taxi/client'
+import { CovenantSpendBusyError, sdkAssetId } from '@arkade-taxi/client'
 import type { ClaimWatch } from '@arkade-taxi/client/wallet'
+import { hex } from '@scure/base'
 import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { WalletContext } from '../../providers/wallet'
@@ -576,6 +577,7 @@ describe('Taxi activity', () => {
       updatedAt: 1,
       ...over,
     })
+    const heldKeys = () => screen.getByTestId('held').textContent?.split('|').filter(Boolean).sort()
     beforeEach(() => {
       Object.defineProperty(navigator, 'locks', { value: {}, configurable: true })
       Object.assign(feed, { claims: [], urls: [], calls: [], senderKeys: [] })
@@ -593,6 +595,29 @@ describe('Taxi activity', () => {
 
       await settle()
       expect(localStorage.getItem('taxiCollectKept')).toBe(kept)
+    })
+
+    it('takes no fare in units from an entry in another asset than its record', async () => {
+      const wire = (fill: string) => ({ txid: fill.repeat(32), groupIndex: 0 })
+      const named = sdkAssetId({ txid: hex.decode('aa'.repeat(32)), groupIndex: 0 })
+      rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
+      activity.records = [
+        { ...sentThrough(TAXI, 't1'), assetId: named },
+        { ...sentThrough(TAXI, 't2'), assetId: named },
+        { ...sentThrough(TAXI, 't3'), assetId: named },
+      ]
+      const units = (fill: string, fareUnits: string) => ({ asset: { assetId: wire(fill), owedUnits: '0', fareUnits } })
+      feed.held = [
+        heldEntry('t1', units('bb', '0')),
+        heldEntry('t2', units('aa', '5')),
+        heldEntry('t3', units('bb', '5')),
+        heldEntry('t4', units('bb', '5')),
+      ]
+      renderClaims({ svcWallet: asSender })
+
+      await waitFor(() =>
+        expect(heldKeys()).toEqual([claimKey(TAXI, 't1'), claimKey(TAXI, 't2'), claimKey(TAXI, 't4')]),
+      )
     })
   })
 })
