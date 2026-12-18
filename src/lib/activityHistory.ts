@@ -293,9 +293,10 @@ const taxiOnlyTx = (r: TaxiActivity): Tx => ({
 const graftTaxi = (rows: Tx[], records: TaxiActivity[]): Tx[] => {
   try {
     // A release spends the owner's coin to pay it back with what the Taxi held: the record's outcome, not a payment.
-    // It is an offchain transaction, so a release txid a Taxi names takes no batch or boarding row with it.
+    // It is an offchain transaction, so a release txid a Taxi names takes no batch or boarding row with it; an exit
+    // row carries the txid of the coin it unrolled, which is the release's own payout once that is the coin exited.
     const releases = new Set(records.map(({ releaseTxid }) => releaseTxid).filter(isCanonicalTxid))
-    const out = rows.filter((row) => !releases.has(row.redeemTxid))
+    const out = rows.filter((row) => row.type === 'exit' || !releases.has(row.redeemTxid))
     for (const r of records) {
       const txids = new Set(taxiTxids(r))
       let matched = false

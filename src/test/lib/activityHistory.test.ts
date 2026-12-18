@@ -951,6 +951,10 @@ describe('verified Taxi history', () => {
     expect(activitiesToTxs([activity('batch', [batch])], { ...empty, taxi: [payment] })).toContainEqual(
       expect.objectContaining({ roundTxid: release, amount: 5000 }),
     )
+    const payoutExit = { txid: release, vout: 1, value: 1_200, exitedAt: 1_700_090_000 }
+    expect(activitiesToTxs([], { ...empty, taxi: [payment], exits: [payoutExit] })).toContainEqual(
+      expect.objectContaining({ type: 'exit', redeemTxid: release, amount: 1_200 }),
+    )
   })
 
   it('shows a payout no record explains as received, never as a send', () => {
