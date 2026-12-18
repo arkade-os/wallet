@@ -321,6 +321,35 @@ describe('collecting what a Taxi holds for this wallet', () => {
     expect(calls(collect)).toBe(1)
   })
 
+  it.each([
+    ['forfeit', held({ state: 'forfeit', collectable: false, updatedAt: 2 })],
+    ['released under a txid no record holds', held({ state: 'released', releaseTxid: RELEASE, updatedAt: 2 })],
+  ])('cools a Taxi that lists an entry it took a signature for as %s with the coin unspent', async (_, next) => {
+    const profile = browser()
+    const collect = vi.fn().mockRejectedValueOnce(sent()).mockResolvedValue(RELEASE)
+    const queue = tab(profile, collect)
+    queue.update(TAXI, [held()])
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+
+    queue.update(TAXI, [next, held({ transferId: 't2' })])
+    await freed(profile)
+    await vi.advanceTimersByTimeAsync(COLLECT_MAX_RETRY_MS)
+    expect(calls(collect)).toBe(1)
+  })
+
+  it('frees without cooling its Taxi a coin the release spent, though no record names that release', async () => {
+    const profile = browser()
+    const collect = vi.fn().mockRejectedValueOnce(sent()).mockResolvedValue(RELEASE)
+    const queue = tab(profile, collect, { collected: () => false })
+    queue.update(TAXI, [held()])
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+
+    profile.spent.add(keyOf(A))
+    queue.update(TAXI, [held({ state: 'released', releaseTxid: RELEASE, updatedAt: 2 }), held({ transferId: 't2' })])
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledTimes(2))
+    expect(coinOf(collect, 1)).toBe(B)
+  })
+
   it('frees a coin it no longer needs while the coin read fails', async () => {
     const profile = browser()
     let down = false

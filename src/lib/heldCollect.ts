@@ -283,7 +283,7 @@ export class HeldCollectQueue {
     }
     const action = this.decide(key, reserved)
     if (action === 'expire') return this.expire(key, slot)
-    if (action === 'free') return this.free(key)
+    if (action === 'free') return (await this.unpaid(key, reserved)) ? this.expire(key, slot) : this.free(key)
     if (action !== 'collect') return
     const { entry } = this.entries.get(key)!
     this.busy = key
@@ -350,6 +350,13 @@ export class HeldCollectQueue {
       this.report(error, key)
     }
     await hold.release(txid).catch((error) => this.report(error, key))
+  }
+
+  /** A coin this wallet may have signed away comes back unspent and no record names its release: the Taxi took the
+   * signature and paid nothing, so a fresh entry from it must not take another coin at once. */
+  private async unpaid(key: string, reserved?: Reservation): Promise<boolean> {
+    if (!reserved || reserved.phase === 'reserving' || this.options.collected?.(key)) return false
+    return this.options.findCoin(reserved.outpoints[0]).then(Boolean, () => true)
   }
 
   private async backoff(key: string, slot: Slot, error: unknown): Promise<void> {
