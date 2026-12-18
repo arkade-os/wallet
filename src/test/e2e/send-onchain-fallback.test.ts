@@ -1,5 +1,4 @@
 import { execSync } from 'child_process'
-import { SimplePool } from 'nostr-tools'
 import { prettyNumber } from '../../lib/format'
 import { test, expect, createWallet, fundWallet, prePay } from './utils'
 
@@ -8,7 +7,7 @@ import { test, expect, createWallet, fundWallet, prePay } from './utils'
  *  test pins a card that really advertises `arkade:BTC -> onchain:BTC` and asserts
  *  the refusal it provoked: two failing alike would be one test twice. */
 const RFQ_KIND = 24859
-const RELAY = 'ws://localhost:7777'
+const RELAY = 'wss://silent-solver.test'
 /** On-curve and nobody's: an off-curve key fails at decompression, before any relay is dialled. */
 const SOLVER = '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
 /** Taproot: the swap SDK refuses a non-P2TR payout before dialling any relay. */
@@ -25,10 +24,8 @@ const cardWithRelays = (relays: string[]) => ({
   transports: { nostr: { relays } },
   markets: [
     {
-      pair: 'BTC/onchain:BTC',
-      base_asset: { id: 'btc', name: 'Bitcoin', ticker: 'BTC', decimals: 8 },
-      quote_asset: { id: 'btc', name: 'Bitcoin', ticker: 'BTC', decimals: 8 },
-      quote_corridor: 'onchain',
+      base_asset: { id: 'arkade:regtest/slip44:1', name: 'Bitcoin', ticker: 'BTC', decimals: 8 },
+      quote_asset: { id: 'bitcoin:regtest/slip44:1', name: 'Bitcoin', ticker: 'BTC', decimals: 8 },
       fee_bps: 10,
       // Base side off, as beta-solver.card.json has it: `rendezvousOf` bounds
       // against the QUOTE side, so a "0" here is disabled, not broken.
@@ -69,27 +66,24 @@ const fundedWalletOnDetails = async (page: Page, isMobile: boolean) => {
   await expect(page.getByTestId('Total')).toContainText(`${prettyNumber(SPENT)} sats`)
 }
 
-/** Subscribe as the solver would, answer nothing. Without a listener `nak serve`
- *  refuses the ephemeral RFQ ("mute: no one was listening for this"), turning
- *  the timeout case back into the socket one; the count proves delivery. */
-const silentSolver = async (run: (delivered: () => number) => Promise<void>) => {
-  const pool = new SimplePool()
+/** Accept the RFQ publish like a relay but never answer as a solver. The mocked
+ * relay uses wss because the client's cached-card gate deliberately rejects
+ * insecure relay URLs; the count proves the timeout path received an RFQ. */
+const silentSolver = async (page: Page, run: (delivered: () => number) => Promise<void>) => {
   let seen = 0
-  const sub = pool.subscribe(
-    [RELAY],
-    { kinds: [RFQ_KIND], '#p': [SOLVER] },
-    {
-      onevent: () => {
-        seen++
-      },
-    },
-  )
-  try {
-    await run(() => seen)
-  } finally {
-    sub.close()
-    pool.close([RELAY])
-  }
+  await page.routeWebSocket(RELAY, (socket) => {
+    socket.onMessage((raw) => {
+      const message = JSON.parse(String(raw)) as unknown[]
+      if (message[0] === 'REQ') {
+        socket.send(JSON.stringify(['EOSE', message[1]]))
+      } else if (message[0] === 'EVENT') {
+        const event = message[1] as { id: string; kind: number; tags: string[][] }
+        if (event.kind === RFQ_KIND && event.tags.some(([name, value]) => name === 'p' && value === SOLVER)) seen++
+        socket.send(JSON.stringify(['OK', event.id, true, '']))
+      }
+    })
+  })
+  await run(() => seen)
 }
 
 test.describe('on-chain send when the solver rail fails', () => {
@@ -114,8 +108,8 @@ test.describe('on-chain send when the solver rail fails', () => {
 
   test('pays through the collaborative exit when the solver never answers', async ({ page, isMobile }) => {
     test.setTimeout(180_000)
-    await silentSolver(async (delivered) => {
-      await pinSolver(page, ['ws://localhost:7777'])
+    await silentSolver(page, async (delivered) => {
+      await pinSolver(page, [RELAY])
       await fundedWalletOnDetails(page, isMobile)
 
       await page.getByText('Tap to Sign').click()
@@ -147,8 +141,8 @@ test.describe('on-chain send when the solver rail fails', () => {
 
   test('completes the send the user walked away from, without hijacking the screen', async ({ page, isMobile }) => {
     test.setTimeout(180_000)
-    await silentSolver(async () => {
-      await pinSolver(page, ['ws://localhost:7777'])
+    await silentSolver(page, async () => {
+      await pinSolver(page, [RELAY])
       await fundedWalletOnDetails(page, isMobile)
 
       await page.getByText('Tap to Sign').click()

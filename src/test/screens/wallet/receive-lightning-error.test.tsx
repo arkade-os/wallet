@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, beforeAll } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { FlowContext } from '../../../providers/flow'
 import { LimitsContext } from '../../../providers/limits'
 import { OperatorContext } from '../../../providers/operator'
@@ -202,18 +202,13 @@ describe('Receive screen, invoice generation', () => {
     expect(screen.getByText('Requesting 10,000 sats')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Copy QR code' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('bip21-address-copy')).not.toBeInTheDocument()
-    const share = screen.getByRole('button', { name: 'Share' })
-    expect(share).toBeDisabled()
-    fireEvent.click(share)
-    fireEvent.click(screen.getByLabelText('Copy QR code'))
-    expect(copyToClipboard).not.toHaveBeenCalled()
-    expect(shareData).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('bip21-address-share')).not.toBeInTheDocument()
 
     await act(async () => finish())
     expect(screen.getByTestId('receive-amount')).toHaveTextContent('€10,000.00')
     expect(screen.getByRole('button', { name: 'Copy QR code' })).toBeEnabled()
     expect(screen.getByTestId('bip21-address-copy')).toBeEnabled()
-    expect(share).toBeEnabled()
+    expect(screen.getByTestId('bip21-address-share')).toBeEnabled()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
@@ -222,8 +217,8 @@ describe('Receive screen, invoice generation', () => {
     renderWithTrack()
     expect(await screen.findByText(/Lightning unavailable: Solver timed out/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Copy QR code' })).toBeEnabled()
+    expect(screen.getByTestId('bip21-address-share')).toBeEnabled()
     expect(screen.getByTestId('bip21-address-copy')).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
@@ -241,8 +236,8 @@ describe('Receive screen, invoice generation', () => {
     setRecvInfo.mockClear()
     rerender(tree(0))
     expect(screen.getByRole('button', { name: 'Copy QR code' })).toBeEnabled()
+    expect(screen.getByTestId('bip21-address-share')).toBeEnabled()
     expect(screen.getByTestId('bip21-address-copy')).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled()
     await act(async () => finish())
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(setRecvInfo).not.toHaveBeenCalled()
