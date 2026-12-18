@@ -45,7 +45,10 @@ import {
   recordTaxiActivity,
   recordTaxiRelease,
   refreshTaxiActivity,
+  releaseTxidOf,
+  useTaxiActivity,
   watchTaxiActivity,
+  type TaxiActivity,
 } from '../lib/taxiActivity'
 import { isCanonicalTxid } from '../lib/carrierActivity'
 import { reconcileTaxiInputReservations, reserveTaxiClaim } from '../lib/taxiInputReservations'
@@ -94,6 +97,17 @@ export const ReceiverClaimsContext = createContext<ReceiverClaimsContextProps>({
   held: new Map(),
   collect: () => {},
 })
+
+/** Sends a Taxi took back whose payout has not reached this wallet: what that Taxi may hold for it. */
+const heldAsSender = (records: readonly TaxiActivity[]) =>
+  records.filter(
+    (r) => r.role === 'sender' && r.state === 'recovered' && r.returnsTo !== 'receiver' && !releaseTxidOf(r),
+  )
+
+const takeHeld = (network: string, collector: HeldCollectQueue | undefined, url: string, entries: HeldEntry[]) => {
+  for (const entry of entries) if (entry.releaseTxid) recordTaxiRelease(network, url, entry, entry.releaseTxid)
+  collector?.update(url, entries)
+}
 
 const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => {
   if (!set.has(id)) return set
@@ -266,10 +280,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
           receiverAddresses,
           senderKey,
           onHeld: (url, entries) => {
-            if (stopped) return
-            for (const entry of entries)
-              if (entry.releaseTxid) recordTaxiRelease(operatorInfo.network, url, entry, entry.releaseTxid)
-            collector?.update(url, entries)
+            if (!stopped) takeHeld(operatorInfo.network, collector, url, entries)
           },
           initialOffers: queue.snapshot().offers,
           onOffer: (offer) => {
@@ -331,6 +342,62 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
     taxisVersion,
     executorSettledCount,
   ])
+
+  const records = useTaxiActivity(operatorInfo.network)
+  const senderTaxis = useMemo(
+    () => [...new Set(heldAsSender(records).map((r) => r.taxiUrl))].sort().join(' '),
+    [records],
+  )
+  useEffect(() => {
+    if (!unlocked || !svcWallet || !operatorInfo.url) return
+    const network = operatorInfo.network
+    const remembered = new Set(
+      readReceiverTaxis()
+        .filter((taxi) => taxi.network === network)
+        .map((taxi) => taxi.url),
+    )
+    const urls = senderTaxis.split(' ').filter((url) => url && !remembered.has(url))
+    if (urls.length === 0) return
+    let stop = () => {}
+    let stopped = false
+    Promise.resolve()
+      .then(async () => hex.encode(await svcWallet.identity.xOnlyPublicKey()))
+      .then((senderKey) => {
+        if (stopped) return
+        stop = watchReceiverClaims(
+          walletClaimWatch({
+            operatorInfo,
+            // A payee named these Taxis: they get no address, and with no operator key none of their claims is trusted.
+            taxis: urls.map((url) => ({ network, url, operatorKey: '' })),
+            receiverAddresses: [],
+            senderKey,
+            onHeld: (url, entries) => {
+              if (stopped) return
+              const sent = new Set(
+                heldAsSender(readTaxiActivity(network))
+                  .filter((r) => r.taxiUrl === url)
+                  .map((r) => r.transferId),
+              )
+              takeHeld(
+                network,
+                collector,
+                url,
+                entries.filter((entry) => sent.has(entry.transferId)),
+              )
+            },
+            onOffer: () => {},
+            onGone: () => {},
+          }),
+        )
+      })
+      .catch((err) => consoleError(err, 'could not watch what Taxis hold for this wallet as a sender'))
+    return () => {
+      stopped = true
+      stop()
+      for (const url of urls) collector?.update(url, [])
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collector, unlocked, svcWallet, operatorInfo.url, operatorInfo.network, senderTaxis, taxisVersion])
 
   useEffect(() => {
     if (!unlocked || !svcWallet) return

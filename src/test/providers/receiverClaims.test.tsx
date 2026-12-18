@@ -26,6 +26,7 @@ const feed = vi.hoisted(() => ({
   claims: [] as unknown[],
   held: undefined as unknown[] | undefined,
   senderKeys: [] as (string[] | undefined)[],
+  urls: [] as string[],
   subscribed: [] as string[],
   calls: [] as string[][],
   failToStart: false,
@@ -35,6 +36,7 @@ const activity = vi.hoisted(() => {
   const stop = vi.fn()
   return {
     stop,
+    records: [] as unknown[],
     watch: vi.fn<(network: string) => () => void>(() => stop),
     poll: vi.fn<(network: string) => Promise<void>>(async () => {}),
     release: vi.fn(),
@@ -55,7 +57,7 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
     ...actual,
     walletClaimWatch: (args: Parameters<typeof walletClaimWatch>[0]): ClaimWatch => ({
       ...args,
-      clientFor: () => {
+      clientFor: (url: string) => {
         if (feed.failToStart) throw new Error('no client')
         return {
           subscribeClaims: ({
@@ -67,6 +69,7 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
             senderKeys?: string[]
             onSnapshot: (snapshot: { claims: unknown[]; held?: unknown[] }) => void
           }) => {
+            feed.urls.push(url)
             feed.subscribed.push(...receiverAddresses)
             feed.calls.push([...receiverAddresses])
             feed.senderKeys.push(senderKeys)
@@ -85,7 +88,9 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
 vi.mock('../../lib/taxiActivity', () => ({
   pollTaxiActivity: activity.poll,
   watchTaxiActivity: activity.watch,
-  readTaxiActivity: () => [],
+  readTaxiActivity: () => activity.records,
+  useTaxiActivity: () => activity.records,
+  releaseTxidOf: (r: { releaseTxid?: string }) => r.releaseTxid,
   recordTaxiActivity: () => {},
   recordTaxiRelease: activity.release,
   isTaxiReleased: () => false,
@@ -402,6 +407,77 @@ describe('Taxi activity', () => {
       delete (navigator as { locks?: unknown }).locks
       collecting.coins = []
       collecting.collectHeld.mockReset()
+    }
+  })
+
+  const PAYEE = 'https://payee.test'
+  const sentThrough = (url: string, transferId = 't7') => ({
+    role: 'sender',
+    network: mockOperatorContextValue.operatorInfo.network,
+    taxiUrl: url,
+    transferId,
+    units: '100',
+    state: 'recovered',
+    createdAt: 1,
+    updatedAt: 1,
+  })
+  const asSender = {
+    ...walletWith(async () => []),
+    identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(7) },
+  }
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+  it('watches a Taxi it paid through for what it holds for this wallet alone, never for claims', async () => {
+    const network = mockOperatorContextValue.operatorInfo.network
+    activity.records = [
+      sentThrough(PAYEE),
+      { ...sentThrough(PAYEE, 't6'), releaseTxid: 'dd'.repeat(32) },
+      { ...sentThrough('https://claimed.test'), state: 'recycled' },
+      { ...sentThrough('https://for-receiver.test'), returnsTo: 'receiver' },
+    ]
+    const entry = {
+      transferId: 't7',
+      owner: 'sender',
+      ownerKey: '07'.repeat(32),
+      state: 'released',
+      owedSats: '100',
+      fareSats: '0',
+      neededSats: '500',
+      collectable: false,
+      expiresAt: 2_000_000_000,
+      releaseTxid: 'ee'.repeat(32),
+      updatedAt: 2,
+    }
+    Object.assign(feed, { claims: [claimFor(OWN)], held: [entry, { ...entry, transferId: 'invented' }] })
+    Object.assign(feed, { urls: [], calls: [], senderKeys: [] })
+    try {
+      renderClaims({ svcWallet: asSender })
+
+      await waitFor(() => expect(activity.release).toHaveBeenCalledWith(network, PAYEE, entry, entry.releaseTxid))
+      await settle()
+      expect(activity.release).toHaveBeenCalledTimes(1)
+      expect(feed.urls).toEqual([PAYEE])
+      expect(feed.calls).toEqual([[]])
+      expect(feed.senderKeys).toEqual([['07'.repeat(32)]])
+      expect(offered().textContent).toBe('')
+    } finally {
+      activity.records = []
+    }
+  })
+
+  it('leaves a remembered Taxi it paid through to the claim watch, which already asks for this wallet as a sender', async () => {
+    rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
+    activity.records = [sentThrough(TAXI)]
+    Object.assign(feed, { claims: [], held: undefined, urls: [], calls: [], senderKeys: [] })
+    try {
+      renderClaims({ svcWallet: asSender })
+
+      await waitFor(() => expect(feed.urls).toEqual([TAXI]))
+      await settle()
+      expect(feed.urls).toEqual([TAXI])
+      expect(feed.calls).toEqual([[OWN]])
+    } finally {
+      activity.records = []
     }
   })
 })
