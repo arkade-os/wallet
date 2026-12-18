@@ -22,8 +22,8 @@ importers:
         specifier: 0.5.24
         version: 0.5.24
       '@arkade-os/solver-discovery':
-        specifier: 0.4.0
-        version: 0.4.0
+        specifier: 0.5.0
+        version: 0.5.0(typescript@5.9.3)
       '@arkade-os/swap':
         specifier: 0.1.26
         version: 0.1.26(typescript@5.9.3)
@@ -264,10 +264,6 @@ packages:
         optional: true
       expo-task-manager:
         optional: true
-
-  '@arkade-os/solver-discovery@0.4.0':
-    resolution: {integrity: sha512-oIKsS4lt8yXbUDKzo2uLd4cbZZLEN6/iGQlaOaW72mA7dvtLCznylVEpUTvpdIggQIIRd6DpvFzN/DlJXecBRg==}
-    engines: {node: '>=20.19'}
 
   '@arkade-os/solver-discovery@0.5.0':
     resolution: {integrity: sha512-yeLbevIUMXsCYI61EeFrjN39I4HPUPe9MdEml1FPw6qn2phm8unQewcyg50U75E8SJsyP0b/XTBeH0KdvT1qEA==}
@@ -3346,11 +3342,6 @@ snapshots:
       - bufferutil
       - ecpair
       - utf-8-validate
-
-  '@arkade-os/solver-discovery@0.4.0':
-    dependencies:
-      '@noble/curves': 2.4.0
-      '@noble/hashes': 2.4.0
 
   '@arkade-os/solver-discovery@0.5.0(typescript@5.9.3)':
     dependencies:
