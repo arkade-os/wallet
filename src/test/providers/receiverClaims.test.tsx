@@ -619,5 +619,18 @@ describe('Taxi activity', () => {
         expect(heldKeys()).toEqual([claimKey(TAXI, 't1'), claimKey(TAXI, 't2'), claimKey(TAXI, 't4')]),
       )
     })
+
+    it('watches a payee Taxi again for a send it listed before this wallet saw the send recovered', async () => {
+      activity.records = [sentThrough(PAYEE), { ...sentThrough(PAYEE, 't8'), state: 'recovering' }]
+      feed.held = [heldEntry('t7', { state: 'forfeit', collectable: false }), heldEntry('t8')]
+      const view = renderClaims({ svcWallet: asSender })
+      await waitFor(() => expect(feed.urls).toContain(PAYEE))
+      await settle()
+      expect(heldKeys()).toEqual([claimKey(PAYEE, 't7')])
+
+      activity.records = [sentThrough(PAYEE), sentThrough(PAYEE, 't8')]
+      view.rerenderWith({})
+      await waitFor(() => expect(heldKeys()).toEqual([claimKey(PAYEE, 't7'), claimKey(PAYEE, 't8')]))
+    })
   })
 })

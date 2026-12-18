@@ -366,8 +366,14 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   ])
 
   const records = useTaxiActivity(operatorInfo.network)
-  const senderTaxis = useMemo(
-    () => JSON.stringify([...new Set(heldAsSender(records).map((r) => r.taxiUrl))].sort()),
+  // By send, not by Taxi: a Taxi may list a send before this wallet sees it recovered, and not list it again.
+  const heldSends = useMemo(
+    () =>
+      JSON.stringify(
+        heldAsSender(records)
+          .map((r) => claimKey(r.taxiUrl, r.transferId))
+          .sort(),
+      ),
     [records],
   )
   useEffect(() => {
@@ -378,7 +384,9 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
         .filter((taxi) => taxi.network === network)
         .map((taxi) => taxi.url),
     )
-    const urls = (JSON.parse(senderTaxis) as string[]).filter((url) => url && !remembered.has(url))
+    const urls = [...new Set((JSON.parse(heldSends) as string[]).map((key) => key.slice(0, key.indexOf(' '))))].filter(
+      (url) => url && !remembered.has(url),
+    )
     if (urls.length === 0) return
     let stop = () => {}
     let stopped = false
@@ -420,7 +428,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       for (const url of urls) collector?.update(url, [])
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collector, unlocked, svcWallet, operatorInfo.url, operatorInfo.network, senderTaxis, taxisVersion])
+  }, [collector, unlocked, svcWallet, operatorInfo.url, operatorInfo.network, heldSends, taxisVersion])
 
   useEffect(() => {
     if (!unlocked || !svcWallet) return
