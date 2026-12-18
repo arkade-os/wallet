@@ -97,7 +97,7 @@ const tab = (
     coordinate: mutex(),
     reservations: collectReservations(profile.wallet, 'regtest', SERVER),
     collect,
-    collected: (url, entry) => profile.released.has(`${url} ${entry.transferId}`),
+    collected: (key) => profile.released.has(key),
     onCollected: (url, entry) => void profile.released.add(`${url} ${entry.transferId}`),
     ...over,
   })
@@ -636,6 +636,11 @@ describe('collecting what a Taxi holds for this wallet', () => {
       return queue
     }
     const late = () => vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS + COLLECT_RETRY_MS)
+    // As takeHeld does, the release a listing names is recorded before the queue hears it.
+    const listPaid = (profile: ReturnType<typeof browser>, queue: HeldCollectQueue) => {
+      profile.released.add(KEY)
+      queue.update(TAXI, [paid(), other])
+    }
 
     it.each([
       [
@@ -644,7 +649,7 @@ describe('collecting what a Taxi holds for this wallet', () => {
           ;(await keep(profile)).dispose()
           await late()
           const collect = vi.fn(async () => RELEASE)
-          tab(profile, collect).update(TAXI, [paid(), other])
+          listPaid(profile, tab(profile, collect))
           return collect
         },
       ],
@@ -657,7 +662,7 @@ describe('collecting what a Taxi holds for this wallet', () => {
           const reopened = tab(profile, collect)
           reopened.wake()
           await vi.advanceTimersByTimeAsync(0)
-          reopened.update(TAXI, [paid(), other])
+          listPaid(profile, reopened)
           return collect
         },
       ],
@@ -671,7 +676,7 @@ describe('collecting what a Taxi holds for this wallet', () => {
           await late()
           queue.setActive(true)
           await vi.advanceTimersByTimeAsync(0)
-          queue.update(TAXI, [paid(), other])
+          listPaid(profile, queue)
           return collect
         },
       ],
@@ -690,7 +695,7 @@ describe('collecting what a Taxi holds for this wallet', () => {
           const reopened = tab(profile, collect, { reservations: { ...base, free } })
           reopened.wake()
           await vi.waitFor(() => expect(free).toHaveBeenCalledOnce())
-          reopened.update(TAXI, [paid(), other])
+          listPaid(profile, reopened)
           open!()
           return collect
         },
@@ -717,6 +722,36 @@ describe('collecting what a Taxi holds for this wallet', () => {
       await vi.advanceTimersByTimeAsync(COLLECT_RETRY_MS)
       await freed(profile)
       expect(second).not.toHaveBeenCalled()
+      expect(cooled() ?? 0).toBe(0)
+    })
+
+    it('keeps a Taxi cooled that names, after its kept coin ran out, a release no record holds', async () => {
+      const profile = browser()
+      ;(await keep(profile)).dispose()
+      await late()
+      const collect = vi.fn(async () => RELEASE)
+      const reopened = tab(profile, collect)
+      reopened.wake()
+      await vi.advanceTimersByTimeAsync(0)
+      reopened.update(TAXI, [paid(), other])
+      await vi.advanceTimersByTimeAsync(COLLECT_RETRY_MS)
+      expect(collect).not.toHaveBeenCalled()
+      expect(cooled()).toBeGreaterThan(Date.now())
+    })
+
+    it('frees without cooling its Taxi a collected coin a reload finds unlisted, once its release is recorded', async () => {
+      const profile = browser()
+      const before = tab(
+        profile,
+        vi.fn(async () => RELEASE),
+        { collected: () => false },
+      )
+      before.update(TAXI, [held()])
+      await vi.waitFor(async () => expect(await journal(profile)).toMatchObject([{ phase: 'submitted' }]))
+      before.dispose()
+
+      tab(profile, vi.fn()).wake()
+      await freed(profile)
       expect(cooled() ?? 0).toBe(0)
     })
 

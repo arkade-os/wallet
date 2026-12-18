@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import {
   TaxiActivityStore,
+  claimKey,
   taxiActivityTxids as storedTxids,
   type TaxiActivity as StoredTaxiActivity,
 } from '@arkade-taxi/client/wallet'
@@ -74,10 +75,9 @@ export const recordTaxiRelease = (network: string, url: string, held: HeldEntry,
   recordTaxiActivity(next)
 }
 
-export const isTaxiReleased = (network: string, url: string, held: HeldEntry): boolean =>
-  readTaxiActivity(network).some(
-    (r) => r.role === held.owner && r.taxiUrl === url && r.transferId === held.transferId && releaseTxidOf(r),
-  )
+/** By claim key alone, so a page that has not heard the entry listed since a reload can tell. */
+export const isTaxiReleased = (network: string, key: string): boolean =>
+  readTaxiActivity(network).some((r) => claimKey(r.taxiUrl, r.transferId) === key && releaseTxidOf(r))
 
 /** What collecting `held` costs, in the receipt's units. */
 export const heldFareText = (

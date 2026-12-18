@@ -109,6 +109,7 @@ describe('a release on a Taxi record', () => {
     const [stored] = readTaxiActivity('regtest')
     expect(stored.updatedAt).toBe(r.updatedAt + 1)
     expect(releaseTxidOf(stored)).toBe('ee'.repeat(32))
-    expect(isTaxiReleased('regtest', r.taxiUrl, held)).toBe(true)
+    expect(isTaxiReleased('regtest', `${r.taxiUrl} tr_09`)).toBe(true)
+    expect(isTaxiReleased('regtest', `${r.taxiUrl} tr_10`)).toBe(false)
   })
 })

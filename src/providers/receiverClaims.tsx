@@ -264,7 +264,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       reservations: collectReservations(svcWallet, network, operatorInfo.url),
       collect: (url, held, coin, signer) =>
         collectHeld({ client: taxiClient(url, boundedFetch), held, coin, identity: signer }),
-      collected: (url, entry) => isTaxiReleased(network, url, entry),
+      collected: (key) => isTaxiReleased(network, key),
       onCollected: (url, entry, txid) => {
         recordTaxiRelease(network, url, entry, txid)
         reloadRef.current().catch(consoleError)

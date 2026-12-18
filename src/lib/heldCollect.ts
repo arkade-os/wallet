@@ -63,8 +63,8 @@ export interface HeldCollectOptions {
     free: (id: string) => Promise<void>
   }
   collect: (url: string, entry: HeldEntry, coin: ExtendedVirtualCoin, identity: Identity) => Promise<string>
-  /** Whether any tab already collected this entry. */
-  collected?: (url: string, entry: HeldEntry) => boolean
+  /** Whether any tab recorded the release of the entry under this claim key, listed or not. */
+  collected?: (key: string) => boolean
   onCollected?: (url: string, entry: HeldEntry, txid: string) => void
   onError?: (error: unknown, key: string) => void
 }
@@ -112,9 +112,7 @@ export const collectReservations = (
 /** Collects, one at a time, what each trusted Taxi holds for this wallet: free entries by itself, others on a tap. */
 export class HeldCollectQueue {
   private readonly entries = new Map<string, { url: string; entry: HeldEntry }>()
-  /** The last listing of each entry, to judge a coin kept for one its Taxi no longer lists. */
-  private readonly seen = new Map<string, { url: string; entry: HeldEntry }>()
-  /** Entries whose kept coin ran out its bound: their Taxi's cool-off ends once it names their release. */
+  /** Entries whose kept coin ran out its bound: their Taxi's cool-off ends once their release is recorded. */
   private readonly expired = new Set<string>()
   private readonly slots = new Map<string, Slot>()
   private readonly listeners = new Set<() => void>()
@@ -145,8 +143,7 @@ export class HeldCollectQueue {
     for (const entry of entries) {
       const key = claimKey(url, entry.transferId)
       this.entries.set(key, { url, entry })
-      this.seen.set(key, { url, entry })
-      if (entry.releaseTxid && this.expired.delete(key)) cool(key, 0)
+      if (entry.releaseTxid && this.options.collected?.(key) && this.expired.delete(key)) cool(key, 0)
     }
     this.publish()
     this.wake()
@@ -251,8 +248,7 @@ export class HeldCollectQueue {
   private decide(key: string, reserved?: Reservation): 'collect' | 'free' | 'expire' | undefined {
     const slot = this.slot(key)
     const known = this.entries.get(key)
-    const last = known ?? this.seen.get(key)
-    const collected = last && this.options.collected?.(last.url, last.entry)
+    const collected = this.options.collected?.(key)
     if (reserved?.phase === 'reserving') return 'free'
     if (reserved) {
       // Nothing a Taxi reports moves this bound: freeing the coin before a late release costs a failed spend, never funds.
