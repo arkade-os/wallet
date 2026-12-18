@@ -288,7 +288,7 @@ describe('Receive screen, rail composition', () => {
     const { rerender } = renderReceive(20_000, config)
     await pickMethod('Arkade address')
     await screen.findByTestId('ark-address-copy')
-    expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled()
+    await screen.findByTestId('ark-address-share')
     let release!: () => void
     const replacement = {
       ...svcWallet,
@@ -301,7 +301,7 @@ describe('Receive screen, rail composition', () => {
 
     expect(qrValues.slice(before)).toEqual([])
     expect(screen.queryByTestId('ark-address-copy')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
+    expect(screen.queryByTestId('ark-address-share')).not.toBeInTheDocument()
     // the address read starts once the Executor settlement has been awaited
     await waitFor(() => expect(release).toBeTypeOf('function'))
     await act(async () => release())
@@ -460,7 +460,7 @@ describe('Receive screen, rail composition', () => {
     // The screen shows amounts in fiat here, at one euro a sat.
     expect(
       await screen.findByText(
-        'Anyone can pay this from a Bitcoin or Lightning wallet. Lightning deposit fee is €30.00',
+        'Anyone can pay this from a Bitcoin, Arkade or Lightning wallet. Lightning deposit fee is €30.00',
       ),
     ).toBeInTheDocument()
     expect(await qrLightning()).toBe(fakeInvoice(10_000_000))
@@ -739,7 +739,7 @@ describe('Receive screen, token rails', () => {
     renderReceive(20_000, tokensOn)
     await pick('USDT on Arbitrum One')
     await screen.findByText('Send exactly 17.156 USDT on Arbitrum One')
-    expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled()
+    expect(screen.getByTestId('token-address-share')).toBeEnabled()
     const deposit = TOKEN_DEPOSITS['ff-usdtarbitrum']
     const from = qrValues.length
 
@@ -752,10 +752,8 @@ describe('Receive screen, token rails', () => {
     expect(screen.getByText('Quote expired')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Get a new quote' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: 'Copy QR code' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('token-address-share')).not.toBeInTheDocument()
     expect(screen.queryByTestId('token-address-copy')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
-    expect(share.shareData).not.toHaveBeenCalled()
 
     const pending = holdQuotes(server, 'ff-usdtarbitrum')
     fireEvent.click(screen.getByRole('button', { name: 'Get a new quote' }))
@@ -763,7 +761,7 @@ describe('Receive screen, token rails', () => {
     expect(screen.queryByText('Quote expired')).not.toBeInTheDocument()
     expect(screen.getByText('Getting quote…')).toBeInTheDocument()
     expect(screen.queryByTestId('token-address-copy')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
+    expect(screen.queryByTestId('token-address-share')).not.toBeInTheDocument()
     expect(qrValues.slice(from).filter((v) => v.includes(deposit))).toEqual([])
 
     pending.release()
@@ -934,7 +932,6 @@ describe('Receive screen, token rails', () => {
     await pick('USDT on Arbitrum One')
     await screen.findByText('Send exactly 17.156 USDT on Arbitrum One')
     expect(screen.getByRole('link', { name: 'Open in wallet' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled()
     await waitFor(() => {
       expect(screen.getByTestId('token-address-copy')).toBeVisible()
       expect(screen.getByTestId('token-amount-address-copy')).toBeVisible()
@@ -1068,13 +1065,13 @@ describe('Receive screen, token rails', () => {
     expect(screen.getByLabelText('Copy QR code')).toBeDisabled()
     expect(screen.queryByTestId('token-address-copy')).not.toBeInTheDocument()
     expect(screen.queryByTestId('token-amount-address-copy')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
+    expect(screen.queryByTestId('token-amount-address-share')).not.toBeInTheDocument()
 
     pending.release()
     expect(await screen.findByText('Send exactly 17.156 USDT on Arbitrum One')).toBeInTheDocument()
     expect(await copiedQr()).toBe(arbitrumUri(20_000_000))
     expect(screen.getByTestId('token-address-copy')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled()
+    expect(screen.getByTestId('token-address-share')).toBeInTheDocument()
     expect(tokenQuotes()).toHaveLength(2)
   })
 
@@ -1098,7 +1095,7 @@ describe('Receive screen, token rails', () => {
     expect(within(stage).getByRole('button', { name: 'Get a new quote' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Copy QR code' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('token-address-copy')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
+    expect(screen.queryByTestId('token-address-share')).not.toBeInTheDocument()
   })
 
   it('token rails are absent when receiveViaTokens is off', async () => {
