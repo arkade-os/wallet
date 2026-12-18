@@ -497,31 +497,91 @@ describe('collecting what a Taxi holds for this wallet', () => {
     await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
   })
 
-  it('frees a kept coin its Taxi leaves out for a while, and one whose Taxi never reports', async () => {
+  it.each([
+    ['held', (updatedAt: number) => held({ updatedAt })],
+    ['releasing', (updatedAt: number) => held({ state: 'releasing', collectable: false, updatedAt })],
+  ])('frees a kept coin on time however often its Taxi lists the entry %s for an instant', async (_, listed) => {
+    const profile = browser()
+    const collect = vi.fn().mockRejectedValueOnce(sent())
+    const queue = tab(profile, collect)
+    queue.update(TAXI, [held()])
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(0)
+    queue.update(TAXI, [])
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS * 0.3)
+      queue.update(TAXI, [listed(2 + i)])
+      queue.update(TAXI, [])
+    }
+    await kept(profile, A)
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS * 0.2)
+    await freed(profile)
+    expect(calls(collect)).toBe(1)
+  })
+
+  it('frees a kept coin on time when its Taxi turns the entry back to held only while a retry starts', async () => {
+    const profile = browser()
+    let open: (() => void) | undefined
+    const findCoin = async (outpoint: { txid: string; vout: number }) => {
+      await new Promise<void>((resolve) => (open = resolve))
+      return [A, B].find((c) => keyOf(c) === keyOf(outpoint))
+    }
+    const releasing = (updatedAt: number) => held({ state: 'releasing', collectable: false, updatedAt })
+    const collect = vi.fn().mockRejectedValueOnce(sent())
+    const queue = tab(profile, collect, { findCoin })
+    queue.update(TAXI, [held()])
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+    for (let i = 0; i < 3; i++) {
+      queue.update(TAXI, [releasing(2 + 2 * i)])
+      await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS * 0.3)
+      queue.update(TAXI, [held({ updatedAt: 3 + 2 * i })])
+      await vi.waitFor(() => expect(open).toBeDefined())
+      queue.update(TAXI, [releasing(4 + 2 * i)])
+      open!()
+      open = undefined
+    }
+    await kept(profile, A)
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS * 0.2)
+    await freed(profile)
+    expect(calls(collect)).toBe(1)
+  })
+
+  it('frees a kept coin on time across a reload once its Taxi goes quiet', async () => {
     const profile = browser()
     const first = tab(profile, vi.fn().mockRejectedValue(sent()))
     first.update(TAXI, [held()])
     await vi.waitFor(async () => expect(await journal(profile)).toHaveLength(1))
     await vi.advanceTimersByTimeAsync(0)
     first.update(TAXI, [])
-    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS / 2)
-    first.update(TAXI, [held({ state: 'releasing', collectable: false, updatedAt: 2 })])
-    first.update(TAXI, [])
-    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS * 0.75)
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS * 0.6)
+    first.dispose()
+
+    const reloaded = tab(profile, vi.fn())
+    reloaded.wake()
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS * 0.3)
     await kept(profile, A)
-    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS / 2)
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS * 0.2)
+    await freed(profile)
+  })
+
+  it('lets no entry of a Taxi whose kept coin ran out take a coin for long, across a reload, until a tap', async () => {
+    const profile = browser()
+    const first = tab(profile, vi.fn().mockRejectedValue(sent()))
+    first.update(TAXI, [held()])
+    await vi.waitFor(async () => expect(await journal(profile)).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(0)
+    first.update(TAXI, [held({ state: 'releasing', collectable: false, updatedAt: 2 })])
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS)
     await freed(profile)
     first.dispose()
 
-    const orphan = tab(profile, vi.fn().mockRejectedValue(sent()))
-    orphan.update(TAXI, [held()])
-    await vi.waitFor(async () => expect(await journal(profile)).toHaveLength(1))
-    orphan.dispose()
-    const reloaded = tab(profile, vi.fn())
-    reloaded.wake()
-    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS / 2)
-    await kept(profile, A)
-    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS)
-    await freed(profile)
+    const collect = vi.fn(async () => RELEASE)
+    const reloaded = tab(profile, collect)
+    const other = held({ transferId: 't2' })
+    reloaded.update(TAXI, [held({ updatedAt: 3 }), other])
+    await vi.advanceTimersByTimeAsync(COLLECT_CAP_BACKOFF_MS * 0.9)
+    expect(collect).not.toHaveBeenCalled()
+    reloaded.collect(`${TAXI} t2`, other)
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledWith(TAXI, other, expect.anything(), expect.anything()))
   })
 })
