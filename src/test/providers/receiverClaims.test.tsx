@@ -1,6 +1,6 @@
 import { useContext, type ReactNode } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ArkAddress } from '@arkade-os/sdk'
 import { CovenantSpendBusyError } from '@arkade-taxi/client'
 import type { ClaimWatch } from '@arkade-taxi/client/wallet'
@@ -151,9 +151,17 @@ function Held() {
   return <output data-testid='held'>{[...held.keys()].join('|')}</output>
 }
 
-const renderClaims = (wallet: Record<string, unknown>, config: Record<string, unknown> = {}) => {
+const renderClaims = (
+  wallet: Record<string, unknown>,
+  config: Record<string, unknown> = {},
+  operatorInfo: Record<string, unknown> = {},
+) => {
+  const operator = {
+    ...mockOperatorContextValue,
+    operatorInfo: { ...mockOperatorContextValue.operatorInfo, ...operatorInfo },
+  }
   const tree = (overrides: Record<string, unknown> = {}) => (
-    <OperatorContext.Provider value={mockOperatorContextValue as never}>
+    <OperatorContext.Provider value={operator as never}>
       <ConfigContext.Provider
         value={
           {
@@ -552,5 +560,39 @@ describe('Taxi activity', () => {
     await waitFor(() => expect(activity.release).toHaveBeenCalledWith(network, TAXI, released, released.releaseTxid))
     await settle()
     expect(activity.release).toHaveBeenCalledTimes(1)
+  })
+
+  describe('with navigator locks', () => {
+    const heldEntry = (transferId: string, over: Record<string, unknown> = {}) => ({
+      transferId,
+      owner: 'sender',
+      ownerKey: '07'.repeat(32),
+      state: 'held',
+      owedSats: '100',
+      fareSats: '0',
+      neededSats: '500',
+      collectable: true,
+      expiresAt: 2_000_000_000,
+      updatedAt: 1,
+      ...over,
+    })
+    beforeEach(() => {
+      Object.defineProperty(navigator, 'locks', { value: {}, configurable: true })
+      Object.assign(feed, { claims: [], urls: [], calls: [], senderKeys: [] })
+    })
+    afterEach(() => {
+      delete (navigator as { locks?: unknown }).locks
+      activity.records = []
+    })
+
+    it('starts no collector while the operator reports no network, so no kept coin starts its bound again', async () => {
+      const kept = JSON.stringify({ [claimKey(TAXI, 't1')]: 1 })
+      localStorage.setItem('taxiCollectKept', kept)
+      feed.held = [heldEntry('t1')]
+      renderClaims({ svcWallet: asSender }, {}, { network: '' })
+
+      await settle()
+      expect(localStorage.getItem('taxiCollectKept')).toBe(kept)
+    })
   })
 })

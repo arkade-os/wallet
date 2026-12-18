@@ -214,7 +214,8 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
 
   const [collector, setCollector] = useState<HeldCollectQueue>()
   useLayoutEffect(() => {
-    if (!svcWallet || !identity || !operatorInfo.url || !navigator.locks) {
+    // A failed /v1/info read keeps the URL and drops the network: the empty journal would erase every kept coin's stamp.
+    if (!svcWallet || !identity || !operatorInfo.url || !operatorInfo.network || !navigator.locks) {
       setCollector(undefined)
       return
     }
