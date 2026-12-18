@@ -84,10 +84,16 @@ describe('bip21 utilities', () => {
       })
     })
 
+    it.each(['+', '%20'])('reads a Taxi URL padded with %s as the URL it names', (pad) => {
+      const uri = `bitcoin:?ark=${ARK}&taxi=receiver&taxiurl=${pad}https%3A%2F%2Ftaxi.example${pad}`
+      expect(decodeBip21(uri).taxi).toEqual({ payer: 'receiver', url: 'https://taxi.example' })
+    })
+
     it.each([
       'taxi=https%3A%2F%2Ftaxi.example&taxipayer=receiver',
       'taxi=both',
       'taxi=receiver&taxiurl=file%3A%2F%2F%2Fetc',
+      'taxi=receiver&taxiurl=https%3A%2F%2Ftaxi.example%2Fmy%20taxi',
     ])('reads no Taxi from %s, and still reads the rest', (taxi) => {
       const out = decodeBip21(`bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&${taxi}`)
       expect(out.taxi).toBeUndefined()
