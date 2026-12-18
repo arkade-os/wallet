@@ -30,6 +30,7 @@ const feed = vi.hoisted(() => ({
   urls: [] as string[],
   subscribed: [] as string[],
   calls: [] as string[][],
+  streams: [] as { url: string; open: boolean }[],
   failToStart: false,
   purchase: vi.fn(),
 }))
@@ -74,8 +75,10 @@ vi.mock('../../lib/receiverClaims', async (importOriginal) => {
             feed.subscribed.push(...receiverAddresses)
             feed.calls.push([...receiverAddresses])
             feed.senderKeys.push(senderKeys)
+            const stream = { url, open: true }
+            feed.streams.push(stream)
             queueMicrotask(() => onSnapshot({ claims: feed.claims, held: feed.held }))
-            return () => {}
+            return () => void (stream.open = false)
           },
           verifyIncomingClaim: async () => ({}),
           purchase: feed.purchase,
@@ -207,6 +210,7 @@ describe('Taxi claim watch', () => {
     feed.senderKeys = []
     feed.subscribed = []
     feed.calls = []
+    feed.streams = []
     feed.failToStart = false
     feed.purchase.mockReset()
     rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
@@ -578,6 +582,7 @@ describe('Taxi activity', () => {
       ...over,
     })
     const heldKeys = () => screen.getByTestId('held').textContent?.split('|').filter(Boolean).sort()
+    const open = (url: string) => feed.streams.filter((stream) => stream.url === url && stream.open)
     beforeEach(() => {
       Object.defineProperty(navigator, 'locks', { value: {}, configurable: true })
       Object.assign(feed, { claims: [], urls: [], calls: [], senderKeys: [] })
@@ -629,6 +634,21 @@ describe('Taxi activity', () => {
       activity.records = [sentThrough(PAYEE), sentThrough(PAYEE, 't8')]
       view.rerenderWith({})
       await waitFor(() => expect(heldKeys()).toEqual([claimKey(PAYEE, 't7'), claimKey(PAYEE, 't8')]))
+    })
+
+    it.each([
+      ['forfeit', { state: 'forfeit', collectable: false }],
+      ['charging a fare', { fareSats: '5' }],
+    ])('stops watching a payee Taxi once every send it lists is %s, and only that Taxi', async (_, over) => {
+      const OTHER = 'https://other-payee.test'
+      activity.records = [sentThrough(PAYEE), sentThrough(OTHER, 't8')]
+      feed.held = [heldEntry('t7', over), heldEntry('t8', { state: 'releasing', collectable: false })]
+      renderClaims({ svcWallet: asSender })
+      await waitFor(() => expect(feed.urls.sort()).toEqual([OTHER, PAYEE]))
+      await settle()
+
+      expect(open(PAYEE)).toEqual([])
+      expect(open(OTHER)).toHaveLength(1)
     })
   })
 })

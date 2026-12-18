@@ -388,43 +388,52 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       (url) => url && !remembered.has(url),
     )
     if (urls.length === 0) return
-    let stop = () => {}
+    const stops: (() => void)[] = []
     let stopped = false
     Promise.resolve()
       .then(async () => hex.encode(await svcWallet.identity.xOnlyPublicKey()))
       .then((senderKey) => {
-        if (stopped) return
-        stop = watchReceiverClaims(
-          walletClaimWatch({
-            operatorInfo,
-            // A payee named these Taxis: they get no address, and with no operator key none of their claims is trusted.
-            taxis: urls.map((url) => ({ network, url, operatorKey: '' })),
-            receiverAddresses: [],
-            senderKey,
-            onHeld: (url, entries) => {
-              if (stopped) return
-              const sent = new Set(
-                heldAsSender(readTaxiActivity(network))
-                  .filter((r) => r.taxiUrl === url)
-                  .map((r) => r.transferId),
-              )
-              // A payee chose this Taxi: a fare it names may be in any asset, which the screen shows as a bare number.
-              takeHeld(
-                network,
-                collector,
-                url,
-                entries.filter((entry) => sent.has(entry.transferId) && isFreeHeld(entry)),
-              )
-            },
-            onOffer: () => {},
-            onGone: () => {},
-          }),
-        )
+        for (const url of urls) {
+          if (stopped) return
+          // One watch per Taxi, so that one with nothing left to take stops alone.
+          const stop = watchReceiverClaims(
+            walletClaimWatch({
+              operatorInfo,
+              // A payee named this Taxi: it gets no address, and with no operator key none of its claims is trusted.
+              taxis: [{ network, url, operatorKey: '' }],
+              receiverAddresses: [],
+              senderKey,
+              onHeld: (_, entries) => {
+                if (stopped) return
+                const sent = new Set(
+                  heldAsSender(readTaxiActivity(network))
+                    .filter((r) => r.taxiUrl === url)
+                    .map((r) => r.transferId),
+                )
+                // A payee chose this Taxi: a fare it names may be in any asset, which the screen shows as a bare number.
+                takeHeld(
+                  network,
+                  collector,
+                  url,
+                  entries.filter((entry) => sent.has(entry.transferId) && isFreeHeld(entry)),
+                )
+                const open = [...sent].some((id) => {
+                  const entry = entries.find((listed) => listed.transferId === id)
+                  return !entry || (isFreeHeld(entry) && (entry.state === 'held' || entry.state === 'releasing'))
+                })
+                if (!open) queueMicrotask(stop)
+              },
+              onOffer: () => {},
+              onGone: () => {},
+            }),
+          )
+          stops.push(stop)
+        }
       })
       .catch((err) => consoleError(err, 'could not watch what Taxis hold for this wallet as a sender'))
     return () => {
       stopped = true
-      stop()
+      for (const stop of stops) stop()
       for (const url of urls) collector?.update(url, [])
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
