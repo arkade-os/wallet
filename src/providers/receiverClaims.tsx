@@ -250,7 +250,13 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
         const found = (await svcWallet.getVtxos({ withRecoverable: false })).find(at)
         if (!found || found.operatorKeyTweaks) return found
         // That read is the worker's store, which keeps no operator key tweaks; without them the operator refuses the spend.
-        const stored = await (await svcWallet.getContractManager()).getStoredContractsWithVtxos()
+        const stored = await svcWallet
+          .getContractManager()
+          .then((manager) => manager.getStoredContractsWithVtxos())
+          .catch((err) => {
+            consoleError(err, 'resuming a Taxi collect without the operator key tweaks its coin may need')
+            return []
+          })
         const operatorKeyTweaks = stored.flatMap(({ vtxos }) => vtxos).find(at)?.operatorKeyTweaks
         return operatorKeyTweaks ? { ...found, operatorKeyTweaks } : found
       },

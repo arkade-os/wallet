@@ -296,7 +296,14 @@ export class HeldCollectQueue {
     let resume = false
     if (reserved) {
       const [outpoint] = reserved.outpoints
-      coin = await this.options.findCoin(outpoint)
+      try {
+        coin = await this.options.findCoin(outpoint)
+      } catch (error) {
+        // The wallet's own read failed, not the Taxi: retry soon, and count no attempt against it.
+        this.report(error, key)
+        slot.nextAt = Date.now() + COLLECT_RETRY_MS
+        return
+      }
       if (!coin) {
         // Most likely the release spent it: give the entry's state time to say so.
         await this.free(key)

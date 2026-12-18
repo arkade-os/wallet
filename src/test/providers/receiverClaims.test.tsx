@@ -601,31 +601,33 @@ describe('Taxi activity', () => {
       vi.useRealTimers()
     })
 
-    it('resumes a kept collect with the operator key tweaks its contract derives, which the plain read leaves out', async () => {
+    const kept = { txid: '33'.repeat(32), vout: 0, value: 1_000 }
+    const operatorKeyTweaks = [new Uint8Array(32).fill(9)]
+    it.each([
+      [
+        'with the operator key tweaks its contract derives, which the plain read leaves out',
+        async () => [{ vtxos: [{ ...kept, operatorKeyTweaks }] }],
+        { ...kept, operatorKeyTweaks },
+      ],
+      ['with the coin it found while its contracts cannot be read', () => Promise.reject(new Error('timed out')), kept],
+    ])('resumes a kept collect %s', async (_, getStoredContractsWithVtxos, coin) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
       rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
-      const coin = { txid: '33'.repeat(32), vout: 0, value: 1_000 }
-      const operatorKeyTweaks = [new Uint8Array(32).fill(9)]
-      collecting.journal = [{ id: `taxi-collect:${claimKey(TAXI, 't9')}`, outpoints: [coin], phase: 'submitting' }]
+      collecting.journal = [{ id: `taxi-collect:${claimKey(TAXI, 't9')}`, outpoints: [kept], phase: 'submitting' }]
       collecting.collectHeld.mockResolvedValue('ee'.repeat(32))
       feed.held = [heldEntry('t9')]
       renderClaims({
         svcWallet: {
           ...asSender,
-          getVtxos: async () => [coin],
-          getContractManager: async () => ({
-            getContracts: async () => [],
-            getStoredContractsWithVtxos: async () => [{ vtxos: [{ ...coin, operatorKeyTweaks }] }],
-          }),
+          getVtxos: async () => [kept],
+          getContractManager: async () => ({ getContracts: async () => [], getStoredContractsWithVtxos }),
         },
       })
       await settle()
       await act(() => vi.advanceTimersByTimeAsync(6_000))
 
       await waitFor(() => expect(collecting.collectHeld).toHaveBeenCalledOnce())
-      expect(collecting.collectHeld).toHaveBeenCalledWith(
-        expect.objectContaining({ coin: { ...coin, operatorKeyTweaks } }),
-      )
+      expect(collecting.collectHeld).toHaveBeenCalledWith(expect.objectContaining({ coin }))
     })
 
     it('starts no collector while the operator reports no network, so no kept coin starts its bound again', async () => {

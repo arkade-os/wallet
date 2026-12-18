@@ -359,6 +359,24 @@ describe('collecting what a Taxi holds for this wallet', () => {
     await kept(profile, A)
   })
 
+  it('retries a resume soon while the wallet cannot read the coin it kept, and charges its Taxi no attempt', async () => {
+    const profile = browser()
+    const before = tab(profile, vi.fn().mockRejectedValue(sent()))
+    before.update(TAXI, [held()])
+    await vi.waitFor(async () => expect(await journal(profile)).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(0)
+    before.dispose()
+
+    const findCoin = vi.fn(async () => A)
+    for (let i = 0; i < COLLECT_ATTEMPTS; i++) findCoin.mockRejectedValueOnce(new Error('worker: timed out'))
+    const collect = vi.fn(async () => RELEASE)
+    tab(profile, collect, { findCoin }).update(TAXI, [held()])
+    await vi.advanceTimersByTimeAsync(COLLECT_RETRY_MS * (COLLECT_ATTEMPTS + 2))
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+    expect(coinOf(collect, 0)).toBe(A)
+    expect(localStorage.getItem('taxiCollectCooling')).toBeNull()
+  })
+
   it('carries a tapped collect on after a reload while the fare is the one accepted', async () => {
     const profile = browser()
     const before = tab(profile, vi.fn().mockRejectedValue(sent()))
