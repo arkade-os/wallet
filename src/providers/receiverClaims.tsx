@@ -116,11 +116,11 @@ const assetOf = ({ asset }: HeldEntry) =>
 
 const takeHeld = (network: string, collector: HeldCollectQueue | undefined, url: string, listed: HeldEntry[]) => {
   const records = readTaxiActivity(network)
-  // The screen names a fare in units in its record's asset, so an entry in another asset could charge units unseen.
+  // A screen names a fare in units in its record's asset, which a record written later would name unchecked.
   const named = (entry: HeldEntry) => {
     if ((entry.asset?.fareUnits ?? '0') === '0') return true
     const record = records.find((r) => r.role === entry.owner && r.taxiUrl === url && r.transferId === entry.transferId)
-    return !record || assetOf(entry) === record.assetId
+    return record !== undefined && assetOf(entry) === record.assetId
   }
   // The client's decoder takes any decimal; the screens format these and throw past the Bitcoin supply.
   const entries = listed.filter(

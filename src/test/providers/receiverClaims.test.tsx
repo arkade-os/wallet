@@ -615,9 +615,7 @@ describe('Taxi activity', () => {
       ]
       renderClaims({ svcWallet: asSender })
 
-      await waitFor(() =>
-        expect(heldKeys()).toEqual([claimKey(TAXI, 't1'), claimKey(TAXI, 't2'), claimKey(TAXI, 't4')]),
-      )
+      await waitFor(() => expect(heldKeys()).toEqual([claimKey(TAXI, 't1'), claimKey(TAXI, 't2')]))
     })
 
     it('watches a payee Taxi again for a send it listed before this wallet saw the send recovered', async () => {
