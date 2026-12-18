@@ -29,12 +29,13 @@ describe('bundled Arkade Labs solver card', () => {
     expect(marketCorridor(markets[0], 'quote')).toBe('bolt11')
   })
 
-  it('is told apart as a Lightning corridor without the legacy `quote_corridor` field', async () => {
-    // The card is canonical: the rail is the asset id's namespace, and discovery
-    // leaves `quote_corridor` unset on a pinned card. A check on the field
-    // would let the corridor into the offer composer and skip its bounds.
+  it('is told apart as a Lightning corridor', async () => {
+    // The card is canonical: the rail is the asset id's namespace. Discovery
+    // (>= 0.5.0) projects it to the legacy v0 shape, keeping the canonical id in
+    // `caip19_id` and setting `quote_corridor`; the rail must read the same either way.
     const { markets } = await load()
-    expect(markets[0].quote_corridor).toBeUndefined()
+    expect(markets[0].quote_asset.caip19_id).toBe(betaSolverCard.markets[0].quote_asset.id)
+    expect(marketCorridor(markets[0], 'quote')).toBe('bolt11')
     expect(isRfqMarket(markets[0])).toBe(true)
     expect(isLightningMarket(markets[0])).toBe(true)
   })
