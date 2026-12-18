@@ -868,7 +868,7 @@ describe('verified Taxi history', () => {
       amount: -7,
       assets: [{ assetId: delivery.assetId, amount: 1000n }],
     })
-    const unrelated = arkTx('other', { type: TxType.TxSent, amount: -7 })
+    const unrelated = arkTx('other', { type: TxType.TxSent, amount: 7 })
     const rows = activitiesToTxs([activity('claim', [gain]), activity('other', [unrelated])], {
       ...empty,
       taxi: [delivery],
@@ -929,6 +929,14 @@ describe('verified Taxi history', () => {
     expect(isBurn(rows[0])).toBe(false)
     expect(activitiesToTxs([activity(release, [payout])], { ...empty, taxi: [payment] })).toEqual([
       expect.objectContaining({ type: 'sent', taxi: payment, redeemTxid: '' }),
+    ])
+  })
+
+  it('shows a payout no record explains as received, never as a send', () => {
+    const release = 'ee'.repeat(32)
+    const payout = arkTx(release, { type: TxType.TxSent, amount: -100 })
+    expect(activitiesToTxs([activity(release, [payout])], empty)).toEqual([
+      expect.objectContaining({ type: 'received', amount: 100, redeemTxid: release }),
     ])
   })
 

@@ -384,7 +384,8 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
       rows.push({
         ...arkTransactionToTx(tx, metadata[txid]),
         ...(lnurl ? { lnurl } : {}),
-        ...(claimTxids.has(txid) && isNetGain(tx) ? { type: 'received' } : {}),
+        // A send that returned more than it spent, such as a Taxi release no record explains, took money in.
+        ...((claimTxids.has(txid) || tx.amount < 0) && isNetGain(tx) ? { type: 'received' } : {}),
         historyKey: n === 0 ? base : `${base}:${n}`,
       })
     }
