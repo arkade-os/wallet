@@ -100,14 +100,16 @@ test('A finalized competing reclaim releases only the provably unspent held rece
     // Bitcoin recovers to the sender, free here: her wallet collects it by itself and folds the payout into the send.
     const collected = { ...before, alice: shift(before.alice, 100n) }
     await expect.poll(() => ledger(parties), { timeout: 120_000 }).toEqual(collected)
-    const releaseTxid: string = await alice.page.evaluate(
-      (transferId) =>
-        JSON.parse(localStorage.getItem('taxiActivity') ?? '[]').find(
-          (r: { role: string; transferId: string }) => r.role === 'sender' && r.transferId === transferId,
-        )?.releaseTxid,
-      transfer.id,
-    )
-    expect(releaseTxid).toMatch(/^[0-9a-f]{64}$/)
+    const recordedRelease = (): Promise<string | undefined> =>
+      alice.page.evaluate(
+        (transferId) =>
+          JSON.parse(localStorage.getItem('taxiActivity') ?? '[]').find(
+            (r: { role: string; transferId: string }) => r.role === 'sender' && r.transferId === transferId,
+          )?.releaseTxid,
+        transfer.id,
+      )
+    await expect.poll(recordedRelease, { timeout: 60_000 }).toMatch(/^[0-9a-f]{64}$/)
+    const releaseTxid = (await recordedRelease())!
     const aliceScript = hex.encode(ArkAddress.decode(alice.address).pkScript)
     expect((await indexer.getVtxos({ scripts: [aliceScript], spendableOnly: true })).vtxos).toContainEqual(
       expect.objectContaining({ txid: releaseTxid }),
