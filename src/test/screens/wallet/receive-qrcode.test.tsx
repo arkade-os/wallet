@@ -27,6 +27,7 @@ import { ToastProvider } from '../../../components/Toast'
 import { LanguageContext, translate } from '../../../providers/language'
 import { Currencies, Language, Unit } from '../../../lib/types'
 import ReceiveQRCode from '../../../screens/Wallet/Receive/QrCode'
+import { CashContext } from '../../../providers/cash'
 import fixtures from '../../fixtures.json'
 
 // Mock qr module used by QrCode component
@@ -58,6 +59,22 @@ vi.mock('../../../components/SheetModal', () => ({
 }))
 vi.mock('../../../icons/CheckMark', () => ({ default: () => <span>MARKER-COPIED</span> }))
 vi.mock('../../../icons/Copy', () => ({ default: () => <span>MARKER-IDLE</span> }))
+// Drive the claim scanner by hand instead of a camera.
+declare global {
+  // eslint-disable-next-line no-var
+  var __cashScan: string | undefined
+}
+vi.mock('../../../components/Scanner', () => ({
+  default: ({ label, onData }: { label: string; onData: (data: string) => void }) => (
+    <button aria-label={label} onClick={() => onData(globalThis.__cashScan ?? '')}>
+      scan
+    </button>
+  ),
+}))
+// Voucher decoding is exercised by its own lib tests; here we only need routing.
+vi.mock('../../../lib/arkadeCash', () => ({
+  decodeCashInput: (input: string) => ({ toString: () => input.replace(/^web\+arkade:\/\//, '') }),
+}))
 
 // Mock URL.createObjectURL
 if (!globalThis.URL.createObjectURL) {
@@ -90,11 +107,22 @@ const mockNotificationsContextValue = {
 
 type RenderOverrides = {
   flow?: Partial<typeof mockFlowContextValue>
-  wallet?: Partial<typeof mockWalletContextValue>
+  wallet?: Partial<
+    Omit<typeof mockWalletContextValue, 'isVerifiedAsset'> & {
+      isVerifiedAsset: (assetId: string) => boolean
+    }
+  >
   config?: Partial<typeof mockConfigContextValue>
   fiat?: Partial<typeof mockFiatContextValue>
   limits?: Partial<typeof mockLimitsContextValue>
   language?: Language
+  cash?: {
+    setVoucher: (id: string) => void
+    clearVoucher: () => void
+    pendingToken: { current?: string }
+    voucherId?: string
+  }
+  navigate?: (page: string) => void
   network?: string
   isRegistered?: (assetId: string) => boolean
 }
@@ -116,13 +144,15 @@ function buildTree(overrides?: RenderOverrides) {
   const config = { ...mockConfigContextValue, ...overrides?.config }
 
   const language = overrides?.language ?? Language.English
+  const cash = overrides?.cash ?? { setVoucher: vi.fn(), clearVoucher: vi.fn(), pendingToken: {}, voucherId: '' }
+  const navigation = { ...mockNavigationContextValue, navigate: overrides?.navigate ?? vi.fn() }
 
   return (
     <LanguageContext.Provider
       value={{ language, t: (k: string, p?: Record<string, string | number>) => translate(language, k, p) }}
     >
       <ToastProvider>
-        <NavigationContext.Provider value={mockNavigationContextValue}>
+        <NavigationContext.Provider value={navigation as any}>
           <OperatorContext.Provider
             value={
               {
@@ -139,13 +169,15 @@ function buildTree(overrides?: RenderOverrides) {
                 <NotificationsContext.Provider value={mockNotificationsContextValue as any}>
                   <FlowContext.Provider value={flow as any}>
                     <WalletContext.Provider value={wallet as any}>
-                      <AssetsContext.Provider value={{ isRegistered: overrides?.isRegistered ?? (() => false) }}>
-                        <LimitsContext.Provider value={{ ...mockLimitsContextValue, ...overrides?.limits }}>
-                          <BackupContext.Provider value={{ backupAndUpdateConfig, backupConfig } as any}>
-                            <ReceiveQRCode />
-                          </BackupContext.Provider>
-                        </LimitsContext.Provider>
-                      </AssetsContext.Provider>
+                      <CashContext.Provider value={cash as never}>
+                        <AssetsContext.Provider value={{ isRegistered: overrides?.isRegistered ?? (() => false) }}>
+                          <LimitsContext.Provider value={{ ...mockLimitsContextValue, ...overrides?.limits }}>
+                            <BackupContext.Provider value={{ backupAndUpdateConfig, backupConfig } as any}>
+                              <ReceiveQRCode />
+                            </BackupContext.Provider>
+                          </LimitsContext.Provider>
+                        </AssetsContext.Provider>
+                      </CashContext.Provider>
                     </WalletContext.Provider>
                   </FlowContext.Provider>
                 </NotificationsContext.Provider>
@@ -184,11 +216,18 @@ describe('Receive QR Code screen', () => {
     backupConfig.mockClear()
   })
 
+  // Regression for the switched-QR path. We can't drive the Copy sheet in
+  // jsdom (IonModal portals children outside the React root so synthetic
+  // clicks on rows never fire). Instead we swap recvInfo addresses via
+  // rerender — this hits the same setQrCodeValue code path through the
+  // BIP21 effect's dep change — and assert the second tap copies the new
+  // value rather than a stale closure of the first.
+
   const expectNoCopyFormatsOrShare = () => {
     expect(screen.queryByRole('button', { name: 'Copy QR code' })).not.toBeInTheDocument()
     expect(screen.queryByTestId(/-address-copy$/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId(/-address-share$/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Other formats/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
   }
 
   it('renders no copy button, and disables Share, when no payment method is allowed', async () => {
@@ -325,12 +364,12 @@ describe('Receive QR Code screen', () => {
     )
 
     await waitFor(() => expect(container.querySelector('[data-generating="true"]')).not.toBeNull())
+    expect(screen.queryByTestId(/-address-share$/)).not.toBeInTheDocument()
     expect(screen.queryByTestId(/-address-copy$/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
 
     await act(async () => fail(new Error('no solver')))
     expect(await screen.findByTestId('bip21-address-copy')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled()
+    expect(screen.getByTestId('bip21-address-share')).toBeEnabled()
   })
 
   describe('other formats', () => {
