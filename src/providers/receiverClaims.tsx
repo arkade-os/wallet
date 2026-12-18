@@ -238,8 +238,15 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       allowed: () => unlockedRef.current,
       getCoins: () => freeCoins(svcWallet, network, operatorInfo.url),
       // Only for the coin this queue holds, which every spendable read leaves out.
-      findCoin: async ({ txid, vout }) =>
-        (await svcWallet.getVtxos({ withRecoverable: false })).find((coin) => coin.txid === txid && coin.vout === vout),
+      findCoin: async ({ txid, vout }) => {
+        const at = (coin: { txid: string; vout: number }) => coin.txid === txid && coin.vout === vout
+        const found = (await svcWallet.getVtxos({ withRecoverable: false })).find(at)
+        if (!found || found.operatorKeyTweaks) return found
+        // That read is the worker's store, which keeps no operator key tweaks; without them the operator refuses the spend.
+        const stored = await (await svcWallet.getContractManager()).getStoredContractsWithVtxos()
+        const operatorKeyTweaks = stored.flatMap(({ vtxos }) => vtxos).find(at)?.operatorKeyTweaks
+        return operatorKeyTweaks ? { ...found, operatorKeyTweaks } : found
+      },
       coordinate: (run) => withTaxiPaymentLock(svcWallet, network, run),
       reservations: collectReservations(svcWallet, network, operatorInfo.url),
       collect: (url, held, coin, signer) =>

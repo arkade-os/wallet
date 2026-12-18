@@ -45,7 +45,7 @@ const activity = vi.hoisted(() => {
   }
 })
 
-const collecting = vi.hoisted(() => ({ coins: [] as unknown[], collectHeld: vi.fn() }))
+const collecting = vi.hoisted(() => ({ coins: [] as unknown[], journal: [] as unknown[], collectHeld: vi.fn() }))
 vi.mock('@arkade-taxi/client/wallet', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@arkade-taxi/client/wallet')>()),
   heldCoin: (_held: unknown, coins: unknown[]) => coins[0],
@@ -108,7 +108,7 @@ vi.mock('../../lib/directTaxiSend', () => ({
 vi.mock('../../lib/taxiInputReservations', () => ({
   reconcileTaxiInputReservations: async () => {},
   reserveTaxiClaim: async () => {},
-  readTaxiInputReservations: async () => [],
+  readTaxiInputReservations: async () => collecting.journal,
   reserveTaxiInputs: async () => ({ release: async () => {} }),
 }))
 vi.mock('../../lib/swapRepository', () => ({ unreservedCoins: async () => collecting.coins }))
@@ -596,6 +596,36 @@ describe('Taxi activity', () => {
     afterEach(() => {
       delete (navigator as { locks?: unknown }).locks
       activity.records = []
+      collecting.journal = []
+      collecting.collectHeld.mockReset()
+      vi.useRealTimers()
+    })
+
+    it('resumes a kept collect with the operator key tweaks its contract derives, which the plain read leaves out', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
+      rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
+      const coin = { txid: '33'.repeat(32), vout: 0, value: 1_000 }
+      const operatorKeyTweaks = [new Uint8Array(32).fill(9)]
+      collecting.journal = [{ id: `taxi-collect:${claimKey(TAXI, 't9')}`, outpoints: [coin], phase: 'submitting' }]
+      collecting.collectHeld.mockResolvedValue('ee'.repeat(32))
+      feed.held = [heldEntry('t9')]
+      renderClaims({
+        svcWallet: {
+          ...asSender,
+          getVtxos: async () => [coin],
+          getContractManager: async () => ({
+            getContracts: async () => [],
+            getStoredContractsWithVtxos: async () => [{ vtxos: [{ ...coin, operatorKeyTweaks }] }],
+          }),
+        },
+      })
+      await settle()
+      await act(() => vi.advanceTimersByTimeAsync(6_000))
+
+      await waitFor(() => expect(collecting.collectHeld).toHaveBeenCalledOnce())
+      expect(collecting.collectHeld).toHaveBeenCalledWith(
+        expect.objectContaining({ coin: { ...coin, operatorKeyTweaks } }),
+      )
     })
 
     it('starts no collector while the operator reports no network, so no kept coin starts its bound again', async () => {
