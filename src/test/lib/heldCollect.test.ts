@@ -262,7 +262,7 @@ describe('collecting what a Taxi holds for this wallet', () => {
     await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
 
     queue.update(TAXI, [held({ state: 'releasing', collectable: false, updatedAt: 2 })])
-    await vi.advanceTimersByTimeAsync(COLLECT_CAP_BACKOFF_MS)
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS / 2)
     await kept(profile, A)
     queue.update(TAXI, [held({ state: 'released', collectable: false, releaseTxid: RELEASE, updatedAt: 3 })])
     await freed(profile)
@@ -283,6 +283,44 @@ describe('collecting what a Taxi holds for this wallet', () => {
     await freed(profile)
     await vi.advanceTimersByTimeAsync(COLLECT_MAX_RETRY_MS)
     expect(calls(collect)).toBe(1)
+  })
+
+  it.each([
+    ['names no release', () => Promise.reject(sent()), held({ state: 'releasing', collectable: false, updatedAt: 2 })],
+    ['took the collect but still lists it held', async () => RELEASE, held({ updatedAt: 2 })],
+  ])('frees a kept coin once its Taxi %s for a while, and collects nothing more', async (_, attempt, next) => {
+    const profile = browser()
+    const collect = vi.fn(attempt)
+    const queue = tab(profile, collect, { collected: () => false, onCollected: undefined })
+    queue.update(TAXI, [held()])
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+
+    queue.update(TAXI, [next])
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS / 2)
+    expect(profile.holds.get(ID)).toEqual([keyOf(A)])
+    queue.update(TAXI, [{ ...next, updatedAt: 3 }])
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS / 2)
+    await freed(profile)
+    await vi.advanceTimersByTimeAsync(COLLECT_MAX_RETRY_MS)
+    expect(calls(collect)).toBe(1)
+  })
+
+  it('frees a coin it no longer needs while the coin read fails', async () => {
+    const profile = browser()
+    let down = false
+    const getCoins = async () => {
+      if (down) throw new Error('indexer: down')
+      return [A, B].filter((c) => !profile.isHeld(c) && !profile.spent.has(keyOf(c)))
+    }
+    const collect = vi.fn().mockRejectedValueOnce(sent())
+    const queue = tab(profile, collect, { getCoins })
+    queue.update(TAXI, [held()])
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(0)
+
+    down = true
+    queue.update(TAXI, [held({ state: 'forfeit', collectable: false, updatedAt: 2 }), held({ transferId: 't2' })])
+    await freed(profile)
   })
 
   it('frees the coin at the attempt cap and waits long before trying again', async () => {
@@ -368,7 +406,7 @@ describe('collecting what a Taxi holds for this wallet', () => {
     const queue = tab(profile, collect, { collected: () => false, onCollected: undefined })
     queue.update(TAXI, [held()])
     await vi.waitFor(async () => expect(await journal(profile)).toMatchObject([{ phase: 'submitted' }]))
-    await vi.advanceTimersByTimeAsync(COLLECT_CAP_BACKOFF_MS)
+    await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS / 2)
     expect(profile.holds.get(ID)).toEqual([keyOf(A)])
 
     queue.update(TAXI, [held({ state: 'released', collectable: false, releaseTxid: RELEASE, updatedAt: 2 })])

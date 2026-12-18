@@ -100,6 +100,8 @@ export class HeldCollectQueue {
   private readonly entries = new Map<string, { url: string; entry: HeldEntry }>()
   /** Since when a reserved entry has been left out of its Taxi's list. */
   private readonly missing = new Map<string, number>()
+  /** Since when a reserved entry has waited on a release its Taxi does not name. */
+  private readonly stalled = new Map<string, number>()
   private readonly slots = new Map<string, Slot>()
   private readonly listeners = new Set<() => void>()
   private running?: Promise<void>
@@ -183,7 +185,7 @@ export class HeldCollectQueue {
     const tried = new Set<string>()
     while (this.authorized(epoch)) {
       const reservations = await this.reservations()
-      await this.probe(reservations)
+      await this.probe(reservations).catch((error) => this.report(error, ''))
       const keys = new Set([...this.entries.keys(), ...reservations.keys()])
       const key = [...keys].find((key) => !tried.has(key) && this.decide(key, reservations.get(key)))
       if (!key) return
@@ -217,16 +219,16 @@ export class HeldCollectQueue {
     const collected = known && this.options.collected?.(known.url, known.entry)
     if (reserved?.phase === 'reserving') return 'free'
     if (reserved) {
-      if (!known) {
-        // A Taxi watched over several streams reports in parts, so only a lasting gap frees the coin.
-        const since = this.missing.get(key) ?? Date.now()
-        this.missing.set(key, since)
-        return Date.now() >= since + COLLECT_ORPHAN_MS ? 'free' : undefined
-      }
+      // A Taxi watched over several streams reports in parts, so only a lasting gap frees the coin.
+      if (!known) return this.outlasted(this.missing, key) ? 'free' : undefined
       const { entry } = known
-      if (entry.state === 'releasing' || entry.state === 'released')
-        return entry.releaseTxid || collected ? 'free' : undefined
-      if (reserved.phase === 'submitted') return collected || entry.state !== 'held' ? 'free' : undefined
+      const releasing = entry.state === 'releasing' || entry.state === 'released'
+      if (releasing || reserved.phase === 'submitted') {
+        if (releasing ? entry.releaseTxid || collected : collected || entry.state !== 'held') return 'free'
+        // Nor can a release it never names pin the coin: a late one costs a failed spend, never funds.
+        return this.outlasted(this.stalled, key) ? 'free' : undefined
+      }
+      this.stalled.delete(key)
       if (collected || entry.state !== 'held' || !entry.collectable || !this.mayCollect(key, entry)) return 'free'
       return Date.now() >= slot.nextAt ? 'collect' : undefined
     }
@@ -234,6 +236,12 @@ export class HeldCollectQueue {
     const { entry } = known
     if (entry.state !== 'held' || !entry.collectable || !this.mayCollect(key, entry)) return undefined
     return Date.now() >= slot.nextAt ? 'collect' : undefined
+  }
+
+  private outlasted(clock: Map<string, number>, key: string): boolean {
+    const since = clock.get(key) ?? Date.now()
+    clock.set(key, since)
+    return Date.now() >= since + COLLECT_ORPHAN_MS
   }
 
   private mayCollect(key: string, entry: HeldEntry): boolean {
@@ -325,6 +333,7 @@ export class HeldCollectQueue {
   private async free(key: string): Promise<void> {
     await this.options.reservations.free(PREFIX + key).catch((error) => this.report(error, key))
     this.missing.delete(key)
+    this.stalled.delete(key)
   }
 
   private usable(coins: readonly ExtendedVirtualCoin[], slot: Slot): ExtendedVirtualCoin[] {
@@ -347,7 +356,7 @@ export class HeldCollectQueue {
     if (!this.alive || !this.active) return
     const now = Date.now()
     const due = [...this.slots.values()].map(({ nextAt }) => nextAt)
-    for (const since of this.missing.values()) due.push(since + COLLECT_ORPHAN_MS)
+    for (const since of [...this.missing.values(), ...this.stalled.values()]) due.push(since + COLLECT_ORPHAN_MS)
     const next = Math.min(...due.filter((at) => at > now))
     if (Number.isFinite(next)) this.timer = setTimeout(() => this.wake(), next - now)
   }
