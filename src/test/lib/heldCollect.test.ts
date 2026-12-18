@@ -584,4 +584,183 @@ describe('collecting what a Taxi holds for this wallet', () => {
     reloaded.collect(`${TAXI} t2`, other)
     await vi.waitFor(() => expect(collect).toHaveBeenCalledWith(TAXI, other, expect.anything(), expect.anything()))
   })
+
+  describe('past the bound', () => {
+    const releasing = () => held({ state: 'releasing', collectable: false, updatedAt: 2 })
+    const paid = () => held({ state: 'released', collectable: false, releaseTxid: RELEASE, updatedAt: 3 })
+    const other = held({ transferId: 't2' })
+    const cooled = () =>
+      (JSON.parse(localStorage.getItem('taxiCollectCooling') ?? '{}') as Record<string, number>)[TAXI]
+    const keep = async (profile: ReturnType<typeof browser>, collect = vi.fn().mockRejectedValueOnce(sent())) => {
+      const queue = tab(profile, collect)
+      queue.update(TAXI, [held()])
+      await vi.waitFor(async () => expect(await journal(profile)).toHaveLength(1))
+      await vi.advanceTimersByTimeAsync(0)
+      return queue
+    }
+    const late = () => vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS + COLLECT_RETRY_MS)
+
+    it.each([
+      [
+        'hears the listing before it checks',
+        async (profile: ReturnType<typeof browser>) => {
+          ;(await keep(profile)).dispose()
+          await late()
+          const collect = vi.fn(async () => RELEASE)
+          tab(profile, collect).update(TAXI, [paid(), other])
+          return collect
+        },
+      ],
+      [
+        'checks before the listing',
+        async (profile: ReturnType<typeof browser>) => {
+          ;(await keep(profile)).dispose()
+          await late()
+          const collect = vi.fn(async () => RELEASE)
+          const reopened = tab(profile, collect)
+          reopened.wake()
+          await vi.advanceTimersByTimeAsync(0)
+          reopened.update(TAXI, [paid(), other])
+          return collect
+        },
+      ],
+      [
+        'unlocks on the entries from before the lock',
+        async (profile: ReturnType<typeof browser>) => {
+          const collect = vi.fn().mockRejectedValueOnce(sent()).mockResolvedValue(RELEASE)
+          const queue = await keep(profile, collect)
+          queue.update(TAXI, [releasing()])
+          queue.setActive(false)
+          await late()
+          queue.setActive(true)
+          await vi.advanceTimersByTimeAsync(0)
+          queue.update(TAXI, [paid(), other])
+          return collect
+        },
+      ],
+      [
+        'hears the listing while it frees the coin',
+        async (profile: ReturnType<typeof browser>) => {
+          ;(await keep(profile)).dispose()
+          await late()
+          const base = collectReservations(profile.wallet, 'regtest', SERVER)
+          let open: (() => void) | undefined
+          const free = vi.fn(async (id: string) => {
+            await new Promise<void>((resolve) => (open = resolve))
+            return base.free(id)
+          })
+          const collect = vi.fn(async () => RELEASE)
+          const reopened = tab(profile, collect, { reservations: { ...base, free } })
+          reopened.wake()
+          await vi.waitFor(() => expect(free).toHaveBeenCalledOnce())
+          reopened.update(TAXI, [paid(), other])
+          open!()
+          return collect
+        },
+      ],
+    ])('lets a Taxi that named its release keep collecting when a page %s', async (_, comeBack) => {
+      const profile = browser()
+      const collect = await comeBack(profile)
+      await vi.advanceTimersByTimeAsync(COLLECT_RETRY_MS)
+      expect(collect).toHaveBeenCalledWith(TAXI, other, expect.anything(), expect.anything())
+      expect(cooled() ?? 0).toBe(0)
+    })
+
+    it('frees without cooling its Taxi a coin another tab collected with while this one waited', async () => {
+      const profile = browser()
+      const lock = mutex()
+      let settle: ((txid: string) => void) | undefined
+      const first = vi.fn(() => new Promise<string>((resolve) => (settle = resolve)))
+      tab(profile, first, { coordinate: lock }).update(TAXI, [held()])
+      await vi.waitFor(() => expect(first).toHaveBeenCalledOnce())
+      const second = vi.fn(async () => RELEASE)
+      tab(profile, second, { coordinate: lock }).update(TAXI, [held()])
+      await late()
+      settle!(RELEASE)
+      await vi.advanceTimersByTimeAsync(COLLECT_RETRY_MS)
+      await freed(profile)
+      expect(second).not.toHaveBeenCalled()
+      expect(cooled() ?? 0).toBe(0)
+    })
+
+    it('frees a kept coin whose release was recorded though its Taxi no longer lists the entry', async () => {
+      const profile = browser()
+      const queue = await keep(profile)
+      profile.released.add(KEY)
+      queue.update(TAXI, [paid()])
+      queue.update(TAXI, [])
+      await vi.advanceTimersByTimeAsync(COLLECT_RETRY_MS)
+      await freed(profile)
+      expect(cooled() ?? 0).toBe(0)
+    })
+
+    it.each([
+      [
+        'the free',
+        (profile: ReturnType<typeof browser>) => {
+          const base = collectReservations(profile.wallet, 'regtest', SERVER)
+          let failed = false
+          const free = async (id: string) => {
+            if (!failed && Date.now() >= COLLECT_ORPHAN_MS) {
+              failed = true
+              throw new Error('service worker: timeout')
+            }
+            return base.free(id)
+          }
+          return { reservations: { ...base, free } }
+        },
+      ],
+      [
+        'the lock',
+        () => {
+          const lock = mutex()
+          let failed = false
+          const coordinate = (run: () => Promise<void>) => {
+            if (failed || Date.now() < COLLECT_ORPHAN_MS) return lock(run)
+            failed = true
+            return Promise.reject(new Error('identity: service worker gone'))
+          }
+          return { coordinate }
+        },
+      ],
+    ])('frees a kept coin soon after the bound when %s fails once there', async (_, failing) => {
+      const profile = browser()
+      vi.setSystemTime(0)
+      const queue = tab(profile, vi.fn().mockRejectedValue(sent()), failing(profile))
+      queue.update(TAXI, [held()])
+      await vi.waitFor(async () => expect(await journal(profile)).toHaveLength(1))
+      await vi.advanceTimersByTimeAsync(0)
+      queue.update(TAXI, [releasing()])
+      await vi.advanceTimersByTimeAsync(COLLECT_ORPHAN_MS + COLLECT_RETRY_MS * 2)
+      await freed(profile)
+    })
+
+    it('trusts no stamp from a clock that ran ahead', async () => {
+      const profile = browser()
+      ;(await keep(profile, vi.fn().mockRejectedValue(sent()))).dispose()
+      localStorage.setItem('taxiCollectKept', JSON.stringify({ [KEY]: Date.now() + 86_400_000 }))
+      tab(profile, vi.fn()).update(TAXI, [releasing()])
+      await late()
+      await freed(profile)
+    })
+
+    it('trusts no cool-off longer than one, and checks again no sooner for it', async () => {
+      const profile = browser()
+      localStorage.setItem('taxiCollectCooling', JSON.stringify({ [TAXI]: Date.now() + 30 * 86_400_000 }))
+      const base = collectReservations(profile.wallet, 'regtest', SERVER)
+      const list = vi.fn(base.list)
+      const collect = vi.fn(async () => {
+        profile.spent.add(keyOf(A))
+        return RELEASE
+      })
+      const queue = tab(profile, collect, { reservations: { ...base, list } })
+      queue.update(TAXI, [held()])
+      await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+      await freed(profile)
+      const checks = calls(list)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(calls(list) - checks).toBeLessThan(3)
+      queue.dispose()
+    })
+  })
 })

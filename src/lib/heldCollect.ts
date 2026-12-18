@@ -39,7 +39,10 @@ const accept = (key: string, fare: string) => {
   const rest = Object.entries(accepted()).filter(([other]) => other !== key)
   store(ACCEPTED_KEY, Object.fromEntries([...rest, [key, fare]].slice(-16)))
 }
-const coolingUntil = (key: string) => Number(stored(COOLING_KEY)[taxiOf(key)]) || 0
+const coolingUntil = (key: string) => {
+  const until = Number(stored(COOLING_KEY)[taxiOf(key)]) || 0
+  return until > Date.now() + COLLECT_CAP_BACKOFF_MS ? 0 : until
+}
 const cool = (key: string, until: number) => {
   const now = Date.now()
   const rest = Object.entries(stored(COOLING_KEY)).filter(([, at]) => Number(at) > now)
@@ -79,7 +82,7 @@ export interface HeldSnapshot {
 }
 
 interface Slot {
-  /** An attempt ended in CollectSent, or its reservation outlived a page: only the entry's state frees that coin. */
+  /** An attempt ended in CollectSent, or its reservation outlived a page. */
   sent: boolean
   attempts: number
   nextAt: number
@@ -109,6 +112,10 @@ export const collectReservations = (
 /** Collects, one at a time, what each trusted Taxi holds for this wallet: free entries by itself, others on a tap. */
 export class HeldCollectQueue {
   private readonly entries = new Map<string, { url: string; entry: HeldEntry }>()
+  /** The last listing of each entry, to judge a coin kept for one its Taxi no longer lists. */
+  private readonly seen = new Map<string, { url: string; entry: HeldEntry }>()
+  /** Entries whose kept coin ran out its bound: their Taxi's cool-off ends once it names their release. */
+  private readonly expired = new Set<string>()
   private readonly slots = new Map<string, Slot>()
   private readonly listeners = new Set<() => void>()
   private running?: Promise<void>
@@ -135,7 +142,12 @@ export class HeldCollectQueue {
   update(url: string, entries: readonly HeldEntry[]): void {
     if (!this.alive) return
     for (const [key, known] of this.entries) if (known.url === url) this.entries.delete(key)
-    for (const entry of entries) this.entries.set(claimKey(url, entry.transferId), { url, entry })
+    for (const entry of entries) {
+      const key = claimKey(url, entry.transferId)
+      this.entries.set(key, { url, entry })
+      this.seen.set(key, { url, entry })
+      if (entry.releaseTxid && this.expired.delete(key)) cool(key, 0)
+    }
     this.publish()
     this.wake()
   }
@@ -211,8 +223,9 @@ export class HeldCollectQueue {
 
   private keptSince(key: string): number {
     const kept = stored(KEPT_KEY)
-    if (Number.isFinite(kept[key])) return kept[key] as number
     const now = Date.now()
+    // A stamp from a clock that ran ahead would hold the coin for as long again.
+    if (Number.isFinite(kept[key]) && (kept[key] as number) <= now) return kept[key] as number
     store(KEPT_KEY, { ...kept, [key]: now })
     return now
   }
@@ -238,18 +251,19 @@ export class HeldCollectQueue {
   private decide(key: string, reserved?: Reservation): 'collect' | 'free' | 'expire' | undefined {
     const slot = this.slot(key)
     const known = this.entries.get(key)
-    const collected = known && this.options.collected?.(known.url, known.entry)
+    const last = known ?? this.seen.get(key)
+    const collected = last && this.options.collected?.(last.url, last.entry)
     if (reserved?.phase === 'reserving') return 'free'
     if (reserved) {
       // Nothing a Taxi reports moves this bound: freeing the coin before a late release costs a failed spend, never funds.
-      if (Date.now() >= this.keptSince(key) + COLLECT_ORPHAN_MS) return 'expire'
-      if (!known) return undefined
+      const late = Date.now() >= this.keptSince(key) + COLLECT_ORPHAN_MS ? 'expire' : undefined
+      if (!known) return collected ? 'free' : late
       const { entry } = known
       if (entry.state === 'releasing' || entry.state === 'released')
-        return entry.releaseTxid || collected ? 'free' : undefined
-      if (reserved.phase === 'submitted') return collected || entry.state !== 'held' ? 'free' : undefined
+        return entry.releaseTxid || collected ? 'free' : late
+      if (reserved.phase === 'submitted') return collected || entry.state !== 'held' ? 'free' : late
       if (collected || entry.state !== 'held' || !entry.collectable || !this.mayCollect(key, entry)) return 'free'
-      return this.due(key, slot) ? 'collect' : undefined
+      return late ?? (this.due(key, slot) ? 'collect' : undefined)
     }
     if (!known || collected || slot.done || slot.fits === false) return undefined
     const { entry } = known
@@ -343,9 +357,10 @@ export class HeldCollectQueue {
 
   /** Frees a coin a failing or stalled Taxi kept, and lets that Taxi take none for a while. */
   private async expire(key: string, slot: Slot): Promise<void> {
+    this.expired.add(key)
     await this.free(key)
     slot.attempts = 0
-    cool(key, Date.now() + COLLECT_CAP_BACKOFF_MS)
+    if (this.expired.has(key)) cool(key, Date.now() + COLLECT_CAP_BACKOFF_MS)
   }
 
   private async free(key: string): Promise<void> {
@@ -372,10 +387,13 @@ export class HeldCollectQueue {
     if (!this.alive || !this.active) return
     const now = Date.now()
     const due = [...this.slots.values()].map(({ nextAt }) => nextAt)
-    for (const since of Object.values(stored(KEPT_KEY))) due.push(Number(since) + COLLECT_ORPHAN_MS)
+    // A stamp a drain left past its bound names a coin that drain failed to free.
+    for (const since of Object.values(stored(KEPT_KEY)))
+      due.push(Math.max(Number(since) + COLLECT_ORPHAN_MS, now + COLLECT_RETRY_MS))
     for (const until of Object.values(stored(COOLING_KEY))) due.push(Number(until))
     const next = Math.min(...due.filter((at) => at > now))
-    if (Number.isFinite(next)) this.timer = setTimeout(() => this.wake(), next - now)
+    // A browser fires at once a timer set past 2^31 ms.
+    if (Number.isFinite(next)) this.timer = setTimeout(() => this.wake(), Math.min(next - now, COLLECT_CAP_BACKOFF_MS))
   }
 
   private authorized(epoch: number): boolean {
