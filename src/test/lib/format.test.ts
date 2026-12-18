@@ -399,6 +399,13 @@ describe('format utilities', () => {
     it('should return false for issuance tx (positive asset amount)', () => {
       expect(isBurn({ type: 'sent', amount: 0, assets: [{ assetId: 'abc', amount: BigInt(100) }] } as Tx)).toBe(false)
     })
+
+    it('should return false for a Taxi payment the receiver carries', () => {
+      const taxi = { role: 'sender', mode: 'recycle' } as Tx['taxi']
+      expect(isBurn({ type: 'sent', amount: 0, assets: [{ assetId: 'abc', amount: BigInt(-100) }], taxi } as Tx)).toBe(
+        false,
+      )
+    })
   })
 
   describe('amount entry helpers', () => {

@@ -64,6 +64,98 @@ describe('TransactionsList', () => {
     expect(setTxInfo).toHaveBeenCalledWith(tx)
     expect(navigate).toHaveBeenCalledWith(Pages.Transaction)
   })
+
+  it('labels a Taxi asset send as sent, not burned', () => {
+    const assetId = MUTINYNET_USDT_ASSET_ID
+    const tx = {
+      amount: 0,
+      assets: [{ assetId, amount: -5_000n }],
+      boardingTxid: '',
+      createdAt: 1_700_000_100,
+      destination: 'tark1taxireceiver',
+      explorable: undefined,
+      preconfirmed: false,
+      redeemTxid: 'lockup',
+      roundTxid: '',
+      settled: true,
+      taxi: {
+        network: 'regtest',
+        taxiUrl: 'http://localhost:3001',
+        transferId: 'paid',
+        role: 'sender',
+        state: 'locked',
+        mode: 'recycle',
+        assetId,
+        units: '5000',
+        lockupTxid: 'lockup',
+        createdAt: 1_700_000_100,
+        updatedAt: 1_700_000_100,
+      },
+      type: 'sent',
+    } satisfies Tx
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <FiatContext.Provider value={mockFiatContextValue}>
+            <FlowContext.Provider value={mockFlowContextValue}>
+              <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [tx] } as any}>
+                <TransactionsList mode='static' />
+              </WalletContext.Provider>
+            </FlowContext.Provider>
+          </FiatContext.Provider>
+        </ConfigContext.Provider>
+      </NavigationContext.Provider>,
+    )
+    expect(screen.getByText('Sent')).toBeInTheDocument()
+    expect(screen.queryByText('Burn')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['sender', 'Sent', /^Awaiting claim · Taxi · /],
+    ['receiver', 'Received', /^Claimable · Taxi · /],
+  ] as const)(
+    'reads a %s row the history has not seen yet as %s, its Taxi state beside the date',
+    (role, kind, meta) => {
+      const tx = {
+        amount: 0,
+        boardingTxid: '',
+        createdAt: 1_700_000_100,
+        explorable: undefined,
+        preconfirmed: false,
+        redeemTxid: '',
+        roundTxid: '',
+        settled: false,
+        taxi: {
+          network: 'regtest',
+          taxiUrl: 'http://localhost:3001',
+          transferId: 'unseen',
+          role,
+          state: 'locked',
+          mode: 'recycle',
+          units: '5000',
+          createdAt: 1_700_000_100,
+          updatedAt: 1_700_000_100,
+        },
+        type: role === 'sender' ? 'sent' : 'received',
+      } satisfies Tx
+      const { container } = render(
+        <NavigationContext.Provider value={mockNavigationContextValue}>
+          <ConfigContext.Provider value={mockConfigContextValue}>
+            <FiatContext.Provider value={mockFiatContextValue}>
+              <FlowContext.Provider value={mockFlowContextValue}>
+                <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [tx] } as any}>
+                  <TransactionsList mode='static' />
+                </WalletContext.Provider>
+              </FlowContext.Provider>
+            </FiatContext.Provider>
+          </ConfigContext.Provider>
+        </NavigationContext.Provider>,
+      )
+      expect(container.querySelector('.activity-row__kind')).toHaveTextContent(kind)
+      expect(container.querySelector('.activity-row__meta')?.textContent).toMatch(meta)
+    },
+  )
+
   it('filters the list by transaction type', () => {
     const swapTx = { ...mockWalletContextValue.txs[0], roundTxid: 'swap-tx', type: 'swap' }
     const sentTx = { ...mockWalletContextValue.txs[0], roundTxid: 'sent-tx', type: 'sent' }

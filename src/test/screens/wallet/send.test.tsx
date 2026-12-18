@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../lib/appIntent', async () => {
   const actual = await vi.importActual<typeof import('../../../lib/appIntent')>('../../../lib/appIntent')
@@ -18,12 +17,43 @@ vi.mock('@branta-ops/branta', async () => {
     },
   }
 })
+vi.mock('../../../lib/directTaxiSend', async () => {
+  const actual = await vi.importActual<typeof import('../../../lib/directTaxiSend')>('../../../lib/directTaxiSend')
+  return {
+    ...actual,
+    getPendingAssetPayment: vi.fn(async () => undefined),
+    getPendingDirectTaxi: vi.fn(),
+    resumePendingDirectTaxi: vi.fn(),
+    sendDirectTaxi: vi.fn(),
+  }
+})
+vi.mock('../../../lib/assetRfqSend', async () => {
+  const actual = await vi.importActual<typeof import('../../../lib/assetRfqSend')>('../../../lib/assetRfqSend')
+  return { ...actual, payAssetRequest: vi.fn() }
+})
+import { payAssetRequest, PaymentDeclined } from '../../../lib/assetRfqSend'
+import { encodeBip21Asset, encodeBitcoinLink } from '../../../lib/bip21'
+import { UnreadableAssetPayment } from '../../../lib/pendingAssetPayment'
+import {
+  FailedDirectTaxi,
+  PendingDirectTaxi,
+  ReturnedDirectTaxi,
+  UnreadableTaxiPayment,
+  getPendingAssetPayment,
+  getPendingDirectTaxi,
+  resumePendingDirectTaxi,
+  sendDirectTaxi,
+  type DirectTaxiTerms,
+} from '../../../lib/directTaxiSend'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
+import { ArkAddress, SingleKey } from '@arkade-os/sdk'
+import { hex } from '@scure/base'
 
 vi.mock('../../../components/SheetModal', () => ({
   default: ({ isOpen, children }: { isOpen: boolean; children?: React.ReactNode }) =>
     isOpen ? <div data-testid='sheet-modal'>{children}</div> : null,
 }))
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import createFetchMock from 'vitest-fetch-mock'
 import { emptySendInfo, FlowContext, type SendInfo } from '../../../providers/flow'
@@ -57,6 +87,7 @@ import { saveContact, sendDestination } from '../../../lib/contacts'
 import { fromSatoshis, prettyNumber } from '@/lib/format'
 
 type TreeOptions = {
+  operatorContext?: typeof mockOperatorContextValue
   configContext?: unknown
   fiatContext?: unknown
   flowContext?: unknown
@@ -73,30 +104,37 @@ type TreeOptions = {
 }
 
 const sendFormTree = ({
+  operatorContext = mockOperatorContextValue,
   configContext = mockConfigContextValue,
   fiatContext = mockFiatContextValue,
   flowContext = mockFlowContextValue,
   walletContext = { ...mockWalletContextValue, svcWallet: mockSvcWallet as any },
-  swapsContext = {},
+  swapsContext,
   navigationContext = mockNavigationContextValue,
   outcomeOf,
   cashContext = { setVoucher: vi.fn(), clearVoucher: vi.fn(), pendingToken: {}, voucherId: '' },
 }: TreeOptions = {}) => (
   <NavigationContext.Provider value={navigationContext}>
-    <OperatorContext.Provider value={mockOperatorContextValue}>
+    <OperatorContext.Provider value={operatorContext}>
       <ConfigContext.Provider value={configContext as any}>
         <FiatContext.Provider value={fiatContext as any}>
           <OptionsContext.Provider value={mockOptionsContextValue as any}>
             <FlowContext.Provider value={flowContext as any}>
               <WalletContext.Provider value={walletContext as any}>
                 <CashContext.Provider value={cashContext as never}>
-                  <SwapsContext.Provider
-                    value={{ ...(swapsContext as object), ...(outcomeOf ? { outcomeOf } : {}) } as any}
-                  >
+                  {swapsContext || outcomeOf ? (
+                    <SwapsContext.Provider
+                      value={{ ...(swapsContext as object), ...(outcomeOf ? { outcomeOf } : {}) } as any}
+                    >
+                      <LimitsContext.Provider value={mockLimitsContextValue}>
+                        <SendForm />
+                      </LimitsContext.Provider>
+                    </SwapsContext.Provider>
+                  ) : (
                     <LimitsContext.Provider value={mockLimitsContextValue}>
                       <SendForm />
                     </LimitsContext.Provider>
-                  </SwapsContext.Provider>
+                  )}
                 </CashContext.Provider>
               </WalletContext.Provider>
             </FlowContext.Provider>
@@ -108,6 +146,22 @@ const sendFormTree = ({
 )
 
 describe('Send screen', () => {
+  const sendForm = sendFormTree
+  beforeEach(() => {
+    vi.useRealTimers()
+    vi.mocked(getPendingAssetPayment).mockReset().mockResolvedValue(undefined)
+    vi.mocked(getPendingDirectTaxi).mockReset().mockResolvedValue(undefined)
+    // Mirrors the lib: it reads the journal under the payment lock and resumes the transfer it names.
+    vi.mocked(resumePendingDirectTaxi)
+      .mockReset()
+      .mockImplementation(async (wallet, network, transferId, serverUrl) => {
+        const payment = await getPendingDirectTaxi(wallet, network, serverUrl)
+        return payment?.record.transferId === transferId ? payment.resume() : undefined
+      })
+    vi.mocked(sendDirectTaxi).mockReset()
+    vi.mocked(payAssetRequest).mockReset()
+    vi.mocked(redirectToCallback).mockClear()
+  })
   const renderSendForm = (options: TreeOptions = {}) => render(sendFormTree(options))
 
   it('fills the recipient from a saved contact picker', async () => {
@@ -782,6 +836,1317 @@ describe('Send screen', () => {
     expect(redirectToCallback).not.toHaveBeenCalled()
     expect(navigate).toHaveBeenCalledWith(Pages.Wallet)
   })
+
+  const pendingPayment = () => {
+    const resume = vi.fn().mockResolvedValue('old-taxi-txid')
+    const forget = vi.fn()
+    const payment = new FailedDirectTaxi(
+      {
+        network: 'regtest',
+        senderKey: '11'.repeat(32),
+        taxiUrl: 'https://taxi.example',
+        operatorKey: '22'.repeat(32),
+        transferId: 'old-taxi-transfer',
+        expectedTxid: '33'.repeat(32),
+        expectedVout: 0,
+        mode: 'recycle',
+        receiverAddress: 'old-taxi-recipient',
+        assetAmount: '100',
+      },
+      resume,
+      'pending',
+      undefined,
+      forget,
+    )
+    return { payment, resume, forget }
+  }
+
+  it.each(['returned', 'unresolved'] as const)(
+    'restores the bitcoin amount field when a pending Taxi payment is %s',
+    async (outcome) => {
+      const { payment, resume, forget } = pendingPayment()
+      if (outcome === 'returned') resume.mockRejectedValue(new ReturnedDirectTaxi(payment.record))
+      else resume.mockRejectedValue(payment)
+      vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+      const { setSendInfo } = appSendSetup(false)
+      const button = await screen.findByText('Check Taxi payment')
+      fireEvent.click(button)
+      if (outcome === 'unresolved') {
+        await waitFor(() => expect(resume).toHaveBeenCalledOnce())
+        expect(forget).not.toHaveBeenCalled()
+        expect(screen.queryByText('Forget Taxi payment')).not.toBeInTheDocument()
+        expect(screen.getByText('Check Taxi payment')).toBeInTheDocument()
+        expect(sendDirectTaxi).not.toHaveBeenCalled()
+        return
+      }
+      await waitFor(() => expect(document.querySelector('input[name="send-amount"]')).toHaveValue(100))
+      expect(await screen.findByText('0.00000100 BTC')).toBeInTheDocument()
+      expect(setSendInfo).toHaveBeenCalledWith({ arkAddress: 'old-taxi-recipient', satoshis: 100 })
+      expect(forget).not.toHaveBeenCalled()
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['returned', 'unresolved'] as const)(
+    'restores the recorded asset amount with its own decimals when a pending Taxi payment is %s',
+    async (outcome) => {
+      const { payment, resume, forget } = pendingPayment()
+      const record = { ...payment.record, assetId: 'recorded-asset', assetAmount: '12345' }
+      const pending = new FailedDirectTaxi(record, resume, 'pending', undefined, forget)
+      if (outcome === 'returned') resume.mockRejectedValue(new ReturnedDirectTaxi(record))
+      else resume.mockRejectedValue(pending)
+      vi.mocked(getPendingDirectTaxi).mockResolvedValue(pending)
+      const setSendInfo = vi.fn()
+      renderSendForm({
+        flowContext: {
+          ...mockFlowContextValue,
+          sendInfo: {
+            ...emptySendInfo,
+            recipient: 'bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+            assets: [{ assetId: 'other-asset', amount: 1n }],
+          },
+          setSendInfo,
+        },
+        walletContext: {
+          ...mockWalletContextValue,
+          availableBalance: 1_000_000,
+          assetBalances: [
+            { assetId: 'recorded-asset', amount: 20000n },
+            { assetId: 'other-asset', amount: 100n },
+          ] as any,
+          availableAssetBalances: [
+            { assetId: 'recorded-asset', amount: 20000n },
+            { assetId: 'other-asset', amount: 100n },
+          ] as any,
+          assetMetadataCache: new Map([
+            ['recorded-asset', { metadata: { name: 'Recorded', ticker: 'REC', decimals: 2 } } as any],
+            ['other-asset', { metadata: { name: 'Other', ticker: 'OTHER', decimals: 0 } } as any],
+          ]),
+          svcWallet: {
+            ...mockSvcWallet,
+            getAddress: () => 'tark1mockoffchain',
+            getBoardingAddress: () => Promise.resolve('bcrt1mockboarding'),
+          } as any,
+        },
+      })
+      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('OTHER'))
+      const button = await screen.findByText('Check Taxi payment')
+      fireEvent.click(button)
+      if (outcome === 'unresolved') {
+        await waitFor(() => expect(resume).toHaveBeenCalledOnce())
+        expect(forget).not.toHaveBeenCalled()
+        expect(screen.queryByText('Forget Taxi payment')).not.toBeInTheDocument()
+        expect(screen.getByText('Check Taxi payment')).toBeInTheDocument()
+        expect(sendDirectTaxi).not.toHaveBeenCalled()
+        return
+      }
+      await waitFor(() => expect(document.querySelector('input[name="send-amount"]')).toHaveValue(123.45))
+      expect(screen.getByTestId('asset-selector')).toHaveTextContent('REC')
+      expect(setSendInfo).toHaveBeenCalledWith({
+        arkAddress: 'old-taxi-recipient',
+        assets: [{ assetId: 'recorded-asset', amount: 12345n }],
+        satoshis: 0,
+      })
+      expect(forget).not.toHaveBeenCalled()
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    },
+  )
+
+  it('refreshes a returned Taxi asset balance so the recorded payment can continue', async () => {
+    const { payment, resume } = pendingPayment()
+    const key = await SingleKey.fromHex('11'.repeat(32)).xOnlyPublicKey()
+    const address = new ArkAddress(key, key, 'tark').encode()
+    const record = { ...payment.record, receiverAddress: address, assetId: 'recorded-asset', assetAmount: '12345' }
+    resume.mockRejectedValue(new ReturnedDirectTaxi(record))
+    vi.mocked(getPendingDirectTaxi).mockResolvedValue(
+      new FailedDirectTaxi(record, resume, 'pending', undefined, vi.fn()),
+    )
+    let releaseReload!: () => void
+    const reload = new Promise<void>((resolve) => {
+      releaseReload = resolve
+    })
+    const reloadWallet = vi.fn()
+    const recordSendInfo = vi.fn()
+    const navigate = vi.fn()
+    const assetBalances = [{ assetId: 'recorded-asset', amount: 20000n }]
+    const assetMetadataCache = new Map([
+      ['recorded-asset', { cachedAt: 0, metadata: { name: 'Recorded', ticker: 'REC', decimals: 2 } }],
+    ])
+    const svcWallet = {
+      ...mockSvcWallet,
+      getAddress: () => address,
+      getBoardingAddress: () => Promise.resolve('bcrt1mockboarding'),
+    }
+    function ReloadingForm() {
+      const [sendInfo, setSendInfo] = useState<SendInfo>({
+        ...emptySendInfo,
+        arkAddress: address,
+        assets: [{ assetId: 'recorded-asset', amount: 12345n }],
+      })
+      const [availableAssetBalances, setAvailableAssetBalances] = useState([{ assetId: 'recorded-asset', amount: 0n }])
+      recordSendInfo.mockImplementation(setSendInfo)
+      reloadWallet.mockImplementation(async () => {
+        await reload
+        setAvailableAssetBalances(assetBalances)
+      })
+      return sendForm({
+        flowContext: { ...mockFlowContextValue, sendInfo, setSendInfo: recordSendInfo },
+        navigationContext: { ...mockNavigationContextValue, navigate },
+        walletContext: {
+          ...mockWalletContextValue,
+          availableBalance: 1_000_000,
+          assetBalances: assetBalances as any,
+          availableAssetBalances: availableAssetBalances as any,
+          assetMetadataCache,
+          svcWallet: svcWallet as any,
+          reloadWallet,
+        },
+      })
+    }
+    render(<ReloadingForm />)
+    fireEvent.click(await screen.findByText('Check Taxi payment'))
+    await waitFor(() => expect(document.querySelector('input[name="send-amount"]')).toHaveValue(123.45))
+    expect(screen.getByText('Insufficient asset balance').closest('button')).toBeDisabled()
+    expect(reloadWallet).toHaveBeenCalledOnce()
+    await act(async () => {
+      releaseReload()
+      await reload
+    })
+    const continueButton = await screen.findByText('Continue')
+    await waitFor(() => expect(continueButton.closest('button')).toBeEnabled())
+    expect(screen.getByTestId('asset-selector')).toHaveTextContent('REC')
+    expect(screen.getByTestId('asset-selector')).toHaveTextContent('200 REC')
+    expect(document.querySelector('input[name="send-amount"]')).toHaveValue(123.45)
+    expect(recordSendInfo).toHaveBeenLastCalledWith({
+      arkAddress: address,
+      assets: [{ assetId: 'recorded-asset', amount: 12345n }],
+      satoshis: 0,
+    })
+    vi.mocked(getPendingDirectTaxi).mockResolvedValue(undefined)
+    fireEvent.click(continueButton)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+    expect(sendDirectTaxi).not.toHaveBeenCalled()
+  })
+
+  it('refreshes metadata for the chosen asset without restoring a different preset or changing its amount', async () => {
+    const setSendInfo = vi.fn()
+    const walletContext = {
+      ...mockWalletContextValue,
+      availableBalance: 1_000_000,
+      assetBalances: [
+        { assetId: 'preset-asset', amount: 1000n },
+        { assetId: 'chosen-asset', amount: 2000n },
+      ] as any,
+      availableAssetBalances: [
+        { assetId: 'preset-asset', amount: 1000n },
+        { assetId: 'chosen-asset', amount: 2000n },
+      ] as any,
+      assetMetadataCache: new Map([
+        ['preset-asset', { cachedAt: 0, metadata: { name: 'Preset', ticker: 'AAA', decimals: 2 } }],
+        ['chosen-asset', { cachedAt: 0, metadata: { name: 'Chosen', ticker: 'BBB', decimals: 2 } }],
+      ]),
+      isVerifiedAsset: () => true,
+      svcWallet: {
+        ...mockSvcWallet,
+        getAddress: () => 'tark1mockoffchain',
+        getBoardingAddress: () => Promise.resolve('bcrt1mockboarding'),
+      } as any,
+    }
+    const flowContext = {
+      ...mockFlowContextValue,
+      sendInfo: { ...emptySendInfo, assets: [{ assetId: 'preset-asset', amount: 1n }] },
+      setSendInfo,
+    }
+    const view = renderSendForm({ flowContext, walletContext })
+    await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('AAA'))
+    fireEvent.click(screen.getByTestId('asset-selector'))
+    fireEvent.click(await screen.findByTestId('asset-bbb-option'))
+    const amount = document.querySelector('input[name="send-amount"]')!
+    fireEvent.change(amount, { target: { value: '1.5' } })
+    expect(setSendInfo).toHaveBeenLastCalledWith(
+      expect.objectContaining({ assets: [{ assetId: 'chosen-asset', amount: 150n }] }),
+    )
+    const calls = setSendInfo.mock.calls.length
+    view.rerender(
+      sendForm({
+        flowContext,
+        walletContext: {
+          ...walletContext,
+          availableAssetBalances: [...walletContext.availableAssetBalances] as any,
+          assetMetadataCache: new Map([
+            ['preset-asset', walletContext.assetMetadataCache.get('preset-asset')!],
+            ['chosen-asset', { cachedAt: 1, metadata: { name: 'Chosen refreshed', ticker: 'BBB2', decimals: 3 } }],
+          ]),
+        },
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('asset-selector').querySelector('.send-asset-trigger__name')).toHaveTextContent(
+        /^BBB2$/,
+      ),
+    )
+    expect(screen.getByTestId('asset-selector')).toHaveTextContent('2 BBB2')
+    expect(amount).toHaveValue(1.5)
+    expect(setSendInfo).toHaveBeenCalledTimes(calls)
+  })
+
+  it.each(['missing from a nonempty list', 'missing from an empty list'] as const)(
+    'disables the chosen asset while %s and restores its balance without changing the draft',
+    async (missing) => {
+      const recordSendInfo = vi.fn()
+      const key = await SingleKey.fromHex('11'.repeat(32)).xOnlyPublicKey()
+      const address = new ArkAddress(key, key, 'tark').encode()
+      const owned = [
+        { assetId: 'preset-asset', amount: 1000n },
+        { assetId: 'chosen-asset', amount: 2000n },
+      ]
+      const svcWallet = {
+        ...mockSvcWallet,
+        getAddress: () => address,
+        getBoardingAddress: () => Promise.resolve('bcrt1mockboarding'),
+      }
+      function RefreshingForm({ balances }: { balances: typeof owned }) {
+        const [sendInfo, setSendInfo] = useState<SendInfo>({
+          ...emptySendInfo,
+          arkAddress: address,
+          assets: [{ assetId: 'preset-asset', amount: 1n }],
+        })
+        recordSendInfo.mockImplementation(setSendInfo)
+        return sendForm({
+          flowContext: { ...mockFlowContextValue, sendInfo, setSendInfo: recordSendInfo },
+          walletContext: {
+            ...mockWalletContextValue,
+            availableBalance: 1_000_000,
+            assetBalances: balances as any,
+            availableAssetBalances: balances as any,
+            assetMetadataCache: new Map([
+              ['preset-asset', { cachedAt: 0, metadata: { name: 'Preset', ticker: 'AAA', decimals: 2 } }],
+              ['chosen-asset', { cachedAt: 0, metadata: { name: 'Chosen', ticker: 'BBB', decimals: 2 } }],
+            ]),
+            isVerifiedAsset: () => true,
+            svcWallet: svcWallet as any,
+          },
+        })
+      }
+      const view = render(<RefreshingForm balances={owned} />)
+      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('AAA'))
+      fireEvent.click(screen.getByTestId('asset-selector'))
+      fireEvent.click(await screen.findByTestId('asset-bbb-option'))
+      const amount = document.querySelector('input[name="send-amount"]')!
+      fireEvent.change(amount, { target: { value: '1.5' } })
+      await waitFor(() => expect(screen.getByText('Continue').closest('button')).toBeEnabled())
+      expect(recordSendInfo).toHaveBeenLastCalledWith(
+        expect.objectContaining({ assets: [{ assetId: 'chosen-asset', amount: 150n }] }),
+      )
+      const calls = recordSendInfo.mock.calls.length
+      view.rerender(<RefreshingForm balances={missing === 'missing from an empty list' ? [] : owned.slice(0, 1)} />)
+      await waitFor(() =>
+        expect(screen.getByTestId('asset-selector').querySelector('.send-asset-trigger__balance')).toHaveTextContent(
+          /^0 BBB available$/,
+        ),
+      )
+      expect(screen.getByText('Insufficient asset balance').closest('button')).toBeDisabled()
+      expect(screen.getByTestId('asset-selector').querySelector('.send-asset-trigger__name')).toHaveTextContent(/^BBB$/)
+      expect(amount).toHaveValue(1.5)
+      expect(recordSendInfo).toHaveBeenCalledTimes(calls)
+      view.rerender(<RefreshingForm balances={[owned[0], { assetId: 'chosen-asset', amount: 3000n }]} />)
+      await waitFor(() =>
+        expect(screen.getByTestId('asset-selector').querySelector('.send-asset-trigger__balance')).toHaveTextContent(
+          /^30 BBB available$/,
+        ),
+      )
+      await waitFor(() => expect(screen.getByText('Continue').closest('button')).toBeEnabled())
+      expect(screen.getByTestId('asset-selector').querySelector('.send-asset-trigger__name')).toHaveTextContent(/^BBB$/)
+      expect(amount).toHaveValue(1.5)
+      expect(recordSendInfo).toHaveBeenCalledTimes(calls)
+      expect(recordSendInfo).toHaveBeenLastCalledWith(
+        expect.objectContaining({ assets: [{ assetId: 'chosen-asset', amount: 150n }] }),
+      )
+    },
+  )
+
+  const appSendSetup = (app = true) => {
+    const navigate = vi.fn()
+    const resetFlow = vi.fn()
+    const setSendInfo = vi.fn()
+    const sendBitcoin = vi.fn()
+    const callback = 'https://arkade.trade/new-payment'
+    const request = 'bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4?amount=0.0001'
+    renderSendForm({
+      flowContext: {
+        ...mockFlowContextValue,
+        appIntent: app ? { status: 'send', request, callback } : undefined,
+        sendInfo: {
+          ...emptySendInfo,
+          address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+          recipient: request,
+          satoshis: 10_000,
+        },
+        setSendInfo,
+        resetFlow,
+      },
+      navigationContext: { ...mockNavigationContextValue, navigate },
+      walletContext: {
+        ...mockWalletContextValue,
+        availableBalance: 1_000_000,
+        svcWallet: {
+          ...mockSvcWallet,
+          sendBitcoin,
+          getAddress: () => 'tark1mockoffchain',
+          getBoardingAddress: () => Promise.resolve('bcrt1mockboarding'),
+        } as any,
+      },
+    })
+    return { navigate, resetFlow, setSendInfo, sendBitcoin, callback }
+  }
+
+  it.each(['startup', 'continue'] as const)(
+    'denies a new app request when %s discovers an older pending Taxi payment',
+    async (discovery) => {
+      const { payment, resume, forget } = pendingPayment()
+      if (discovery === 'startup') vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+      else vi.mocked(getPendingDirectTaxi).mockResolvedValueOnce(undefined).mockResolvedValue(payment)
+      const { callback, resetFlow, navigate, setSendInfo, sendBitcoin } = appSendSetup()
+      if (discovery === 'continue') {
+        const button = screen.getByText('Continue').closest('button')!
+        await waitFor(() => expect(button).toBeEnabled())
+        fireEvent.click(button)
+      }
+      await waitFor(() => expect(redirectToCallback).toHaveBeenCalledWith(callback, { error: 'denied' }))
+      expect(resetFlow).toHaveBeenCalledOnce()
+      expect(resume).not.toHaveBeenCalled()
+      expect(forget).not.toHaveBeenCalled()
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+      expect(sendBitcoin).not.toHaveBeenCalled()
+      expect(navigate).not.toHaveBeenCalledWith(Pages.SendSuccess)
+      expect(setSendInfo).not.toHaveBeenCalledWith(expect.objectContaining({ txid: 'old-taxi-txid' }))
+      expect(redirectToCallback).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('still resumes the older Taxi payment outside an app request', async () => {
+    const { payment, resume, forget } = pendingPayment()
+    vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+    const { navigate, setSendInfo } = appSendSetup(false)
+    const button = await screen.findByText('Check Taxi payment')
+    fireEvent.click(button)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+    expect(resume).toHaveBeenCalledOnce()
+    expect(forget).not.toHaveBeenCalled()
+    expect(sendDirectTaxi).not.toHaveBeenCalled()
+    expect(setSendInfo).toHaveBeenCalledWith({ arkAddress: 'old-taxi-recipient', satoshis: 100, txid: 'old-taxi-txid' })
+    expect(redirectToCallback).not.toHaveBeenCalled()
+  })
+
+  it.each(['startup', 'continue'] as const)(
+    'denies a fresh app callback when %s finds an unresolved native asset payment',
+    async (discovery) => {
+      const pending = {
+        quoteId: 'old-quote',
+        arkAddress: 'old-recipient',
+        assetId: 'old-asset',
+        amount: '500',
+        payAmountSats: '1000',
+      }
+      if (discovery === 'startup') vi.mocked(getPendingAssetPayment).mockResolvedValue(pending)
+      else vi.mocked(getPendingAssetPayment).mockResolvedValueOnce(undefined).mockResolvedValue(pending)
+      const { callback, setSendInfo, navigate } = appSendSetup()
+      if (discovery === 'continue') {
+        const button = screen.getByText('Continue').closest('button')!
+        await waitFor(() => expect(button).toBeEnabled())
+        fireEvent.click(button)
+      }
+      await waitFor(() => expect(redirectToCallback).toHaveBeenCalledWith(callback, { error: 'denied' }))
+      expect(setSendInfo).not.toHaveBeenCalledWith(expect.objectContaining({ swapId: 'old-quote' }))
+      expect(navigate).not.toHaveBeenCalledWith(Pages.SendSuccess)
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([undefined, 2])('restores original Taxi asset units (%s decimals)', async (decimals) => {
+    const pending = {
+      quoteId: 'original-quote',
+      arkAddress:
+        'tark1qplnj2gett9j483fchy6chaxn4y52c4g7n5djh9xua3ywdxw0ldatc3e9xcj9xpx0r5tmr0dgvu2f4s352muklg0tcxx0scnnkraajy9jgz4xl',
+      assetId: '44'.repeat(32),
+      amount: '1000',
+      payAmountSats: '1000',
+    }
+    vi.mocked(getPendingAssetPayment).mockResolvedValue(pending)
+    const checkAssetPayment = vi.fn().mockResolvedValue({ id: pending.quoteId, fundingTxid: 'original-txid' })
+    const navigate = vi.fn()
+    const setSendInfo = vi.fn()
+    render(
+      <SwapsContext.Provider value={{ checkAssetPayment } as never}>
+        {sendForm({
+          flowContext: { ...mockFlowContextValue, setSendInfo } as any,
+          walletContext: {
+            ...mockWalletContextValue,
+            assetBalances: [],
+            availableAssetBalances: [],
+            assetMetadataCache: new Map(
+              decimals === undefined
+                ? []
+                : [[pending.assetId, { cachedAt: 0, metadata: { name: 'Asset', ticker: 'ASSET', decimals } }]],
+            ),
+            svcWallet: {
+              ...mockSvcWallet,
+              getAddress: () => 'tark1ownaddress',
+              getBoardingAddress: async () => 'bcrt1ownaddress',
+            } as any,
+          },
+          navigationContext: { ...mockNavigationContextValue, navigate },
+        })}
+      </SwapsContext.Provider>,
+    )
+    const button = await screen.findByText('Check asset payment')
+    await waitFor(() => expect(button.closest('button')).toBeEnabled())
+    expect(document.querySelector('input[name="send-amount"]')).toHaveValue(decimals === undefined ? 1000 : 10)
+    expect(setSendInfo).toHaveBeenCalledWith(
+      expect.objectContaining({ assets: [{ assetId: pending.assetId, amount: 1000n }] }),
+    )
+    fireEvent.click(button)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+    expect(checkAssetPayment).toHaveBeenCalledOnce()
+    expect(setSendInfo).toHaveBeenCalledWith({
+      arkAddress: pending.arkAddress,
+      assets: [{ assetId: pending.assetId, amount: 1000n }],
+      satoshis: 0,
+      txid: 'original-txid',
+      swapId: pending.quoteId,
+    })
+    expect(sendDirectTaxi).not.toHaveBeenCalled()
+  })
+
+  it.each(['absent', 'unreadable'] as const)(
+    'refreshes the pending form only after a successful journal reread (%s)',
+    async (journal) => {
+      const pending = {
+        quoteId: 'original-quote',
+        arkAddress:
+          'tark1qplnj2gett9j483fchy6chaxn4y52c4g7n5djh9xua3ywdxw0ldatc3e9xcj9xpx0r5tmr0dgvu2f4s352muklg0tcxx0scnnkraajy9jgz4xl',
+        assetId: '44'.repeat(32),
+        amount: '500',
+        payAmountSats: '1000',
+      }
+      vi.mocked(getPendingAssetPayment).mockResolvedValue(pending)
+      const checkAssetPayment = vi.fn().mockImplementation(async () => {
+        if (journal === 'absent') vi.mocked(getPendingAssetPayment).mockResolvedValue(undefined)
+        else vi.mocked(getPendingAssetPayment).mockRejectedValue(new Error('journal unreadable'))
+        throw new Error('The payment was not sent. Please try again.')
+      })
+      const navigate = vi.fn()
+      render(
+        <SwapsContext.Provider value={{ checkAssetPayment } as never}>
+          {sendForm({
+            navigationContext: { ...mockNavigationContextValue, navigate },
+            walletContext: {
+              ...mockWalletContextValue,
+              svcWallet: {
+                ...mockSvcWallet,
+                getAddress: () => 'tark1ownaddress',
+                getBoardingAddress: async () => 'bcrt1ownaddress',
+              } as any,
+            },
+          })}
+        </SwapsContext.Provider>,
+      )
+      const button = await screen.findByText('Check asset payment')
+      await waitFor(() => expect(button.closest('button')).toBeEnabled())
+      fireEvent.click(button)
+      await screen.findByText(
+        journal === 'absent' ? 'The payment was not sent. Please try again.' : 'journal unreadable',
+      )
+      expect(checkAssetPayment).toHaveBeenCalledOnce()
+      expect(navigate).not.toHaveBeenCalledWith(Pages.SendSuccess)
+      if (journal === 'absent') expect(screen.queryByText('Check asset payment')).not.toBeInTheDocument()
+      else expect(screen.getByText('Check asset payment').closest('button')).toBeDisabled()
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps Continue disabled when the native journal cannot be read', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getPendingAssetPayment).mockRejectedValue(new Error('corrupt pending state'))
+    appSendSetup(false)
+    await act(() => vi.advanceTimersByTimeAsync(7000))
+    expect(screen.getByText("Couldn't check for an unfinished Taxi payment.")).toBeInTheDocument()
+    expect(screen.getByText('Continue').closest('button')).toBeDisabled()
+    expect(sendDirectTaxi).not.toHaveBeenCalled()
+  })
+
+  it('checks the Taxi payment under the lock a new send takes', async () => {
+    const { payment, resume } = pendingPayment()
+    vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+    const { navigate } = appSendSetup(false)
+    fireEvent.click(await screen.findByText('Check Taxi payment'))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+    expect(resumePendingDirectTaxi).toHaveBeenCalledWith(
+      expect.anything(),
+      'regtest',
+      'old-taxi-transfer',
+      'http://operator.local',
+    )
+    expect(resume).toHaveBeenCalledOnce()
+  })
+
+  it('replays the held payment under the same lock when the journal no longer names its transfer', async () => {
+    const locks = navigator.locks
+    let locked = false
+    const request = vi.fn(async (_key: string, run: () => Promise<unknown>) => {
+      locked = true
+      try {
+        return await run()
+      } finally {
+        locked = false
+      }
+    })
+    Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true })
+    try {
+      const { payment, resume } = pendingPayment()
+      const insideLock: boolean[] = []
+      resume.mockImplementation(async () => {
+        insideLock.push(locked)
+        return 'old-taxi-txid'
+      })
+      vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+      vi.mocked(resumePendingDirectTaxi).mockResolvedValue(undefined)
+      const { navigate, setSendInfo } = appSendSetup(false)
+      fireEvent.click(await screen.findByText('Check Taxi payment'))
+      await waitFor(() => expect(resume).toHaveBeenCalledOnce())
+      expect(insideLock).toEqual([true])
+      const sender = hex.encode(await mockSvcWallet.identity.xOnlyPublicKey())
+      expect(request).toHaveBeenCalledWith(`directTaxiPending:regtest:${sender}`, expect.any(Function))
+      expect(setSendInfo).toHaveBeenCalledWith({
+        arkAddress: 'old-taxi-recipient',
+        satoshis: 100,
+        txid: 'old-taxi-txid',
+      })
+      expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess)
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
+    }
+  })
+
+  it('blocks every send when the held Taxi payment turns unreadable during its check', async () => {
+    const { payment, resume } = pendingPayment()
+    const refusal = new UnreadableTaxiPayment('directTaxiPending:regtest:11', undefined)
+    vi.mocked(getPendingDirectTaxi)
+      .mockResolvedValueOnce(payment)
+      .mockResolvedValueOnce(payment)
+      .mockRejectedValue(refusal)
+    vi.mocked(resumePendingDirectTaxi).mockRejectedValue(refusal)
+    appSendSetup(false)
+    fireEvent.click(await screen.findByText('Check Taxi payment'))
+    await screen.findByText("An unfinished payment record can't be read.")
+    expect(screen.getByText('Discard record')).toBeInTheDocument()
+    expect(screen.getByText('Check Taxi payment').closest('button')).toBeDisabled()
+    expect(resume).not.toHaveBeenCalled()
+    expect(sendDirectTaxi).not.toHaveBeenCalled()
+  })
+
+  it.each(['Taxi', 'asset'] as const)(
+    'blocks every send when the %s journal at Continue cannot be read',
+    async (journal) => {
+      const refusal =
+        journal === 'Taxi'
+          ? new UnreadableTaxiPayment('directTaxiPending:regtest:11', undefined)
+          : new UnreadableAssetPayment('pending-asset-payment:regtest:11', undefined)
+      const read = journal === 'Taxi' ? getPendingDirectTaxi : getPendingAssetPayment
+      vi.mocked(read)
+        .mockResolvedValueOnce(undefined as never)
+        .mockRejectedValue(refusal)
+      appSendSetup(false)
+      const button = screen.getByText('Continue').closest('button')!
+      await waitFor(() => expect(button).toBeEnabled())
+      fireEvent.click(button)
+      await screen.findByText("An unfinished payment record can't be read.")
+      expect(screen.getByText('Continue').closest('button')).toBeDisabled()
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    },
+  )
+
+  it('offers one retry line after three automatic checks fail', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getPendingAssetPayment).mockRejectedValue(new Error('the worker is gone'))
+    appSendSetup(false)
+    await act(() => vi.advanceTimersByTimeAsync(7000))
+    expect(screen.getByText("Couldn't check for an unfinished Taxi payment.")).toBeInTheDocument()
+    expect(screen.getByText('Continue').closest('button')).toBeDisabled()
+    expect(getPendingAssetPayment).toHaveBeenCalledTimes(4)
+    vi.mocked(getPendingAssetPayment).mockResolvedValue(undefined)
+    fireEvent.click(screen.getByText('Retry'))
+    await act(async () => {})
+    expect(screen.queryByText("Couldn't check for an unfinished Taxi payment.")).not.toBeInTheDocument()
+    expect(screen.getByText('Continue').closest('button')).toBeEnabled()
+  })
+
+  it('discards an unreadable record only after warning once', async () => {
+    localStorage.clear()
+    const key = 'directTaxiPending:regtest:11'
+    localStorage.setItem(key, '{"half":')
+    vi.mocked(getPendingDirectTaxi).mockRejectedValueOnce(new UnreadableTaxiPayment(key, undefined))
+    appSendSetup(false)
+    fireEvent.click(await screen.findByText('Discard record'))
+    const sheet = screen.getByTestId('sheet-modal')
+    expect(
+      within(sheet).getByText('If that payment went through, sending again pays twice. Check Activity first.'),
+    ).toBeInTheDocument()
+    expect(localStorage.getItem(key)).toBe('{"half":')
+    fireEvent.click(within(sheet).getByText('Discard record'))
+    await waitFor(() => expect(screen.getByText('Continue').closest('button')).toBeEnabled())
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(Object.keys(localStorage).filter((stored) => stored.startsWith(`${key}:discarded:`))).toHaveLength(1)
+    localStorage.clear()
+  })
+
+  it('refuses the restored native payment after switching wallet identity', async () => {
+    const pending = {
+      quoteId: 'original-quote',
+      arkAddress: 'original-recipient',
+      assetId: '44'.repeat(32),
+      amount: '500',
+      payAmountSats: '1000',
+    }
+    vi.mocked(getPendingAssetPayment).mockResolvedValueOnce(pending).mockResolvedValue(undefined)
+    const checkAssetPayment = vi.fn()
+    const quoteAssetPayment = vi.fn()
+    const wallet = {
+      ...mockSvcWallet,
+      getAddress: () => 'tark1ownaddress',
+      getBoardingAddress: async () => 'bcrt1ownaddress',
+    }
+    const form = (svcWallet: typeof wallet) => (
+      <SwapsContext.Provider value={{ checkAssetPayment, quoteAssetPayment } as never}>
+        {sendForm({ walletContext: { ...mockWalletContextValue, svcWallet: svcWallet as any } })}
+      </SwapsContext.Provider>
+    )
+    const view = render(form(wallet))
+    await screen.findByText('Check asset payment')
+    view.rerender(form({ ...wallet }))
+    await screen.findByText('Wallet changed. Start a new send from your wallet.')
+    expect(screen.getByText('Continue').closest('button')).toBeDisabled()
+    expect(getPendingAssetPayment).toHaveBeenCalledOnce()
+    expect(checkAssetPayment).not.toHaveBeenCalled()
+    expect(quoteAssetPayment).not.toHaveBeenCalled()
+    expect(sendDirectTaxi).not.toHaveBeenCalled()
+  })
+
+  it('continues a new app request normally when no Taxi payment is pending', async () => {
+    const { navigate, resetFlow } = appSendSetup()
+    const button = screen.getByText('Continue').closest('button')!
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+    expect(resetFlow).not.toHaveBeenCalled()
+    expect(redirectToCallback).not.toHaveBeenCalled()
+    expect(sendDirectTaxi).not.toHaveBeenCalled()
+  })
+
+  describe('a Taxi planned from its own terms', () => {
+    const signer = '11'.repeat(32)
+    const assetId = '11'.repeat(34)
+    const otherAssetId = '22'.repeat(34)
+    // The sender's own default Taxi, so a send through it cannot pass for the receiver's.
+    const OWN_TAXI = 'http://own-taxi.test'
+    const operatorContext = {
+      ...mockOperatorContextValue,
+      operatorInfo: { ...mockOperatorContextValue.operatorInfo, signerPubkey: signer },
+    }
+    let receiver = ''
+    let taxis = 0
+    beforeAll(async () => {
+      const key = await SingleKey.fromHex(signer).xOnlyPublicKey()
+      receiver = new ArkAddress(key, key, 'tark').encode()
+    })
+    afterEach(() => {
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+    })
+
+    type Fare = [id: string, currency: 'sats' | 'sameAsset', units: number]
+    const rule = (asset: string | null, claim: 'recycle' | 'either', fares: Fare[]) => ({
+      assetId: asset,
+      enabled: true,
+      claim,
+      maxTopupSats: null,
+      unclaimedMode: 'reclaim',
+      fares: fares.map(([id, currency, units]) => ({ id, currency, pricing: { kind: 'flat', units: String(units) } })),
+    })
+    // A new URL each time: the client keeps a URL's terms for 30 s.
+    const serveTaxi = (
+      rules: object[],
+      { paused = false, reply }: { paused?: boolean | (() => boolean); reply?: () => Promise<Response> } = {},
+    ) => {
+      const url = `http://taxi-${++taxis}.test`
+      const info = () => ({
+        protocolVersion: 1,
+        operatorKey: 'cd'.repeat(32),
+        serverKey: signer,
+        arkdUrl: 'http://operator.local',
+        dust: '333',
+        vtxoMinAmount: '1',
+        assetRules: rules,
+        maxPerPaymentTopupSats: '100000',
+        paused: typeof paused === 'function' ? paused() : paused,
+      })
+      vi.stubGlobal('fetch', vi.fn(reply ?? (async () => new Response(JSON.stringify(info())))))
+      return url
+    }
+    type Taxi = { payer: 'receiver' | 'sender'; url: string }
+    const satsRequest = (taxi?: Taxi) => encodeBitcoinLink({ ark: receiver, sats: 100, taxi })
+    const assetRequest = (taxi?: Taxi) => encodeBip21Asset(receiver, assetId, 1_000n, 2, taxi)
+    const assetSend = (recipient = receiver): SendInfo => ({
+      recipient,
+      arkAddress: receiver,
+      assets: [{ assetId, amount: 1_000n }],
+      satoshis: 0,
+    })
+    const quoting = (terms: Omit<DirectTaxiTerms, 'carrierSats'>) =>
+      vi.mocked(sendDirectTaxi).mockImplementation(async ({ confirmPayment }) => {
+        if (!(await confirmPayment({ ...terms, carrierSats: 333n }))) throw new PaymentDeclined()
+        return 'taxi-txid'
+      })
+
+    const renderTaxiForm = (send: SendInfo, { sats = 1_000_000, held = 10_000n, other = 0n } = {}) => {
+      const navigate = vi.fn()
+      const balances = [{ assetId, amount: held }, ...(other ? [{ assetId: otherAssetId, amount: other }] : [])]
+      const walletContext = {
+        ...mockWalletContextValue,
+        availableBalance: sats,
+        assetBalances: balances,
+        availableAssetBalances: balances,
+        assetMetadataCache: new Map([
+          [assetId, { cachedAt: 0, metadata: { name: 'Original', ticker: 'AAA', decimals: 2 } }],
+          [otherAssetId, { cachedAt: 0, metadata: { name: 'Other', ticker: 'BBB', decimals: 2 } }],
+        ]),
+        isVerifiedAsset: () => true,
+        svcWallet: {
+          ...mockSvcWallet,
+          getAddress: () => receiver,
+          getBoardingAddress: async () => 'bcrt1mockboarding',
+        },
+      }
+      const navigationContext = { ...mockNavigationContextValue, navigate }
+      function TaxiForm() {
+        const [sendInfo, setSendInfo] = useState<SendInfo>({ ...emptySendInfo, ...send })
+        return sendFormTree({
+          operatorContext,
+          walletContext,
+          navigationContext,
+          flowContext: { ...mockFlowContextValue, sendInfo, setSendInfo },
+        })
+      }
+      render(<TaxiForm />)
+      return navigate
+    }
+    const continueWhenReady = async () => {
+      const button = (await screen.findByText('Continue')).closest('button')!
+      await waitFor(() => expect(button).toBeEnabled())
+      return button
+    }
+    const sentWith = () => vi.mocked(sendDirectTaxi).mock.calls[0][0]
+
+    it('sends a sub-dust amount through a free recycle when the request asks the receiver to repay', async () => {
+      const url = serveTaxi([
+        rule(null, 'either', [
+          ['paid', 'sats', 5],
+          ['free', 'sats', 0],
+        ]),
+      ])
+      vi.stubEnv('VITE_TAXI_URL', OWN_TAXI)
+      vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
+      const navigate = renderTaxiForm({ recipient: satsRequest({ payer: 'receiver', url }) })
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+      expect(sentWith()).toMatchObject({
+        receiverAddress: receiver,
+        assetId: undefined,
+        amount: 100n,
+        mode: 'recycle',
+        taxi: { url, payer: 'receiver', fareId: 'free' },
+      })
+    })
+
+    it.each<[string, (url: string) => string]>([
+      ['a bare Arkade address', () => receiver],
+      ['a request that names no Taxi', () => satsRequest()],
+      ['a request whose sender pays', (url) => satsRequest({ payer: 'sender', url })],
+    ])('sends a sub-dust amount to %s as a plain coin, never a recycle', async (_, recipient) => {
+      const url = serveTaxi([rule(null, 'either', [['free', 'sats', 0]])])
+      vi.stubEnv('VITE_TAXI_URL', url)
+      const navigate = renderTaxiForm({ recipient: recipient(url), arkAddress: receiver, satoshis: 100 })
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, (url: string) => string]>([
+      ['an Arkade address', () => receiver],
+      ['a request that names no Taxi', () => assetRequest()],
+      ['a request whose sender pays', (url) => assetRequest({ payer: 'sender', url })],
+    ])('never sends an asset to %s through a recycle', async (_, recipient) => {
+      const url = serveTaxi([rule('*', 'either', [['free', 'sats', 0]])])
+      vi.stubEnv('VITE_TAXI_URL', url)
+      const navigate = renderTaxiForm(assetSend(recipient(url)))
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    })
+
+    it('sends an asset through a free recycle when the request asks the receiver to repay', async () => {
+      const url = serveTaxi([
+        rule('*', 'either', [
+          ['paid', 'sats', 5],
+          ['free', 'sats', 0],
+        ]),
+      ])
+      vi.stubEnv('VITE_TAXI_URL', OWN_TAXI)
+      vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
+      const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })))
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+      expect(sentWith()).toMatchObject({
+        assetId,
+        amount: 1_000n,
+        mode: 'recycle',
+        taxi: { url, payer: 'receiver', fareId: 'free' },
+      })
+    })
+
+    it('sends an asset through a free sponsored delivery, confirming only the amount', async () => {
+      const url = serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])])
+      vi.stubEnv('VITE_TAXI_URL', url)
+      quoting({ mode: 'sponsored', assetId, assetAmount: 1_000n, fareCurrency: 'asset', fareUnits: 0n })
+      const navigate = renderTaxiForm(assetSend())
+      fireEvent.click(await continueWhenReady())
+      expect(await screen.findByTestId('taxi-confirm-costs')).toHaveTextContent(/^Send 10 AAA\.$/)
+      fireEvent.click(screen.getByText('Pay'))
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+      expect(sentWith()).toMatchObject({ mode: 'sponsored', taxi: { url, fareId: 'free' } })
+    })
+
+    it.each<[string, () => string]>([
+      [
+        'sells only a delivery the sats can do without',
+        () => serveTaxi([rule('*', 'either', [['fee', 'sameAsset', 200]])]),
+      ],
+      ['cannot be reached', () => serveTaxi([], { reply: () => Promise.reject(new TypeError('fetch failed')) })],
+    ])('sends an asset plainly when the Taxi %s', async (_, taxi) => {
+      vi.stubEnv('VITE_TAXI_URL', taxi())
+      const navigate = renderTaxiForm(assetSend())
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    })
+
+    it('pays the cheapest recycle fare when the sats cannot carry a partial send plainly', async () => {
+      const url = serveTaxi([
+        rule('*', 'recycle', [
+          ['dear', 'sats', 9],
+          ['cheap', 'sats', 5],
+        ]),
+      ])
+      vi.stubEnv('VITE_TAXI_URL', OWN_TAXI)
+      quoting({ mode: 'recycle', assetId, assetAmount: 1_000n, fareCurrency: 'sats', fareUnits: 5n })
+      const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })), { sats: 300 })
+      fireEvent.click(await continueWhenReady())
+      expect(await screen.findByTestId('taxi-confirm-costs')).toHaveTextContent(/^Send 10 AAA\. Fee: 5 sats\.$/)
+      fireEvent.click(screen.getByText('Pay'))
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+      expect(sentWith()).toMatchObject({ mode: 'recycle', taxi: { url, payer: 'receiver', fareId: 'cheap' } })
+    })
+
+    it('pays a sponsored fare in the asset when the sats cannot carry a partial send plainly', async () => {
+      const url = serveTaxi([rule('*', 'either', [['fee', 'sameAsset', 200]])])
+      vi.stubEnv('VITE_TAXI_URL', url)
+      quoting({ mode: 'sponsored', assetId, assetAmount: 1_000n, fareCurrency: 'asset', fareUnits: 200n })
+      const navigate = renderTaxiForm(assetSend(), { sats: 300 })
+      fireEvent.click(await continueWhenReady())
+      expect(await screen.findByTestId('taxi-confirm-costs')).toHaveTextContent(/^Send 10 AAA\. Fee: 2 AAA\.$/)
+      fireEvent.click(screen.getByText('Pay'))
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+      expect(sentWith()).toMatchObject({ mode: 'sponsored', taxi: { url, fareId: 'fee' } })
+    })
+
+    // `sats` is the SDK's `available`, which nets out one carrier whenever an asset coin is spendable.
+    it('counts an asset coin’s own sats, so a wallet with no plain sats still takes a free recycle', async () => {
+      const url = serveTaxi([rule('*', 'recycle', [['free', 'sats', 0]])])
+      vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
+      const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })), { sats: 0 })
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+      expect(sentWith()).toMatchObject({ mode: 'recycle', taxi: { url, fareId: 'free' } })
+    })
+
+    it('sends a partial asset plainly when its asset coin carries the receiver’s output', async () => {
+      vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'either', [['fee', 'sameAsset', 200]])]))
+      const navigate = renderTaxiForm(assetSend(), { sats: 400 })
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, () => string, RegExp]>([
+      [
+        'no delivery is affordable',
+        () => serveTaxi([rule('*', 'either', [['fee', 'sameAsset', 20_000]])]),
+        /partial send/,
+      ],
+      [
+        'the Taxi is paused',
+        () => serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])], { paused: true }),
+        /^Taxi unavailable: it is paused$/,
+      ],
+      [
+        'the Taxi cannot be reached',
+        () => serveTaxi([], { reply: () => Promise.reject(new TypeError('fetch failed')) }),
+        /^Taxi unavailable: it can.t be reached$/,
+      ],
+    ])('refuses a partial asset send out loud when %s', async (_, taxi, reason) => {
+      vi.stubEnv('VITE_TAXI_URL', taxi())
+      renderTaxiForm(assetSend(), { sats: 300 })
+      expect(await screen.findByTestId('error-message')).toHaveTextContent(reason)
+      expect(screen.getByText('Continue').closest('button')).toBeDisabled()
+    })
+
+    it.each<[string, (url: string) => SendInfo]>([
+      [
+        'an asset',
+        (url) => {
+          vi.stubEnv('VITE_TAXI_URL', url)
+          return assetSend()
+        },
+      ],
+      [
+        'a sub-dust amount its receiver asked a Taxi to carry',
+        (url) => ({ recipient: satsRequest({ payer: 'receiver', url }) }),
+      ],
+    ])('holds Continue while the Taxi terms for %s are still loading', async (_, send) => {
+      renderTaxiForm(send(serveTaxi([], { reply: () => new Promise<Response>(() => {}) })))
+      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      expect(screen.getByText('Continue').closest('button')).toBeDisabled()
+    })
+
+    it('shows the fee a free plan’s quote names, and Cancel signs nothing', async () => {
+      const url = serveTaxi([rule(null, 'either', [['free', 'sats', 0]])])
+      const answers: boolean[] = []
+      vi.mocked(sendDirectTaxi).mockImplementation(async ({ confirmPayment }) => {
+        const ok = await confirmPayment({
+          mode: 'recycle',
+          assetAmount: 100n,
+          fareCurrency: 'sats',
+          fareUnits: 5n,
+          carrierSats: 333n,
+        })
+        answers.push(ok)
+        if (!ok) throw new PaymentDeclined()
+        return 'taxi-txid'
+      })
+      const navigate = renderTaxiForm({ recipient: satsRequest({ payer: 'receiver', url }) })
+      const button = await continueWhenReady()
+      fireEvent.click(button)
+      expect(await screen.findByTestId('taxi-confirm-costs')).toHaveTextContent(/^Send 100 sats\. Fee: 5 sats\.$/)
+      fireEvent.click(screen.getByText('Cancel'))
+      await waitFor(() => expect(answers).toEqual([false]))
+      await waitFor(() => expect(button).toBeEnabled())
+      expect(navigate).not.toHaveBeenCalled()
+      expect(screen.queryByTestId('error-message')).toBeNull()
+    })
+
+    it('re-reads the Taxi after a failed send, so the retry follows its current terms', async () => {
+      let paused = false
+      vi.stubEnv(
+        'VITE_TAXI_URL',
+        serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])], { paused: () => paused }),
+      )
+      vi.mocked(sendDirectTaxi).mockImplementation(async () => {
+        paused = true
+        throw new Error('Taxi is paused')
+      })
+      const navigate = renderTaxiForm(assetSend())
+      const button = await continueWhenReady()
+      fireEvent.click(button)
+      await screen.findByText('Taxi is paused')
+      expect(button).toBeDisabled()
+      fireEvent.change(document.querySelector('input[name="send-amount"]')!, { target: { value: '20' } })
+      await waitFor(() => expect(button).toBeEnabled())
+      expect(screen.queryByText('Taxi is paused')).toBeNull()
+      fireEvent.click(button)
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).toHaveBeenCalledOnce()
+    })
+
+    it('plans again from fresh terms after the sender cancels a fee the Taxi added', async () => {
+      const rules = [rule(null, 'either', [['free', 'sats', 0]])]
+      const url = serveTaxi(rules)
+      vi.mocked(sendDirectTaxi).mockImplementationOnce(async ({ confirmPayment }) => {
+        rules[0] = rule(null, 'either', [['free', 'sats', 5]])
+        await confirmPayment({
+          mode: 'recycle',
+          assetAmount: 100n,
+          fareCurrency: 'sats',
+          fareUnits: 5n,
+          carrierSats: 333n,
+        })
+        throw new PaymentDeclined()
+      })
+      const navigate = renderTaxiForm({ recipient: satsRequest({ payer: 'receiver', url }) })
+      const button = await continueWhenReady()
+      fireEvent.click(button)
+      await screen.findByTestId('taxi-confirm-costs')
+      fireEvent.click(screen.getByText('Cancel'))
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).toHaveBeenCalledOnce()
+    })
+
+    it.each<[string, () => Promise<void>]>([
+      [
+        'recipient',
+        async () => {
+          fireEvent.change(document.querySelector('input[name="send-address"]')!, { target: { value: 'tark1other' } })
+        },
+      ],
+      [
+        'asset',
+        async () => {
+          fireEvent.click(screen.getByTestId('asset-selector'))
+          fireEvent.click(await screen.findByRole('menuitem', { name: /Bitcoin/ }))
+        },
+      ],
+      [
+        'amount, through Max,',
+        async () => {
+          fireEvent.click(screen.getByTestId('input-amount-max'))
+        },
+      ],
+    ])('clears a failed Taxi send’s error once the %s changes', async (_, edit) => {
+      vi.stubGlobal('PointerEvent', MouseEvent)
+      vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])]))
+      const refusal = 'operator-fare output is below the covenant dust floor 330'
+      vi.mocked(sendDirectTaxi).mockRejectedValue(new Error(refusal))
+      renderTaxiForm(assetSend())
+      fireEvent.click(await continueWhenReady())
+      await screen.findByText(refusal)
+      await edit()
+      await waitFor(() => expect(screen.queryByText(refusal)).toBeNull())
+    })
+
+    it('never lets a request’s recycle consent for one asset carry another', async () => {
+      vi.stubGlobal('PointerEvent', MouseEvent)
+      const url = serveTaxi([rule('*', 'either', [['free', 'sats', 0]])])
+      vi.stubEnv('VITE_TAXI_URL', url)
+      vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
+      const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })), { other: 5_000n })
+      await continueWhenReady()
+      fireEvent.click(screen.getByTestId('asset-selector'))
+      fireEvent.click(await screen.findByTestId('asset-bbb-option'))
+      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('BBB'))
+      fireEvent.change(document.querySelector('input[name="send-amount"]')!, { target: { value: '10' } })
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
+      expect(sendDirectTaxi).not.toHaveBeenCalled()
+    })
+
+    it('keeps a request that names a sats amount a bitcoin send, even when an asset is picked', async () => {
+      vi.stubGlobal('PointerEvent', MouseEvent)
+      renderTaxiForm({ recipient: satsRequest() })
+      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('Bitcoin'))
+      fireEvent.click(screen.getByTestId('asset-selector'))
+      fireEvent.click(await screen.findByTestId('asset-aaa-option'))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      expect(screen.getByTestId('asset-selector')).toHaveTextContent('Bitcoin')
+    })
+
+    it('drops the selected asset for a request that names a sats amount, so its Taxi carries it', async () => {
+      const url = serveTaxi([rule(null, 'either', [['free', 'sats', 0]])])
+      vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
+      renderTaxiForm({ recipient: satsRequest({ payer: 'receiver', url }), assets: [{ assetId, amount: 0n }] })
+      fireEvent.click(await continueWhenReady())
+      await waitFor(() => expect(sendDirectTaxi).toHaveBeenCalledOnce())
+      expect(sentWith()).toMatchObject({ assetId: undefined, amount: 100n, mode: 'recycle' })
+      expect(screen.getByTestId('asset-selector')).toHaveTextContent('Bitcoin')
+    })
+
+    it('keeps the selected asset for a request that names no amount', async () => {
+      renderTaxiForm({ recipient: encodeBitcoinLink({ ark: receiver }), assets: [{ assetId, amount: 0n }] })
+      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('AAA'))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      expect(screen.getByTestId('asset-selector')).toHaveTextContent('AAA')
+    })
+
+    it('refuses an LNURL for an asset send out loud, and never resolves it', async () => {
+      const lnUrl =
+        'lnurl1dp68gurn8ghj7urp0yh8xarpva5kueewvaskcmme9e5k7tewwajkcmpdddhx7amw9akxuatjd3cz7ar9wd6xjmn8h9qlv7'
+      const lnurlFetch = vi.fn(async () => new Response('{}'))
+      vi.stubGlobal('fetch', lnurlFetch)
+      const account = {
+        assetId: 'usdt',
+        ticker: 'USD' as const,
+        balance: 10_000n,
+        decimals: 2,
+        amount: 0n,
+        source: { assetId: 'usdt', balance: 1_000_000n, decimals: 4 },
+      }
+      renderTaxiForm({ recipient: lnUrl, lnUrl, account })
+      expect(await screen.findByText('Assets can only be sent to Arkade addresses')).toBeInTheDocument()
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      expect(lnurlFetch).not.toHaveBeenCalled()
+    })
+
+    it('checks an app request own held Taxi submission without denying or sending again', async () => {
+      vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])]))
+      const resume = vi.fn().mockResolvedValue('new-taxi-txid')
+      const pending = new PendingDirectTaxi(
+        {
+          ...pendingPayment().payment.record,
+          receiverAddress: receiver,
+          assetId,
+          assetAmount: '100',
+        },
+        resume,
+        new Error('reply lost'),
+      )
+      vi.mocked(sendDirectTaxi).mockRejectedValue(pending)
+      const navigate = vi.fn()
+      const resetFlow = vi.fn()
+      const setSendInfo = vi.fn()
+      renderSendForm({
+        operatorContext,
+        flowContext: {
+          ...mockFlowContextValue,
+          appIntent: { status: 'send', request: receiver, callback: 'https://arkade.trade/new-payment' },
+          sendInfo: { ...emptySendInfo, arkAddress: receiver, assets: [{ assetId, amount: 100n }], satoshis: 0 },
+          setSendInfo,
+          resetFlow,
+        },
+        navigationContext: { ...mockNavigationContextValue, navigate },
+        walletContext: {
+          ...mockWalletContextValue,
+          availableBalance: 1_000_000,
+          assetBalances: [{ assetId, amount: 100n }] as any,
+          availableAssetBalances: [{ assetId, amount: 100n }] as any,
+          assetMetadataCache: new Map([
+            [assetId, { metadata: { name: 'Asset', ticker: 'ASSET', decimals: 0 } } as any],
+          ]),
+          svcWallet: {
+            ...mockSvcWallet,
+            getAddress: () => receiver,
+            getBoardingAddress: () => Promise.resolve('bcrt1mockboarding'),
+          } as any,
+        },
+      })
+      const button = screen.getByText('Continue').closest('button')!
+      await waitFor(() => expect(button).toBeEnabled())
+      fireEvent.click(button)
+      const check = await screen.findByText('Check Taxi payment')
+      vi.mocked(getPendingDirectTaxi).mockResolvedValue(pending)
+      fireEvent.click(check)
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+      expect(sendDirectTaxi).toHaveBeenCalledOnce()
+      expect(resume).toHaveBeenCalledOnce()
+      expect(resetFlow).not.toHaveBeenCalled()
+      expect(redirectToCallback).not.toHaveBeenCalled()
+      expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ txid: 'new-taxi-txid' }))
+    })
+
+    it.each([
+      ['direct', 'Bitcoin'],
+      ['direct', 'BBB'],
+      ['native', 'BBB'],
+    ] as const)('keeps %s quote approval paired with its asset after switching to %s', async (rail, selection) => {
+      const url = serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])])
+      vi.stubEnv('VITE_TAXI_URL', url)
+      vi.stubGlobal('PointerEvent', MouseEvent)
+      const otherId = '22'.repeat(34)
+      let releaseQuote!: () => void
+      const quoteReady = new Promise<void>((resolve) => {
+        releaseQuote = resolve
+      })
+      vi.mocked(sendDirectTaxi).mockImplementation(async (args) => {
+        await quoteReady
+        await args.confirmPayment({
+          mode: 'recycle',
+          assetId,
+          assetAmount: 1000n,
+          fareCurrency: 'asset',
+          fareUnits: 200n,
+          carrierSats: 330n,
+        })
+        throw new PaymentDeclined()
+      })
+      vi.mocked(payAssetRequest).mockImplementation(async (request, deps) => {
+        await quoteReady
+        await deps.ui.confirmPayment({ assetId: request.assetId, assetAmount: request.amount, payAmountSats: 2000n })
+        throw new PaymentDeclined()
+      })
+      const balances = [
+        { assetId, amount: rail === 'native' ? 0n : 10000n },
+        { assetId: otherId, amount: 20000n },
+      ]
+      const svcWallet = {
+        ...mockSvcWallet,
+        getAddress: () => receiver,
+        getBoardingAddress: async () => 'bcrt1mockboarding',
+      }
+      const recordSendInfo = vi.fn()
+      function QuotingForm() {
+        const [sendInfo, setSendInfo] = useState<SendInfo>({
+          ...emptySendInfo,
+          arkAddress: receiver,
+          recipient:
+            rail === 'native' ? encodeBip21Asset(receiver, assetId, 1000n, 2, { payer: 'receiver', url }) : receiver,
+          assets: [{ assetId, amount: 1000n }],
+          satoshis: 0,
+        })
+        recordSendInfo.mockImplementation(setSendInfo)
+        return sendForm({
+          operatorContext,
+          flowContext: { ...mockFlowContextValue, sendInfo, setSendInfo: recordSendInfo },
+          walletContext: {
+            ...mockWalletContextValue,
+            availableBalance: 1_000_000,
+            assetBalances: balances as any,
+            availableAssetBalances: balances as any,
+            assetMetadataCache: new Map([
+              [assetId, { cachedAt: 0, metadata: { name: 'Original', ticker: 'AAA', decimals: 2 } }],
+              [otherId, { cachedAt: 0, metadata: { name: 'Other', ticker: 'BBB', decimals: 4 } }],
+            ]),
+            isVerifiedAsset: () => true,
+            svcWallet: svcWallet as any,
+          },
+        })
+      }
+      render(<QuotingForm />)
+      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('AAA'))
+      const button = screen.getByText('Continue').closest('button')!
+      await waitFor(() => expect(button).toBeEnabled())
+      fireEvent.click(button)
+      await waitFor(() => expect(rail === 'direct' ? sendDirectTaxi : payAssetRequest).toHaveBeenCalledOnce())
+      expect(vi.mocked(rail === 'direct' ? sendDirectTaxi : payAssetRequest).mock.calls[0][0]).toMatchObject({
+        assetId,
+        amount: 1000n,
+      })
+      fireEvent.click(screen.getByTestId('asset-selector'))
+      fireEvent.click(
+        selection === 'Bitcoin'
+          ? await screen.findByRole('menuitem', { name: /Bitcoin/ })
+          : await screen.findByTestId('asset-bbb-option'),
+      )
+      await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent(selection))
+      await act(async () => {
+        releaseQuote()
+      })
+      if (rail === 'direct')
+        expect(await screen.findByTestId('taxi-confirm-costs')).toHaveTextContent('Send 10 AAA. Fee: 2 AAA.')
+      else expect(await screen.findByText(/sats to send/)).toHaveTextContent('Pay 2,000 sats to send 10 AAA')
+      fireEvent.click(screen.getByText('Cancel'))
+      await waitFor(() => expect(screen.queryByText('Confirm payment')).not.toBeInTheDocument())
+    })
+  })
 })
 
 describe('a changed recipient', () => {
@@ -1390,6 +2755,29 @@ describe('a changed recipient', () => {
     await waitFor(() => expect(current.invoice).toBe(fixtures.lib.bolt11.invoice.toLowerCase()), settle)
     expect(sendDestination(current)).toBeUndefined()
     expect(screen.queryByText('Save this payee as a contact')).not.toBeInTheDocument()
+  })
+
+  it('blocks every send when the asset journal at Continue cannot be read after the amount changed', async () => {
+    const refusal = new UnreadableAssetPayment('pending-asset-payment:regtest:11', undefined)
+    let fail: (error: unknown) => void = () => {}
+    vi.mocked(getPendingDirectTaxi).mockReset().mockResolvedValue(undefined)
+    vi.mocked(getPendingAssetPayment)
+      .mockReset()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+      .mockRejectedValue(refusal)
+    try {
+      const { type } = renderStateful()
+      type(ARK)
+      await waitFor(() => expect(current.arkAddress).toBe(ARK), settle)
+      await clickContinue()
+      act(() => setFlow((prev) => ({ ...prev, satoshis: SATS + 1 })))
+      await act(async () => fail(refusal))
+      await screen.findByText("An unfinished payment record can't be read.")
+      expect(continueButton()).toBeDisabled()
+    } finally {
+      vi.mocked(getPendingAssetPayment).mockReset().mockResolvedValue(undefined)
+    }
   })
 })
 

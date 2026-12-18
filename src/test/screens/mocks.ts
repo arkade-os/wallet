@@ -4,6 +4,7 @@ import type { AppIntentState } from '../../lib/appIntent'
 import { emptyInitInfo, emptyNoteInfo, emptyRecvInfo, emptySendInfo } from '../../providers/flow'
 import { OperatorInfo } from '../../providers/operator'
 import { SingleKey, IVtxoManager } from '@arkade-os/sdk'
+import { vi } from 'vitest'
 import { Currencies, SettingsOptions, Themes, Unit } from '../../lib/types'
 import { AssetIconApprovalManager } from '../../lib/assetIconApproval'
 
@@ -154,7 +155,7 @@ export const mockWalletContextValue = {
   ungroupedTxs: [mockTxInfo],
   vtxos: { spendable: [], spent: [] },
   iconApprovalManager: new AssetIconApprovalManager(),
-  isVerifiedAsset: () => false,
+  isVerifiedAsset: (() => false) as (assetId: string) => boolean,
   dataReady: false,
   executorSettled: () => Promise.resolve({ status: 'no-executor' as const }),
   executorSettledCount: 0,
@@ -196,6 +197,7 @@ export const mockLimitsContextValue = {
 }
 
 export const mockSvcWallet = {
+  onWalletUpdate: vi.fn<(callback: (update: unknown) => void) => () => void>().mockReturnValue(() => {}),
   identity: SingleKey.fromRandomBytes(),
   getOperatorInfo: () => Promise.resolve({}),
   getOutputIndexer: () => Promise.resolve({}),

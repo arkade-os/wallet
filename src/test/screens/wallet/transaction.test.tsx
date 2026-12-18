@@ -26,6 +26,11 @@ import { FiatContext } from '../../../providers/fiat'
 import { Currencies } from '../../../lib/types'
 import { AssetsContext } from '../../../providers/assets'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
+import { ReceiverClaimsContext } from '../../../providers/receiverClaims'
+import type { TaxiActivity } from '../../../lib/taxiActivity'
+import { TaxiActivityStore } from '@arkade-taxi/client/wallet'
+import { truncatedAssetId } from '../../../lib/assets'
+import { prettyLongText } from '../../../lib/format'
 import { SwapsContext } from '../../../providers/swaps'
 import type { WalletAssetSwap as AssetSwap } from '../../../lib/swapRepository'
 import { readContacts, saveContact } from '../../../lib/contacts'
@@ -489,6 +494,47 @@ describe('Transaction screen', () => {
 
     expect(screen.getByText('Amount burned')).toBeInTheDocument()
     expect(screen.queryByText('Direction')).not.toBeInTheDocument()
+  })
+
+  it('labels a Taxi asset send as sent to its receiver, not burned', () => {
+    const assetId = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd'
+    const taxi = {
+      network: 'regtest',
+      taxiUrl: 'http://localhost:3001',
+      transferId: 'paid',
+      role: 'sender',
+      state: 'locked',
+      mode: 'recycle',
+      assetId,
+      units: '5000',
+      lockupTxid: 'lockup',
+      createdAt: 1700000000,
+      updatedAt: 1700000000,
+    } satisfies TaxiActivity
+    const txInfo = {
+      ...mockIssuanceTxInfo,
+      assets: [{ assetId, amount: BigInt(-5_000) }],
+      destination: 'tark1taxireceiver',
+      taxi,
+    }
+
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <OperatorContext.Provider value={mockOperatorContextValue}>
+          <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo }}>
+            <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [txInfo] }}>
+              <LimitsContext.Provider value={mockLimitsContextValue}>
+                <Transaction />
+              </LimitsContext.Provider>
+            </WalletContext.Provider>
+          </FlowContext.Provider>
+        </OperatorContext.Provider>
+      </NavigationContext.Provider>,
+    )
+
+    expect(screen.getByText('Amount sent')).toBeInTheDocument()
+    expect(screen.queryByText('Amount burned')).not.toBeInTheDocument()
+    expect(screen.getByText('Destination')).toBeInTheDocument()
   })
 
   it('labels a persisted reissue with the exact action', () => {
@@ -958,3 +1004,289 @@ describe('Transaction screen', () => {
     expect(screen.queryByText('€100.00')).not.toBeInTheDocument()
   })
 })
+
+it.each([
+  {
+    verified: false,
+    showBalance: true,
+    currency: 'asset',
+    expected: `0.1 ${truncatedAssetId(MUTINYNET_USDT_ASSET_ID)}`,
+  },
+  {
+    verified: false,
+    showBalance: false,
+    currency: 'asset',
+    expected: `········ ${truncatedAssetId(MUTINYNET_USDT_ASSET_ID)}`,
+  },
+  { verified: true, showBalance: true, currency: 'asset', expected: '0.1 USD' },
+  { verified: true, showBalance: false, currency: 'asset', expected: '········ USD' },
+  { verified: false, showBalance: true, currency: 'sats', expected: '1,000 sats' },
+  { verified: false, showBalance: false, currency: 'sats', expected: '········ sats' },
+] as const)(
+  'displays the Taxi $currency fare with verified=$verified and showBalance=$showBalance',
+  ({ verified, showBalance, currency, expected }) => {
+    const taxi = {
+      network: 'regtest',
+      taxiUrl: 'http://localhost:3001',
+      transferId: 'receipt',
+      role: 'receiver',
+      state: 'claimed',
+      mode: 'recycle',
+      assetId: MUTINYNET_USDT_ASSET_ID,
+      units: '10000',
+      fare: { currency, units: '1000' },
+      createdAt: 1700000000,
+      updatedAt: 1700000000,
+    } satisfies TaxiActivity
+    const txInfo = { ...mockTxInfo, taxi, type: 'received', settled: true }
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <ConfigContext.Provider
+          value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, showBalance } }}
+        >
+          <OperatorContext.Provider value={mockOperatorContextValue}>
+            <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo }}>
+              <WalletContext.Provider
+                value={{
+                  ...mockWalletContextValue,
+                  txs: [txInfo],
+                  isVerifiedAsset: () => verified,
+                  assetMetadataCache: new Map([
+                    [
+                      MUTINYNET_USDT_ASSET_ID,
+                      {
+                        assetId: MUTINYNET_USDT_ASSET_ID,
+                        cachedAt: 0,
+                        supply: 10000n,
+                        metadata: { ticker: 'USD', decimals: 4 },
+                      },
+                    ],
+                  ]),
+                }}
+              >
+                <LimitsContext.Provider value={mockLimitsContextValue}>
+                  <Transaction />
+                </LimitsContext.Provider>
+              </WalletContext.Provider>
+            </FlowContext.Provider>
+          </OperatorContext.Provider>
+        </ConfigContext.Provider>
+      </NavigationContext.Provider>,
+    )
+    const fare = screen.getByTestId('Taxi service fee')
+    expect(fare).toHaveTextContent(prettyLongText(expected))
+    expect(fare.closest('[aria-label]')).toHaveAttribute('aria-label', expect.stringContaining(expected))
+  },
+)
+
+it('offers a verified receiver delivery claim without offering swap cancellation', async () => {
+  const taxi = {
+    network: 'regtest',
+    taxiUrl: 'http://localhost:3001',
+    transferId: 'ready',
+    role: 'receiver',
+    state: 'locked',
+    mode: 'recycle',
+    units: '1000',
+    createdAt: 1700000000,
+    updatedAt: 1700000000,
+  } satisfies TaxiActivity
+  const txInfo = {
+    ...mockTxInfo,
+    taxi,
+    type: 'received',
+    redeemTxid: '',
+    boardingTxid: '',
+    roundTxid: '',
+    settled: true,
+  }
+  const openClaim = vi.fn()
+  render(
+    <NavigationContext.Provider value={mockNavigationContextValue}>
+      <OperatorContext.Provider value={mockOperatorContextValue}>
+        <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo }}>
+          <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [txInfo] }}>
+            <ReceiverClaimsContext.Provider
+              value={{
+                remember: vi.fn(),
+                claimable: new Set(['http://localhost:3001 ready']),
+                openClaim,
+                held: new Map(),
+                collect: vi.fn(),
+              }}
+            >
+              <LimitsContext.Provider value={mockLimitsContextValue}>
+                <Transaction />
+              </LimitsContext.Provider>
+            </ReceiverClaimsContext.Provider>
+          </WalletContext.Provider>
+        </FlowContext.Provider>
+      </OperatorContext.Provider>
+    </NavigationContext.Provider>,
+  )
+  await userEvent.click(await screen.findByText('Claim'))
+  expect(openClaim).toHaveBeenCalledWith('http://localhost:3001 ready')
+  expect(screen.queryByText('Cancel swap')).not.toBeInTheDocument()
+  expect(screen.getByText('This delivery is waiting for you. Claim it to add it to your balance.')).toBeInTheDocument()
+})
+
+it.each([
+  ['a fare', '10', true, 'Collecting it costs 10 sats.', true],
+  ['no fare', '0', true, undefined, false],
+  [
+    'a fare but no coin to carry it',
+    '10',
+    false,
+    'To collect it, your wallet needs a coin of at least 500 sats.',
+    false,
+  ],
+] as const)('offers to collect a held send with %s only on a tap', async (_, fareSats, coin, note, action) => {
+  const taxi = {
+    network: 'regtest',
+    taxiUrl: 'http://localhost:3001',
+    transferId: 'held',
+    role: 'sender',
+    state: 'recovered',
+    mode: 'recycle',
+    units: '100',
+    lockupTxid: 'aa'.repeat(32),
+    createdAt: 1700000000,
+    updatedAt: 1700000000,
+  } satisfies TaxiActivity
+  const txInfo = { ...mockTxInfo, taxi, type: 'sent', redeemTxid: '', boardingTxid: '', roundTxid: '', settled: true }
+  const entry = {
+    transferId: 'held',
+    owner: 'sender',
+    ownerKey: '07'.repeat(32),
+    state: 'held',
+    owedSats: '100',
+    fareSats,
+    neededSats: '500',
+    collectable: true,
+    expiresAt: 2_000_000_000,
+    updatedAt: 1,
+  } as const
+  const collect = vi.fn()
+  render(
+    <NavigationContext.Provider value={mockNavigationContextValue}>
+      <OperatorContext.Provider value={mockOperatorContextValue}>
+        <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo }}>
+          <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [txInfo] }}>
+            <ReceiverClaimsContext.Provider
+              value={{
+                remember: vi.fn(),
+                claimable: new Set(),
+                openClaim: vi.fn(),
+                held: new Map([
+                  ['http://localhost:3001 held', { url: 'http://localhost:3001', entry, busy: false, coin }],
+                ]),
+                collect,
+              }}
+            >
+              <LimitsContext.Provider value={mockLimitsContextValue}>
+                <Transaction />
+              </LimitsContext.Provider>
+            </ReceiverClaimsContext.Provider>
+          </WalletContext.Provider>
+        </FlowContext.Provider>
+      </OperatorContext.Provider>
+    </NavigationContext.Provider>,
+  )
+  expect(
+    await screen.findByText("It wasn't claimed in time. The Taxi holds it for you until it's collected."),
+  ).toBeVisible()
+  if (note) expect(screen.getByText(note)).toBeInTheDocument()
+  if (!action) {
+    expect(screen.queryByText('Collect')).not.toBeInTheDocument()
+    return
+  }
+  expect(collect).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByText('Collect'))
+  expect(collect).toHaveBeenCalledWith('http://localhost:3001 held', entry)
+})
+
+it.each([
+  ['recycle', '2100000000000001', 'sats', '7', undefined, undefined, '7 sats'],
+  ['purchase', '18446744073709551615', 'sats', '7', undefined, undefined, '7 sats'],
+  ['recycle', '331', 'sats', '2100000000000001', 'Borrowed 331 sats', undefined, undefined],
+  ['purchase', '331', 'sats', '18446744073709551615', undefined, '331 sats', undefined],
+  [
+    'recycle',
+    '2100000000000000',
+    'sats',
+    '2100000000000000',
+    'Borrowed 2,100,000,000,000,000 sats',
+    undefined,
+    '2,100,000,000,000,000 sats',
+  ],
+  [
+    'purchase',
+    '2100000000000000',
+    'asset',
+    '18446744073709551615',
+    undefined,
+    '2,100,000,000,000,000 sats',
+    `18446744073709551615 ${truncatedAssetId(MUTINYNET_USDT_ASSET_ID)}`,
+  ],
+] as const)(
+  'renders a stored %s receipt with carrier=%s and %s fare=%s',
+  (mode, carrierSats, currency, units, loan, purchase, fare) => {
+    const record = {
+      network: 'regtest',
+      taxiUrl: 'http://localhost:3001',
+      transferId: 'receipt-bounds',
+      role: 'receiver',
+      state: mode === 'recycle' ? 'recycled' : 'purchased',
+      mode,
+      assetId: MUTINYNET_USDT_ASSET_ID,
+      units: '10000',
+      carrierSats,
+      fare: { currency, units },
+      createdAt: 1700000000,
+      updatedAt: 1700000000,
+    } satisfies TaxiActivity
+    let stored: string | null = null
+    const store = new TaxiActivityStore({
+      storage: {
+        getItem: () => stored,
+        setItem: (_key, value) => {
+          stored = value
+        },
+        removeItem: () => {
+          stored = null
+        },
+      },
+    })
+    store.record(record)
+    expect(store.read('regtest')).toEqual([record])
+    const before = stored
+    const [taxi] = store.read('regtest')
+    const txInfo = { ...mockTxInfo, taxi, type: 'received', settled: true }
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <OperatorContext.Provider value={mockOperatorContextValue}>
+            <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo }}>
+              <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [txInfo] }}>
+                <LimitsContext.Provider value={mockLimitsContextValue}>
+                  <Transaction />
+                </LimitsContext.Provider>
+              </WalletContext.Provider>
+            </FlowContext.Provider>
+          </OperatorContext.Provider>
+        </ConfigContext.Provider>
+      </NavigationContext.Provider>,
+    )
+    for (const [label, expected] of [
+      ['Carrier sats', loan],
+      ['Carrier sats purchased', purchase],
+      ['Taxi service fee', fare],
+    ] as const) {
+      if (expected === undefined) expect(screen.queryByTestId(label)).not.toBeInTheDocument()
+      else expect(screen.getByTestId(label)).toHaveTextContent(prettyLongText(expected))
+    }
+    expect(screen.getByTestId('Delivery')).toHaveTextContent('Claimed')
+    expect(stored).toBe(before)
+    expect(store.read('regtest')).toEqual([record])
+  },
+)
