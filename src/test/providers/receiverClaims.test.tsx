@@ -663,6 +663,14 @@ describe('Taxi activity', () => {
       await waitFor(() => expect(heldKeys()).toEqual([claimKey(TAXI, 't1'), claimKey(TAXI, 't2')]))
     })
 
+    it('watches a payee Taxi at the URL its send recorded, whatever that URL holds', async () => {
+      const spaced = 'https://payee.test/my taxi'
+      activity.records = [sentThrough(spaced)]
+      feed.held = [heldEntry('t7')]
+      renderClaims({ svcWallet: asSender })
+      await waitFor(() => expect(feed.urls).toEqual([spaced]))
+    })
+
     it('watches a payee Taxi again for a send it listed before this wallet saw the send recovered', async () => {
       activity.records = [sentThrough(PAYEE), { ...sentThrough(PAYEE, 't8'), state: 'recovering' }]
       feed.held = [heldEntry('t7', { state: 'forfeit', collectable: false }), heldEntry('t8')]

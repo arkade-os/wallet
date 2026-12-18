@@ -391,7 +391,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
     () =>
       JSON.stringify(
         heldAsSender(records)
-          .map((r) => claimKey(r.taxiUrl, r.transferId))
+          .map((r) => [r.taxiUrl, r.transferId])
           .sort(),
       ),
     [records],
@@ -404,8 +404,8 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
         .filter((taxi) => taxi.network === network)
         .map((taxi) => taxi.url),
     )
-    const urls = [...new Set((JSON.parse(heldSends) as string[]).map((key) => key.slice(0, key.indexOf(' '))))].filter(
-      (url) => url && !remembered.has(url),
+    const urls = [...new Set((JSON.parse(heldSends) as string[][]).map(([url]) => url))].filter(
+      (url) => !remembered.has(url),
     )
     if (urls.length === 0) return
     const stops: (() => void)[] = []
