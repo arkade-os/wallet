@@ -6,8 +6,10 @@
  * amount.
  */
 import {
+  COLLAB_EXIT_RAIL,
   PaymentRouter,
   arkRail,
+  collabExitRail,
   arkTarget,
   btcTarget,
   invoiceTarget,
@@ -20,6 +22,7 @@ import {
   type PaymentRequest,
   type RouteQuote,
   type RouteResult,
+  type Wallet,
 } from '@arkade-os/sdk'
 import {
   LIGHTNING_RAIL,
@@ -54,7 +57,7 @@ export const ASSET_RAIL = 'asset'
 
 export const ONCHAIN_ROUTE_LOG = 'onchain send:'
 
-export { LIGHTNING_RAIL, LNURL_ARKADE_RAIL, LNURL_LIGHTNING_RAIL, ONCHAIN_SWAP_RAIL }
+export { COLLAB_EXIT_RAIL, LIGHTNING_RAIL, LNURL_ARKADE_RAIL, LNURL_LIGHTNING_RAIL, ONCHAIN_SWAP_RAIL }
 
 /** Not the SDK's `onchainRail`: that offboards with its own coin selection. */
 export const walletExitRail = (deps: {
@@ -133,6 +136,7 @@ export const createSendRouter = (deps: SendRouterDeps): PaymentRouter => {
     prefs: {
       priority: [
         ONCHAIN_SWAP_RAIL,
+        COLLAB_EXIT_RAIL,
         WALLET_EXIT_RAIL,
         LNURL_ARKADE_RAIL,
         LNURL_LIGHTNING_RAIL,
@@ -144,6 +148,16 @@ export const createSendRouter = (deps: SendRouterDeps): PaymentRouter => {
 
   if (deps.client && deps.claimFeeRateSatVb) {
     router.use(onchainSwapRail(deps.client, { claimFeeRateSatVb: deps.claimFeeRateSatVb }))
+  }
+  if (deps.intentFee) {
+    const { intentFee } = deps
+    // Drops itself when the wallet has no Executor or the Executor lists no collab_exit template.
+    router.use(
+      collabExitRail({
+        feeInfo: async () => ({ intentFee: intentFee() ?? {}, txFeeRate: '0' }),
+        executor: async () => (deps.wallet as Partial<Pick<Wallet, 'getExecutorManager'>>).getExecutorManager?.(),
+      }),
+    )
   }
   if (deps.outputFee) {
     // Refused at wiring rather than dropped: without them an exit underpays or emits a change arkd refuses.
@@ -320,6 +334,7 @@ export const onchainSendNeedsDriver = (sendInfo: SendInfo, outcomeOf: (id: strin
   !sendInfo.account &&
   !sendInfo.assets?.length &&
   sendInfo.railId !== WALLET_EXIT_RAIL &&
+  sendInfo.railId !== COLLAB_EXIT_RAIL &&
   Boolean(sendInfo.swapId || sendInfo.txid || sendInfo.railId === ONCHAIN_SWAP_RAIL) &&
   (!sendInfo.swapId || outcomeOf(sendInfo.swapId) !== 'claimed')
 
