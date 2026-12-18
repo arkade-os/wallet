@@ -1,5 +1,5 @@
 import type { ExtendedVirtualCoin, Identity } from '@arkade-os/sdk'
-import { TaxiError } from '@arkade-taxi/client'
+import { ClientErrorCode, TaxiError } from '@arkade-taxi/client'
 import { CollectSent, claimKey, guardedClaimIdentity, heldCoin, isFreeHeld } from '@arkade-taxi/client/wallet'
 import { hex } from '@scure/base'
 import { getStorageItem, setStorageItemSafely } from './storage'
@@ -338,7 +338,11 @@ export class HeldCollectQueue {
     } catch (error) {
       if (error instanceof CollectSent) slot.sent = true
       const cause = error instanceof CollectSent ? error.reason : error
-      const invalid = cause instanceof TaxiError && cause.code === 'custody_owner_coin_invalid'
+      // A Taxi from before 1476025c builds a release without the coin's tweaks, which the client refuses to sign.
+      const invalid =
+        cause instanceof TaxiError &&
+        (cause.code === 'custody_owner_coin_invalid' ||
+          (cause.code === ClientErrorCode.CollectRefused && Boolean(coin.operatorKeyTweaks?.length)))
       if (invalid) slot.refused.add(outpointKey(coin))
       if (invalid || !slot.sent) await hold.release().catch((error) => this.report(error, key))
       return this.backoff(key, slot, error)

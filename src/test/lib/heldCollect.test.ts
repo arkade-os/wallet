@@ -239,6 +239,22 @@ describe('collecting what a Taxi holds for this wallet', () => {
     expect(coinOf(collect, 3)).toBe(B)
   })
 
+  it.each([
+    ['the next coin', 'operator key tweaks, which a Taxi from before 1476025c leaves off', [new Uint8Array(32)], B],
+    ['the same coin', 'no operator key tweaks', undefined, A],
+  ])('tries %s after the client refuses the release of a coin with %s', async (_, __, operatorKeyTweaks, next) => {
+    const profile = browser()
+    const first = { ...A, operatorKeyTweaks } as ExtendedVirtualCoin
+    const getCoins = async () => [first, B].filter((c) => !profile.isHeld(c))
+    const collect = vi.fn().mockRejectedValueOnce(refused('COLLECT_REFUSED')).mockResolvedValue(RELEASE)
+    tab(profile, collect, { getCoins }).update(TAXI, [held()])
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+    expect(coinOf(collect, 0)).toBe(first)
+    await vi.advanceTimersByTimeAsync(COLLECT_RETRY_MS)
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledTimes(2))
+    expect(keyOf(coinOf(collect, 1))).toBe(keyOf(next))
+  })
+
   it('frees a kept coin that is spent elsewhere and waits a retry before picking another', async () => {
     const profile = browser()
     const collect = vi.fn().mockRejectedValueOnce(sent()).mockResolvedValue(RELEASE)
