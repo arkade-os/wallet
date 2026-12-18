@@ -80,6 +80,14 @@ describe('taxiActivityView', () => {
     },
   )
 
+  it.each(['sender', 'receiver'] as const)('reads a %s record in a state it does not know as unknown', (role) => {
+    expect(read(record({ role, state: 'renamed-later' }))).toEqual({
+      label: 'Unknown',
+      tone: 'void',
+      explanation: 'The Taxi reports a status this wallet does not recognize.',
+    })
+  })
+
   it('still reads a refunded send as returned', () => {
     expect(read(record({ state: 'refunded' }))).toEqual({
       label: 'Returned',

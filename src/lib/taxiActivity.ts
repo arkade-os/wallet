@@ -155,11 +155,13 @@ const stateView = (r: TaxiActivity, { claimable = false, pending = false } = {})
       )
     case 'expired':
       return view('transaction.taxiNotSent', 'void', 'transaction.taxiExplainNotSent')
-    default:
+    case 'refunded':
       if (sender) return view('transaction.taxiReturned', 'void', 'transaction.taxiExplainReturnedToYou')
       return r.returnsTo === 'receiver'
         ? view('transaction.completed', 'done', 'transaction.taxiExplainReturnedToYou')
         : view('transaction.taxiReturned', 'void', 'transaction.taxiExplainReturnedToSender')
+    default:
+      return view('common.unknown', 'void', 'transaction.taxiExplainUnknownState')
   }
 }
 

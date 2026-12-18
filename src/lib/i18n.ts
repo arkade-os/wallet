@@ -999,6 +999,7 @@ export const translations = {
       taxiExplainVerifying: 'Waiting for the Taxi to confirm this delivery can be claimed.',
       taxiExplainClaimed: 'You claimed this delivery.',
       taxiExplainGone: 'The Taxi no longer knows this transfer.',
+      taxiExplainUnknownState: 'The Taxi reports a status this wallet does not recognize.',
     },
     unlock: {
       connectionFailed: 'Connection failed. Please try again.',
@@ -2071,6 +2072,7 @@ export const translations = {
       taxiExplainVerifying: 'Esperando a que el Taxi confirme que esta entrega se puede reclamar.',
       taxiExplainClaimed: 'Reclamaste esta entrega.',
       taxiExplainGone: 'El Taxi ya no conoce esta transferencia.',
+      taxiExplainUnknownState: 'El Taxi informa un estado que esta billetera no reconoce.',
     },
     unlock: {
       connectionFailed: 'Error de conexión. Inténtalo de nuevo.',
@@ -3139,6 +3141,7 @@ export const translations = {
       taxiExplainVerifying: 'Aguardando o Taxi confirmar que esta entrega pode ser resgatada.',
       taxiExplainClaimed: 'Você resgatou esta entrega.',
       taxiExplainGone: 'O Taxi não reconhece mais esta transferência.',
+      taxiExplainUnknownState: 'O Taxi informa um estado que esta carteira não reconhece.',
     },
     unlock: {
       connectionFailed: 'Erro de conexão. Tente novamente.',
