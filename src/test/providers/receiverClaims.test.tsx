@@ -646,6 +646,7 @@ describe('Taxi activity', () => {
         { ...sentThrough(TAXI, 't1'), assetId: named },
         { ...sentThrough(TAXI, 't2'), assetId: named },
         { ...sentThrough(TAXI, 't3'), assetId: named },
+        sentThrough(TAXI, 't5'),
       ]
       const units = (fill: string, fareUnits: string) => ({ asset: { assetId: wire(fill), owedUnits: '0', fareUnits } })
       feed.held = [
@@ -653,6 +654,7 @@ describe('Taxi activity', () => {
         heldEntry('t2', units('aa', '5')),
         heldEntry('t3', units('bb', '5')),
         heldEntry('t4', units('bb', '5')),
+        heldEntry('t5', units('00', '5')),
       ]
       renderClaims({ svcWallet: asSender })
 

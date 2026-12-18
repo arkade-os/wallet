@@ -111,8 +111,14 @@ const heldAsSender = (records: readonly TaxiActivity[]) =>
     (r) => r.role === 'sender' && r.state === 'recovered' && r.returnsTo !== 'receiver' && !releaseTxidOf(r),
   )
 
-const assetOf = ({ asset }: HeldEntry) =>
-  asset && sdkAssetId({ txid: hex.decode(asset.assetId.txid), groupIndex: asset.assetId.groupIndex })
+const assetOf = ({ asset }: HeldEntry) => {
+  try {
+    return asset && sdkAssetId({ txid: hex.decode(asset.assetId.txid), groupIndex: asset.assetId.groupIndex })
+  } catch {
+    // The decoder passes ids the SDK refuses, such as a zero txid: no record names one.
+    return undefined
+  }
+}
 
 const takeHeld = (network: string, collector: HeldCollectQueue | undefined, url: string, listed: HeldEntry[]) => {
   const records = readTaxiActivity(network)
@@ -120,7 +126,8 @@ const takeHeld = (network: string, collector: HeldCollectQueue | undefined, url:
   const named = (entry: HeldEntry) => {
     if ((entry.asset?.fareUnits ?? '0') === '0') return true
     const record = records.find((r) => r.role === entry.owner && r.taxiUrl === url && r.transferId === entry.transferId)
-    return record !== undefined && assetOf(entry) === record.assetId
+    const id = assetOf(entry)
+    return id !== undefined && record?.assetId === id
   }
   // The client's decoder takes any decimal; the screens format these and throw past the Bitcoin supply.
   const entries = listed.filter(
