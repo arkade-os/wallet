@@ -755,6 +755,14 @@ describe('SwapsProvider', () => {
     }
   })
 
+  it('says the swap wallet is still loading, not that it changed, before its identity resolves', async () => {
+    const loading = { identity: { xOnlyPublicKey: () => new Promise<Uint8Array>(() => {}) } }
+    renderProvider({ svcWallet: loading }, <LightningProbe operation='receive' />)
+    fireEvent.click(screen.getByText('try Lightning'))
+    expect(await screen.findByText('The swap wallet is still loading — try again in a moment')).toBeInTheDocument()
+    expect(mocks.receive).not.toHaveBeenCalled()
+  })
+
   it('discards identity resolution from an obsolete wallet before starting a driver', async () => {
     let finish!: (pubkey: Uint8Array) => void
     const first = {

@@ -866,8 +866,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const assertScope = (expected: string | undefined): string => {
-    if (!expected || expected !== renderContext.current?.scope)
-      throw new Error('The swap wallet changed — reload and try again')
+    if (!expected) throw new Error('The swap wallet is still loading — try again in a moment')
+    if (expected !== renderContext.current?.scope) throw new Error('The swap wallet changed — reload and try again')
     return expected
   }
 
