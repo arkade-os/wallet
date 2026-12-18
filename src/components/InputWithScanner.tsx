@@ -66,7 +66,7 @@ export default function InputWithScanner({
         <input
           ref={input}
           name={name}
-          aria-label={label}
+          aria-label={label || name || placeholder}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
           value={value}

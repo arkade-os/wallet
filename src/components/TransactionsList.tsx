@@ -29,6 +29,7 @@ import {
 import UnverifiedBadge from './UnverifiedBadge'
 import { useTransactionAmountDisplay } from '../hooks/useTransactionAmountDisplay'
 import { useTranslation } from '../providers/language'
+import { CashContext } from '../providers/cash'
 import { contactAddressForActivity, contactDisplayNameForAddress } from '../lib/contacts'
 
 const border = '1px solid color-mix(in srgb, var(--fg) 6%, transparent)'
@@ -113,10 +114,13 @@ const TransactionLine = ({
     return <span className={`activity-row__icon activity-row__icon--${iconTone}`}>{icon}</span>
   }
 
-  const kind =
+  const cashKind = tx.cash ? (tx.cash.direction === 'issued' ? t('cash.cashIssued') : t('cash.cashClaimed')) : undefined
+
+  const kindLabel =
     (contactName && !swapPayment ? t('settings.contactSent', { name: contactName }) : undefined) ??
     lnSwapKind ??
     lnurlLabel(tx, t) ??
+    cashKind ??
     (isCompletedAssetPayment(tx) ? t('send.paymentSent') : undefined) ??
     (swap
       ? swapStatus === 'pending'
@@ -137,7 +141,7 @@ const TransactionLine = ({
             : tx.type === 'sent'
               ? t('transaction.sent')
               : t('transaction.received'))
-  const Kind = () => <span className='activity-row__kind'>{kind}</span>
+  const Kind = () => <span className='activity-row__kind'>{kindLabel}</span>
 
   const swapRoute = swap ? swapRouteLabel(tx) : ''
   const payee = swapPayment ? contactName || prettyLongText(contactAddress, 7) : ''
@@ -275,6 +279,7 @@ export default function TransactionsList({
 }: TransactionsListProps) {
   const { setTxInfo } = useContext(FlowContext)
   const { navigate } = useContext(NavigationContext)
+  const { setVoucher } = useContext(CashContext)
   const { assetMetadataCache, txs: allTxs } = useContext(WalletContext)
   const { t } = useTranslation()
   const visibleTxs = allTxs
@@ -367,6 +372,11 @@ export default function TransactionsList({
   }
 
   const handleClick = (tx: Tx) => {
+    if (tx.cash) {
+      setVoucher(tx.cash.id)
+      navigate(Pages.CashDetail)
+      return
+    }
     hapticSubtle()
     setTxInfo(tx)
     navigate(Pages.Transaction)

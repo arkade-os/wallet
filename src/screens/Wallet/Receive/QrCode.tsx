@@ -79,13 +79,23 @@ import CheckMarkIcon from '../../../icons/CheckMark'
 import CopyIcon from '../../../icons/Copy'
 import ScanIcon from '../../../icons/Scan'
 import ChevronDownIcon from '../../../icons/ChevronDown'
+import { decodeCashInput } from '../../../lib/arkadeCash'
+import Scanner from '../../../components/Scanner'
+import { CashContext } from '../../../providers/cash'
 import ButtonsOnBottom from '@/components/ButtonsOnBottom'
+import { Share } from 'lucide-react'
 
 const railLogo = (rail: LnurlTokenRail, ring: string) => (
   <TokenOnChainLogo ticker={rail.unit.code} chainId={rail.asset?.chainId ?? ''} ring={ring} />
 )
 
-const CopyButton = (p: { label: string; testId: string; done: boolean; onClick: () => void; disabled?: boolean }) => (
+const AButton = (p: {
+  label: string
+  testId: string
+  onClick: () => void
+  icon: React.ReactNode
+  disabled?: boolean
+}) => (
   <button
     type='button'
     aria-label={p.label}
@@ -94,8 +104,16 @@ const CopyButton = (p: { label: string; testId: string; done: boolean; onClick: 
     disabled={p.disabled}
     className='flex size-8 shrink-0 items-center justify-center text-neutral-500 disabled:opacity-40 [&_svg]:size-5'
   >
-    {p.done ? <CheckMarkIcon /> : <CopyIcon />}
+    {p.icon}
   </button>
+)
+
+const CopyButton = (p: { label: string; testId: string; done: boolean; onClick: () => void; disabled?: boolean }) => (
+  <AButton {...p} icon={p.done ? <CheckMarkIcon /> : <CopyIcon />} />
+)
+
+const ShareButton = (p: { label: string; testId: string; onClick: () => void; disabled?: boolean }) => (
+  <AButton {...p} icon={<Share size={16} />} />
 )
 
 const CloseIcon = () => (
@@ -118,6 +136,7 @@ export default function ReceiveQRCode() {
   const { config, useFiat } = useContext(ConfigContext)
   const { fromFiat, toFiat, toFiatAmount, fiatDecimals } = useContext(FiatContext)
   const { navigate } = useContext(NavigationContext)
+  const { pendingToken: pendingCashToken } = useContext(CashContext)
   const { recvInfo, setRecvInfo } = useContext(FlowContext)
   const { notifyPaymentReceived } = useContext(NotificationsContext)
   const {
@@ -170,6 +189,7 @@ export default function ReceiveQRCode() {
   const [showKeys, setShowKeys] = useState(false)
 
   const [copied, setCopied] = useState('')
+  const [showScanner, setShowScanner] = useState(false)
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => setCopied(''), 1500)
@@ -570,6 +590,24 @@ export default function ReceiveQRCode() {
   const amountLabel = hasAmount ? t('receive.editAmount') : t('receive.addAmount')
   const unitLabel = assetMeta ? assetPresentation.ticker : 'sats'
 
+  if (showScanner)
+    return (
+      <Scanner
+        label={t('receive.claimVoucher')}
+        close={() => setShowScanner(false)}
+        onData={(data) => {
+          try {
+            pendingCashToken.current = decodeCashInput(data).toString()
+            setShowScanner(false)
+            navigate(Pages.CashClaim)
+          } catch (error) {
+            consoleError(error, 'receive voucher scan')
+          }
+        }}
+        onError={(error) => consoleError(error, 'receive voucher scanner')}
+      />
+    )
+
   const invoiceMinutes = (() => {
     if (!satoshis || !invoice) return 0
     try {
@@ -911,6 +949,12 @@ export default function ReceiveQRCode() {
                         onClick={() => handlePaymentCopy(copyValue)}
                         disabled={copyDisabled}
                       />
+                      <ShareButton
+                        label={t('receive.share')}
+                        testId={`${target.kind}-address-share`}
+                        onClick={handleShare}
+                        disabled={shareDisabled}
+                      />
                     </div>
                   ) : null}
                   {shown === 'token' && activeToken && tokenRails.quote ? (
@@ -959,6 +1003,7 @@ export default function ReceiveQRCode() {
             disabled={Boolean(isAssetReceive && !assetMeta)}
             secondary
           />
+          <Button label={t('receive.claimVoucher')} onClick={() => navigate(Pages.CashClaim)} secondary />
           <Button label={t('receive.share')} onClick={handleShare} disabled={shareDisabled} />
         </FlexRow>
       </ButtonsOnBottom>
