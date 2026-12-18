@@ -932,6 +932,23 @@ describe('verified Taxi history', () => {
     ])
   })
 
+  it('drops only the rows of the transaction a record names as its release', () => {
+    const release = 'cc'.repeat(32)
+    const payment = {
+      ...delivery,
+      transferId: 'payment',
+      role: 'sender',
+      state: 'recovered',
+      claimTxid: undefined,
+      lockupTxid: 'lockup',
+      releaseTxid: release,
+    } satisfies TaxiActivity
+    const batch = { ...arkTx('', { amount: 5000 }), key: { arkTxid: '', boardingTxid: '', commitmentTxid: release } }
+    expect(activitiesToTxs([activity('batch', [batch])], { ...empty, taxi: [payment] })).toContainEqual(
+      expect.objectContaining({ roundTxid: release, amount: 5000 }),
+    )
+  })
+
   it('shows a payout no record explains as received, never as a send', () => {
     const release = 'ee'.repeat(32)
     const payout = arkTx(release, { type: TxType.TxSent, amount: -100 })
