@@ -11,7 +11,13 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { toXOnlySignerHex, type NetworkName, type ServiceWorkerWallet } from '@arkade-os/sdk'
-import { TaxiClaimQueue, collectHeld, type ClaimQueueSnapshot, type RememberedTaxi } from '@arkade-taxi/client/wallet'
+import {
+  TaxiClaimQueue,
+  collectHeld,
+  isFreeHeld,
+  type ClaimQueueSnapshot,
+  type RememberedTaxi,
+} from '@arkade-taxi/client/wallet'
 import { hex } from '@scure/base'
 import ErrorBoundary from '../components/ErrorBoundary'
 import SheetModal from '../components/SheetModal'
@@ -347,7 +353,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
 
   const records = useTaxiActivity(operatorInfo.network)
   const senderTaxis = useMemo(
-    () => [...new Set(heldAsSender(records).map((r) => r.taxiUrl))].sort().join(' '),
+    () => JSON.stringify([...new Set(heldAsSender(records).map((r) => r.taxiUrl))].sort()),
     [records],
   )
   useEffect(() => {
@@ -358,7 +364,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
         .filter((taxi) => taxi.network === network)
         .map((taxi) => taxi.url),
     )
-    const urls = senderTaxis.split(' ').filter((url) => url && !remembered.has(url))
+    const urls = (JSON.parse(senderTaxis) as string[]).filter((url) => url && !remembered.has(url))
     if (urls.length === 0) return
     let stop = () => {}
     let stopped = false
@@ -380,11 +386,12 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
                   .filter((r) => r.taxiUrl === url)
                   .map((r) => r.transferId),
               )
+              // A payee chose this Taxi: a fare it names may be in any asset, which the screen shows as a bare number.
               takeHeld(
                 network,
                 collector,
                 url,
-                entries.filter((entry) => sent.has(entry.transferId)),
+                entries.filter((entry) => sent.has(entry.transferId) && isFreeHeld(entry)),
               )
             },
             onOffer: () => {},

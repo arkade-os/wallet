@@ -146,6 +146,11 @@ function Claimable() {
   return <output data-testid='claimable'>{[...claimable].join('|')}</output>
 }
 
+function Held() {
+  const { held } = useContext(ReceiverClaimsContext)
+  return <output data-testid='held'>{[...held.keys()].join('|')}</output>
+}
+
 const renderClaims = (wallet: Record<string, unknown>, config: Record<string, unknown> = {}) => {
   const tree = (overrides: Record<string, unknown> = {}) => (
     <OperatorContext.Provider value={mockOperatorContextValue as never}>
@@ -172,6 +177,7 @@ const renderClaims = (wallet: Record<string, unknown>, config: Record<string, un
         >
           <ReceiverClaimsProvider>
             <Claimable />
+            <Held />
           </ReceiverClaimsProvider>
         </WalletContext.Provider>
       </ConfigContext.Provider>
@@ -462,6 +468,44 @@ describe('Taxi activity', () => {
       expect(offered().textContent).toBe('')
     } finally {
       activity.records = []
+    }
+  })
+
+  it('takes only free entries from a Taxi a payee named, so none puts a fare behind a tap', async () => {
+    activity.records = [sentThrough(PAYEE), sentThrough(PAYEE, 't5'), sentThrough(PAYEE, 't4')]
+    const entry = {
+      transferId: 't7',
+      owner: 'sender',
+      ownerKey: '07'.repeat(32),
+      state: 'held',
+      owedSats: '100',
+      fareSats: '0',
+      neededSats: '500',
+      collectable: true,
+      expiresAt: 2_000_000_000,
+      updatedAt: 1,
+    }
+    const asset = { assetId: 'aa'.repeat(34), owedUnits: '0', fareUnits: '5' }
+    const charging = [
+      { ...entry, transferId: 't5', fareSats: '5' },
+      { ...entry, transferId: 't4', asset },
+    ]
+    collecting.coins = [{ txid: '33'.repeat(32), vout: 0, value: 1_000 }]
+    collecting.collectHeld.mockResolvedValue('ee'.repeat(32))
+    Object.assign(feed, { claims: [], held: [entry, ...charging], urls: [], calls: [], senderKeys: [] })
+    Object.defineProperty(navigator, 'locks', { value: {}, configurable: true })
+    try {
+      renderClaims({ svcWallet: asSender })
+
+      await waitFor(() => expect(collecting.collectHeld).toHaveBeenCalledOnce())
+      await settle()
+      expect(collecting.collectHeld).toHaveBeenCalledWith(expect.objectContaining({ held: entry }))
+      expect(screen.getByTestId('held').textContent).toBe(claimKey(PAYEE, 't7'))
+    } finally {
+      delete (navigator as { locks?: unknown }).locks
+      activity.records = []
+      collecting.coins = []
+      collecting.collectHeld.mockReset()
     }
   })
 
