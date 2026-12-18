@@ -48,9 +48,8 @@ export function useSwapRail(enabled = true): SwapRail {
    * working — this is an EXTRA way to be paid, so a failure here must not take
    * the ark and on-chain addresses down with it.
    *
-   * A solver serving the corridor is the only requirement: the swap client
-   * claims the lockup, so no covclaimd needs to be deployed or reachable for the
-   * corridor to be offered.
+   * A solver serving the corridor is the only requirement because the swap
+   * client claims the lockup directly.
    */
   useEffect(() => {
     // Cleared BEFORE the guards, not beside `negotiate` below. Clearing the
