@@ -81,7 +81,7 @@ const read = (key: string): TaxiInputReservation[] => {
       (entry) =>
         !entry ||
         typeof entry.id !== 'string' ||
-        !/^taxi-(claim|send|collect):/.test(entry.id) ||
+        !JOURNAL_ID.test(entry.id) ||
         !Array.isArray(entry.outpoints) ||
         !entry.outpoints.length ||
         entry.outpoints.some(
@@ -98,6 +98,8 @@ const read = (key: string): TaxiInputReservation[] => {
     throw new Error('Taxi payment recovery records are invalid')
   return entries
 }
+
+const JOURNAL_ID = /^taxi-(claim|send|collect):/
 
 const write = (key: string, entry: TaxiInputReservation) => {
   const entries = read(key).filter((other) => other.id !== entry.id)
@@ -200,6 +202,8 @@ export const reserveTaxiInputs = async (
   claimOutpoint?: Outpoint,
   journal?: string,
 ) => {
+  if (!JOURNAL_ID.test(id))
+    throw new Error(`Taxi payment inputs need a taxi-claim:, taxi-send: or taxi-collect: id, not ${id}`)
   if (!wallet.reserveVtxos) throw new Error('This wallet cannot safely reserve Taxi payment inputs')
   const selected = outpoints.map(({ txid, vout }) => ({ txid, vout }))
   const originalClaim = claimOutpoint && { txid: claimOutpoint.txid, vout: claimOutpoint.vout }
@@ -221,6 +225,8 @@ export const reserveTaxiInputs = async (
   return {
     release: async (claimTxid?: string) => {
       if (claimTxid !== undefined && !txid(claimTxid)) throw new Error('Taxi returned an invalid claim transaction')
+      // No txid drops the hold unproven: callers do so only once nothing they signed can land, or for a collect
+      // freed at its bound, where a late release costs a failed spend, never funds.
       entry.phase = claimTxid ? 'submitted' : 'reserving'
       entry.claimTxid = claimTxid
       write(key, entry)

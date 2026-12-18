@@ -110,6 +110,15 @@ describe('Taxi receiver input recovery', () => {
     expect(localStorage.length).toBe(0)
   })
 
+  it('refuses an id its journal could not read back, and leaves the journal usable', async () => {
+    const { wallet, reserveVtxos } = setup()
+    await expect(reserveTaxiInputs(wallet, 'regtest', server, 'taxi-other:delivery', [outpoint])).rejects.toThrow(
+      'taxi-claim:, taxi-send: or taxi-collect:',
+    )
+    expect(reserveVtxos).not.toHaveBeenCalled()
+    await expect(reserveTaxiInputs(wallet, 'regtest', server, 'taxi-send:delivery', [outpoint])).resolves.toBeDefined()
+  })
+
   it('keeps recovery evidence when releasing the durable SDK hold fails', async () => {
     const { wallet, release, getVtxos } = setup()
     const hold = await reserveTaxiClaim(wallet, 'regtest', server, offer, plan)
