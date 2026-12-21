@@ -302,6 +302,7 @@ export default function SendForm() {
   }, [])
   const pendingDirectTaxi = useRef<{ payment: PendingDirectTaxi; send: SendInfo }>()
   const [pendingAssetPayment, setPendingAssetPayment] = useState<PendingAssetPayment>()
+  const editingLocked = Boolean(pendingAssetPayment || pendingDirectTaxi.current)
   const assetPaymentAttempt = useRef<{ quoteId: string; appIntent: typeof appIntent }>()
   const assetPaymentScope = useRef<{ wallet: typeof svcWallet; network: typeof operatorInfo.network }>()
   const [returnedTaxiNotice, setReturnedTaxiNotice] = useState('')
@@ -350,6 +351,16 @@ export default function SendForm() {
   const timeoutRef = useRef<NodeJS.Timeout>()
   const sendInfoRef = useRef(sendInfo)
   sendInfoRef.current = sendInfo
+  useEffect(() => {
+    if (!editingLocked) return
+    if (timeoutRef.current) clearTimeout(timeoutRef.current)
+    setKeys(false)
+    setScan(false)
+    setShowAssetSelector(false)
+    setShowReserveModal(false)
+    setContactSheetFor(undefined)
+    setReadyToParse(false)
+  }, [editingLocked])
 
   const leaveAppSend = () => {
     if (
@@ -492,6 +503,7 @@ export default function SendForm() {
   const getTextValue = (sats: number, fiat = fiatEntry) => textFromSats(sats, fiat, config.unit, toFiat, fiatDecimals)
 
   const handleEntryModeChange = (mode: InputAmountMode) => {
+    if (editingLocked) return
     setEntryMode(mode)
     // re-express the field text from the authoritative sats, which the toggle
     // never changes — parsing re-expressed text with the previous mode's
@@ -509,10 +521,11 @@ export default function SendForm() {
     if (!sendInfo.scan) return
     const nextSendInfo = { ...sendInfo }
     delete nextSendInfo.scan
+    setSendInfo(nextSendInfo)
+    if (editingLocked) return
     setKeys(false)
     setScan(true)
-    setSendInfo(nextSendInfo)
-  }, [sendInfo.scan])
+  }, [sendInfo.scan, editingLocked])
 
   // cleanup debounce timeout on unmount
   useEffect(() => {
@@ -589,6 +602,11 @@ export default function SendForm() {
   // every branch stores `recipient`: sendDestination trusts a payment URI there,
   // so one left over from an earlier parse would name the wrong payee
   useEffect(() => {
+    if (editingLocked) {
+      setParsingRecipient(false)
+      setRecipientError('')
+      return
+    }
     if (!readyToParse) return
     setRecipientError('')
     setParsingRecipient(true)
@@ -726,7 +744,7 @@ export default function SendForm() {
     return () => {
       cancelled = true
     }
-  }, [recipient, isAssetSend, readyToParse])
+  }, [recipient, isAssetSend, readyToParse, editingLocked])
 
   // verify the current recipient with branta (the SDK only looks up destinations it can encrypt)
   useEffect(() => {
@@ -1073,6 +1091,7 @@ export default function SendForm() {
   }
 
   const handleAmountChange = (value: string) => {
+    if (editingLocked) return
     clearSendFailure()
     setValueSats(undefined)
     setSendAll(false)
@@ -1113,6 +1132,7 @@ export default function SendForm() {
   }
 
   const handleKeyboardAmountSave = (value: string, inputMode: KeyboardInputMode) => {
+    if (editingLocked) return
     clearSendFailure()
     setKeys(false)
     if (inputMode === 'asset') return handleAmountChange(value)
@@ -1127,6 +1147,7 @@ export default function SendForm() {
   }
 
   const handleSelectAsset = (asset: AssetOption | null) => {
+    if (editingLocked) return
     clearSendFailure()
     setShowAssetSelector(false)
     setSelectedAsset(asset)
@@ -1148,7 +1169,7 @@ export default function SendForm() {
   }
 
   const handleRecipientChange = (recipient: string) => {
-    if (pendingAssetPayment) return
+    if (editingLocked) return
     clearSendFailure()
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     setRecipient(recipient)
@@ -1161,6 +1182,7 @@ export default function SendForm() {
   }
 
   const handleSelectContact = (address: string) => {
+    if (editingLocked) return
     clearSendFailure()
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     setRecipient(address)
@@ -1172,7 +1194,8 @@ export default function SendForm() {
 
   // Until the field's text is parsed, sendInfo still describes the previous recipient.
   const canSaveRecipient = Boolean(
-    sendInfo.recipient === recipient &&
+    !editingLocked &&
+      sendInfo.recipient === recipient &&
       destination &&
       isReusableContact(destination) &&
       !contactForAddress(destination),
@@ -1180,6 +1203,7 @@ export default function SendForm() {
   const savingAsContact = canSaveRecipient && sendInfo.saveAsContact?.address === destination
 
   const toggleSaveAsContact = () => {
+    if (editingLocked) return
     if (!canSaveRecipient) return
     if (savingAsContact) return setSendInfo((prev) => ({ ...prev, saveAsContact: undefined }))
     setContactName('')
@@ -1187,6 +1211,7 @@ export default function SendForm() {
   }
 
   const confirmSaveAsContact = () => {
+    if (editingLocked) return
     if (!contactSheetFor) return
     setSendInfo((prev) => ({ ...prev, saveAsContact: { address: contactSheetFor, name: contactName } }))
     setContactSheetFor(undefined)
@@ -1464,15 +1489,17 @@ export default function SendForm() {
 
   const handleEnter = () => {
     if (!buttonDisabled) return handleContinue()
+    if (editingLocked) return
     if (!amount && focus === 'recipient') setFocus('amount')
     if (!recipient && focus === 'amount') setFocus('recipient')
   }
 
   const handleFocus = () => {
-    if (isMobileBrowser) setKeys(true)
+    if (isMobileBrowser && !editingLocked) setKeys(true)
   }
 
   const applySendAll = () => {
+    if (editingLocked) return
     clearSendFailure()
     if (sendInfo.account) {
       setSendInfo({
@@ -1497,24 +1524,30 @@ export default function SendForm() {
   }
 
   const handleSendAll = () => {
+    if (editingLocked) return
     if (reserveApplied) setShowReserveModal(true)
     else applySendAll()
   }
 
   const confirmSendAll = () => {
+    if (editingLocked) return
     setShowReserveModal(false)
     applySendAll()
   }
 
   const Available = () => {
     if (isAssetSend && activeAsset) {
+      const label = (
+        <Text color='neutral-500' smaller>
+          {t('send.available', {
+            amount: `${prettyAssetAmount(activeAsset.balance, activeAsset.decimals)} ${activeAsset.ticker}`,
+          })}
+        </Text>
+      )
+      if (editingLocked) return label
       return (
         <div onClick={handleSendAll} style={{ cursor: 'pointer' }}>
-          <Text color='neutral-500' smaller>
-            {t('send.available', {
-              amount: `${prettyAssetAmount(activeAsset.balance, activeAsset.decimals)} ${activeAsset.ticker}`,
-            })}
-          </Text>
+          {label}
         </div>
       )
     }
@@ -1528,7 +1561,7 @@ export default function SendForm() {
         {t('send.available', { amount })}
       </Text>
     )
-    if (amountIsReadOnly) return label
+    if (amountIsReadOnly || editingLocked) return label
 
     return (
       <div onClick={handleSendAll} style={{ cursor: 'pointer' }}>
@@ -1551,7 +1584,7 @@ export default function SendForm() {
     // 'pending' is the last check's finding, so the records this screen still holds decide, not the state.
     walletChanged || (taxiGuard.state !== 'clear' && taxiGuard.state !== 'pending')
       ? true
-      : pendingAssetPayment || pendingDirectTaxi.current
+      : editingLocked
         ? processing
         : parsingRecipient || Boolean(recipientError)
           ? true
@@ -1593,7 +1626,7 @@ export default function SendForm() {
       })
     : t('send.available', { amount: prettyUnitBalance(liquidBalance) })
 
-  const overlayOpen = scan || (keys && !amountIsReadOnly)
+  const overlayOpen = !editingLocked && (scan || (keys && !amountIsReadOnly))
   const sendOverlayStyle = { ...overlayStyle, position: 'fixed' as const, zIndex: 20 }
 
   const keyboard = (
@@ -1605,7 +1638,7 @@ export default function SendForm() {
     />
   )
 
-  if (keys && !amountIsReadOnly) {
+  if (keys && !amountIsReadOnly && !editingLocked) {
     return prefersReducedMotion ? (
       <div style={sendOverlayStyle}>{keyboard}</div>
     ) : (
@@ -1624,7 +1657,7 @@ export default function SendForm() {
     )
   }
 
-  if (scan) {
+  if (scan && !editingLocked) {
     // an element, never a component defined here: a fresh component type on
     // every render remounts the scanner, and each remount asks for the camera
     const scanner = (
@@ -1633,6 +1666,7 @@ export default function SendForm() {
         label={t('send.recipientAddress')}
         onData={(data) => {
           setScan(false)
+          if (editingLocked) return
           setRecipient(data)
           setParsingRecipient(true)
           setRawScanData(data)
@@ -1689,7 +1723,7 @@ export default function SendForm() {
               ) : null}
               <OpenInApp />
               <InputAddress
-                disabled={processing}
+                disabled={processing || editingLocked}
                 error={recipientError}
                 focus={focus === 'recipient'}
                 label={t('send.recipientAddress')}
@@ -1697,7 +1731,7 @@ export default function SendForm() {
                 onChange={handleRecipientChange}
                 onEnter={handleEnter}
                 openScan={() => {
-                  if (pendingAssetPayment) return
+                  if (editingLocked) return
                   setKeys(false)
                   setScan(true)
                 }}
@@ -1706,7 +1740,7 @@ export default function SendForm() {
               <Text smaller color='neutral-500'>
                 {isCash ? t('send.voucherDestination') : t('send.recipientOrVoucher')}
               </Text>
-              <ContactPicker disabled={processing} onSelect={handleSelectContact} />
+              <ContactPicker disabled={processing || editingLocked} onSelect={handleSelectContact} />
               {canSaveRecipient ? (
                 <Checkbox checked={savingAsContact} onChange={toggleSaveAsContact} text={t('contacts.saveAsContact')} />
               ) : null}
@@ -1765,8 +1799,9 @@ export default function SendForm() {
                     {t('send.asset')}
                   </Text>
                   <DropdownMenu
-                    open={showAssetSelector}
+                    open={editingLocked ? false : showAssetSelector}
                     onOpenChange={(open: any) => {
+                      if (editingLocked) return
                       if (open) hapticLight()
                       setShowAssetSelector(open)
                     }}
@@ -1776,6 +1811,7 @@ export default function SendForm() {
                       aria-expanded={showAssetSelector}
                       className='send-asset-trigger'
                       data-testid='asset-selector'
+                      disabled={editingLocked}
                     >
                       <span className='send-asset-trigger__main'>
                         <AssetIcon asset={activeAsset} />
@@ -1843,7 +1879,7 @@ export default function SendForm() {
                   onFocus={handleFocus}
                   onMax={handleSendAll}
                   value={amountTextValue}
-                  readOnly={amountIsReadOnly || Boolean(pendingAssetPayment || pendingDirectTaxi.current)}
+                  readOnly={amountIsReadOnly || editingLocked}
                   onChange={handleAmountChange}
                   onModeChange={handleEntryModeChange}
                   mode={entryMode}
@@ -1862,7 +1898,11 @@ export default function SendForm() {
           <Button
             onClick={handleContinue}
             label={
-              pendingAssetPayment ? 'Check asset payment' : pendingDirectTaxi.current ? 'Check Taxi payment' : label
+              pendingAssetPayment
+                ? t('send.checkAssetPayment')
+                : pendingDirectTaxi.current
+                  ? t('send.checkTaxiPayment')
+                  : label
             }
             disabled={buttonDisabled}
             loading={processing}
@@ -1901,12 +1941,10 @@ export default function SendForm() {
       </SheetModal>
       <SheetModal isOpen={Boolean(approval)} onClose={() => answerApproval(false)}>
         <FlexCol gap='1rem'>
-          <Text bold>Confirm payment</Text>
+          <Text bold>{t('send.confirmPayment')}</Text>
           {approval && 'refreshed' in approval.terms && approval.terms.refreshed ? (
             <Text color='neutral-500' small wrap>
-              {approval.terms.deliveryChanged
-                ? 'The price expired and the delivery method changed. Check the new total before paying.'
-                : 'The price expired. Check the new total before paying.'}
+              {approval.terms.deliveryChanged ? t('send.priceExpiredDeliveryChanged') : t('send.priceExpired')}
             </Text>
           ) : null}
           <Text
@@ -1918,12 +1956,17 @@ export default function SendForm() {
             {approval
               ? 'mode' in approval.terms
                 ? taxiTermsText(approval.terms, approval.asset)
-                : `Pay ${prettyNumber(Number(approval.terms.payAmountSats))} sats to send ${prettyAssetAmount(approval.terms.assetAmount, approval.asset?.decimals ?? 0)} ${approval.asset?.ticker ?? ''}`
+                : t('send.paySatsToSendAsset', {
+                    sats: prettyNumber(Number(approval.terms.payAmountSats)),
+                    unit: t('common.sats'),
+                    amount: prettyAssetAmount(approval.terms.assetAmount, approval.asset?.decimals ?? 0),
+                    ticker: approval.asset?.ticker ?? '',
+                  })
               : ''}
           </Text>
           <FlexCol gap='0.5rem'>
-            <Button onClick={() => answerApproval(true)} label='Pay' />
-            <Button onClick={() => answerApproval(false)} label='Cancel' secondary />
+            <Button onClick={() => answerApproval(true)} label={t('send.pay')} />
+            <Button onClick={() => answerApproval(false)} label={t('common.cancel')} secondary />
           </FlexCol>
         </FlexCol>
       </SheetModal>

@@ -227,6 +227,36 @@ describe('Wallet swap flow', () => {
     expect(acceptSwapQuote.mock.calls[0][0]).toBe(firm)
   })
 
+  it('requires a second review when a replacement asset-to-BTC quote raises the carrier and lowers net BTC', async () => {
+    quoteExchange
+      .mockImplementationOnce(async (plan: OfferPlan) => ({ ...(await walletPayout(330n)(plan)), expiresAt: 0 }))
+      .mockImplementationOnce(walletPayout(546n))
+    composeAssetToBitcoin()
+    await openSmartRoutingReview()
+
+    const first = await quoteExchange.mock.results[0].value
+    const firstNet = first.take.amount - 330n
+    expect(screen.getByText(`${firstNet > 0n ? '+' : ''}${firstNet.toLocaleString('en')} sats`)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm swap' }))
+    await waitFor(() =>
+      expect(screen.getByText('The receive amount changed. Review it and confirm again.')).toBeInTheDocument(),
+    )
+    expect(acceptSwapQuote).not.toHaveBeenCalled()
+
+    const replacement = await quoteExchange.mock.results[1].value
+    const replacementNet = replacement.take.amount - 546n
+    expect(replacement.take.amount).toBe(first.take.amount)
+    expect(replacementNet).toBeLessThan(firstNet)
+    expect(
+      screen.getByText(`${replacementNet > 0n ? '+' : ''}${replacementNet.toLocaleString('en')} sats`),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm swap' }))
+    await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledOnce())
+    expect(acceptSwapQuote.mock.calls[0][0]).toBe(replacement)
+  })
+
   it.each([undefined, 0n, -1n])(
     'never funds a quote whose BTC balance change is unverifiable (%s)',
     async (carrier) => {
@@ -622,6 +652,22 @@ describe('Wallet swap flow', () => {
     confirm()
     await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledTimes(2))
     expect(acceptSwapQuote.mock.calls[1][0].take.amount).toBe(976n)
+  })
+
+  it('refuses a replacement quote that asks for a higher debit', async () => {
+    acceptSwapQuote.mockRejectedValueOnce(lostQuote())
+    await reviewSatsToUsd()
+    quoteExchange.mockImplementationOnce(async (plan: OfferPlan) => {
+      const quote = firmQuote(plan)
+      return { ...quote, give: { ...quote.give, amount: plan.deposit.atomic + 1n } }
+    })
+    confirm()
+    await waitFor(() => expect(screen.getByText(/no longer available/)).toBeInTheDocument())
+    confirm()
+
+    await waitFor(() => expect(screen.getByText('Quote unavailable')).toBeInTheDocument())
+    expect(acceptSwapQuote).toHaveBeenCalledOnce()
+    expect(quoteExchange).toHaveBeenCalledTimes(2)
   })
 
   it('waits for an input’s firm quote in flight instead of asking for the same terms again', async () => {

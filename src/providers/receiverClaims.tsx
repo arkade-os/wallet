@@ -49,6 +49,8 @@ import { getReceiverTaxiUrlForNetwork } from '../lib/constants'
 import { boundedFetch, taxiClient } from '../lib/receiverTaxi'
 import { getPendingDirectTaxi, taxiActivityFromPending, withTaxiPaymentLock } from '../lib/directTaxiSend'
 import {
+  confirmSenderReleases,
+  expectSenderRelease,
   isTaxiReleased,
   pollTaxiActivity,
   readTaxiActivity,
@@ -239,10 +241,16 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
       coordinate: (run) => withTaxiPaymentLock(svcWallet, network, run),
       reservations: collectReservations(svcWallet, network, operatorInfo.url),
       collect: (url, held, coin, signer) =>
-        collectHeld({ client: taxiClient(url, boundedFetch), held, coin, identity: signer }),
+        collectHeld({
+          client: taxiClient(url, boundedFetch),
+          held,
+          coin,
+          identity: signer,
+          beforeSubmit: (txid) => expectSenderRelease(network, url, held, txid),
+        }),
       collected: (key) => isTaxiReleased(network, key),
       onCollected: (url, entry, txid) => {
-        recordTaxiRelease(network, url, entry, txid)
+        if (entry.owner === 'receiver') recordTaxiRelease(network, url, entry, txid)
         reloadRef.current().catch(consoleError)
       },
       onError: (err, key) => consoleError(err, `collecting Taxi transfer ${key} failed`),
@@ -327,6 +335,10 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   ])
 
   const records = useTaxiActivity(operatorInfo.network)
+  useEffect(() => {
+    if (unlocked && records.some((r) => r.expectedReleaseTxid && !r.releaseTxid))
+      confirmSenderReleases(operatorInfo.network, [...vtxos.spendable, ...vtxos.spent])
+  }, [unlocked, records, operatorInfo.network, vtxos])
   const senderWatch = useMemo(
     () =>
       senderHeldWatch(

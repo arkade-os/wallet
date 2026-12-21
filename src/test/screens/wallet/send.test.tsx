@@ -969,12 +969,25 @@ describe('Send screen', () => {
     const { payment, resume, forget } = pendingPayment()
     resume.mockRejectedValue(payment)
     vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
-    appSendSetup(false)
+    const { setSendInfo } = appSendSetup(false)
     fireEvent.click(await screen.findByText('Check Taxi payment'))
     await waitFor(() => expect(resume).toHaveBeenCalledOnce())
     expect(forget).not.toHaveBeenCalled()
     expect(screen.queryByText('Forget Taxi payment')).not.toBeInTheDocument()
-    expect(screen.getByText('Check Taxi payment')).toBeInTheDocument()
+    const check = screen.getByText('Check Taxi payment')
+    expect(check.closest('button')).toBeEnabled()
+    const address = document.querySelector<HTMLInputElement>('input[name="send-address"]')!
+    const amount = document.querySelector<HTMLInputElement>('input[name="send-amount"]')!
+    expect(address).toBeDisabled()
+    expect(amount).toHaveAttribute('readonly')
+    expect(screen.queryByTestId('input-amount-max')).not.toBeInTheDocument()
+    const calls = setSendInfo.mock.calls.length
+    fireEvent.change(address, { target: { value: 'changed-recipient' } })
+    fireEvent.change(amount, { target: { value: '999' } })
+    fireEvent.click(screen.getByText(/available$/))
+    expect(address).toHaveValue('old-taxi-recipient')
+    expect(amount).toHaveValue(100)
+    expect(setSendInfo).toHaveBeenCalledTimes(calls)
     expect(sendDirectTaxi).not.toHaveBeenCalled()
   })
 
@@ -1291,6 +1304,46 @@ describe('Send screen', () => {
       swapId: pending.quoteId,
     })
     expect(sendDirectTaxi).not.toHaveBeenCalled()
+  })
+
+  it('locks send-form edits while an asset payment is pending', async () => {
+    localStorage.clear()
+    saveContact('alice@pay.example', 'Alice')
+    const pending = pendingAssetPayment({ amount: '1000' })
+    vi.mocked(getPendingAssetPayment).mockResolvedValue(pending)
+    const setSendInfo = vi.fn()
+    render(
+      <SwapsContext.Provider value={{ checkAssetPayment: vi.fn() } as never}>
+        {sendForm({
+          flowContext: { ...mockFlowContextValue, setSendInfo } as any,
+          walletContext: walletWithAssets(
+            [{ assetId: pending.assetId, amount: 5000n }],
+            [[pending.assetId, 'AAA', 2]],
+            { svcWallet: pendingAssetWallet() },
+          ),
+        })}
+      </SwapsContext.Provider>,
+    )
+    const check = await screen.findByText('Check asset payment')
+    await waitFor(() => expect(check.closest('button')).toBeEnabled())
+    const address = document.querySelector<HTMLInputElement>('input[name="send-address"]')!
+    const amount = document.querySelector<HTMLInputElement>('input[name="send-amount"]')!
+    expect(address).toBeDisabled()
+    expect(amount).toHaveAttribute('readonly')
+    expect(screen.getByRole('button', { name: 'Contacts' })).toBeDisabled()
+    expect(screen.getByTestId('asset-selector')).toBeDisabled()
+    expect(screen.queryByTestId('input-amount-max')).not.toBeInTheDocument()
+    const calls = setSendInfo.mock.calls.length
+    fireEvent.change(address, { target: { value: 'changed-recipient' } })
+    fireEvent.change(amount, { target: { value: '99' } })
+    fireEvent.click(screen.getAllByText(/available$/).find((node) => !node.closest('[data-testid="asset-selector"]'))!)
+    fireEvent.click(screen.getByRole('button', { name: 'Contacts' }))
+    fireEvent.click(screen.getByTestId('asset-selector'))
+    expect(address).toHaveValue(pending.arkAddress)
+    expect(amount).toHaveValue(10)
+    expect(setSendInfo).toHaveBeenCalledTimes(calls)
+    expect(check.closest('button')).toBeEnabled()
+    localStorage.clear()
   })
 
   it.each(['absent', 'unreadable'] as const)(

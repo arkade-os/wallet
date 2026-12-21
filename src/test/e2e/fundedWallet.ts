@@ -21,5 +21,8 @@ export async function faucetOffchain(address: string, amount: number): Promise<v
       process.env.ARKD_PASSWORD ?? 'secret',
     ],
     { timeout: 90_000 },
-  )
+  ).catch((error: NodeJS.ErrnoException) => {
+    // execFile includes the password-bearing command line in its error.
+    throw new Error(`Regtest funding failed (exit ${error.code ?? 'unknown'})`)
+  })
 }

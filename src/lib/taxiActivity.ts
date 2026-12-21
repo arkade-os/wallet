@@ -63,6 +63,8 @@ export const useTaxiActivity = (network: string): TaxiActivity[] => {
   return useMemo(() => readTaxiActivity(network), [version, network])
 }
 
+export const expectSenderRelease = activityStore.expectSenderRelease
+export const confirmSenderReleases = activityStore.confirmSenderReleases
 export const recordTaxiRelease = activityStore.recordRelease
 export const isTaxiReleased = activityStore.isReleased
 

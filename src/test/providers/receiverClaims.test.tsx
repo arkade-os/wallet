@@ -39,6 +39,8 @@ const activity = vi.hoisted(() => {
     watch: vi.fn<(network: string) => () => void>(() => stop),
     poll: vi.fn<(network: string) => Promise<void>>(async () => {}),
     release: vi.fn(),
+    expected: vi.fn(),
+    confirm: vi.fn(),
   }
 })
 const collecting = vi.hoisted(() => ({ coins: [] as unknown[], journal: [] as unknown[], collectHeld: vi.fn() }))
@@ -87,6 +89,8 @@ vi.mock('../../lib/taxiActivity', () => ({
   useTaxiActivity: () => activity.records,
   recordTaxiActivity: () => {},
   recordTaxiRelease: activity.release,
+  expectSenderRelease: activity.expected,
+  confirmSenderReleases: activity.confirm,
   isTaxiReleased: () => false,
   refreshTaxiActivity: async () => {},
 }))
@@ -305,7 +309,7 @@ describe('Taxi activity', () => {
     expect(activity.stop).toHaveBeenCalledTimes(1)
   })
 
-  it('auto-collects a free held entry for this wallet and records its release', async () => {
+  it('auto-collects a free sender return and waits for wallet evidence before recording it', async () => {
     rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
     const previous = JSON.stringify({ [claimKey(TAXI, 'other-wallet')]: 1 })
     localStorage.setItem('taxiCollectKept', previous)
@@ -318,25 +322,27 @@ describe('Taxi activity', () => {
       updatedAt: 2,
     })
     collecting.coins = [heldCoinFixture('33', 1_000)]
-    collecting.collectHeld.mockResolvedValue('ee'.repeat(32))
+    collecting.collectHeld.mockImplementationOnce(async ({ beforeSubmit }) => {
+      beforeSubmit('ee'.repeat(32))
+      return 'ee'.repeat(32)
+    })
     feed.held = [entry, released, { ...entry, transferId: 't8', ownerKey: '08'.repeat(32) }]
     setLocks()
 
-    renderClaims({ svcWallet: asSender })
+    const view = renderClaims({ svcWallet: asSender })
     await waitFor(() =>
-      expect(activity.release).toHaveBeenCalledWith(
+      expect(activity.expected).toHaveBeenCalledWith(
         mockOperatorContextValue.operatorInfo.network,
         TAXI,
         entry,
         'ee'.repeat(32),
       ),
     )
-    expect(activity.release).toHaveBeenCalledWith(
-      mockOperatorContextValue.operatorInfo.network,
-      TAXI,
-      released,
-      releasedTxid,
-    )
+    expect(activity.release).not.toHaveBeenCalled()
+    const payout = { txid: 'ee'.repeat(32), vout: 1 }
+    activity.records = [sentThrough(TAXI, 't9', { expectedReleaseTxid: payout.txid })]
+    view.rerenderWith({ vtxos: { spendable: [payout], spent: [] } })
+    expect(activity.confirm).toHaveBeenCalledWith(mockOperatorContextValue.operatorInfo.network, [payout])
     expect(collecting.collectHeld).toHaveBeenCalledOnce()
     expect(collecting.collectHeld).toHaveBeenCalledWith(expect.objectContaining({ held: entry }))
     expect(localStorage.getItem('taxiCollectKept')).toBe(previous)

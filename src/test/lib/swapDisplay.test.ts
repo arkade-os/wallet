@@ -372,7 +372,7 @@ describe('native negotiated carrier facts', () => {
       },
     })
     expect(rows.carrierLoan?.value).toBe('Borrowed 331 sats')
-    expect(rows).not.toHaveProperty('carrierPurchased')
+    expect(rows).not.toHaveProperty('carrierPurchase')
     expect(rows).not.toHaveProperty('carrierDelivery')
   })
   it('shows the physical carrier purchase and negotiated fee separately', () => {

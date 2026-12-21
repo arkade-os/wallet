@@ -481,7 +481,8 @@ export default function WalletSwap() {
     netText && toAsset
       ? { ...firmReview, balanceChange: `${(net ?? 0n) > 0n ? '+' : ''}${netText} ${toAsset.ticker}` }
       : firmReview
-  const assertVerifiableChange = (firm: Quote) => {
+  const assertVerifiableChange = (firm: Quote, expectedGive?: bigint) => {
+    if (expectedGive !== undefined && firm.give.amount !== expectedGive) throw new Error(t('swap.quoteUnavailable'))
     if (toAsset && netBtcChange(fromAsset, toAsset, firm) === null) throw new Error(t('swap.quoteUnavailable'))
   }
 
@@ -667,7 +668,7 @@ export default function WalletSwap() {
     let firm: { quote: Quote; plan: OfferPlan } | { error: string }
     try {
       const quoted = await quoteExchange(plan)
-      assertVerifiableChange(quoted)
+      assertVerifiableChange(quoted, plan.deposit.atomic)
       firm = { quote: quoted, plan }
     } catch (error) {
       firm = { error: extractError(error) }
@@ -758,18 +759,24 @@ export default function WalletSwap() {
       return
     }
 
-    // Never fund below the amount the review shows: show the new firm terms instead.
-    const shown = selected?.plan ? selected.quote.take.amount : plan.receive.atomic
+    // Never fund below the terms the review shows: show the new firm terms instead.
+    const shownQuote = selected?.plan ? selected.quote : undefined
+    const shownTake = shownQuote?.take.amount ?? plan.receive.atomic
+    const shownNet = shownQuote && toAsset ? netBtcChange(fromAsset, toAsset, shownQuote) : undefined
     setConfirmError('')
     submitting.current = true
     setConfirming(true)
     let accepting = false
     try {
       const firm = await quoteExchange(plan)
-      assertVerifiableChange(firm)
+      assertVerifiableChange(firm, plan.deposit.atomic)
       // Kept before funding: a retry must accept this quote, not ask for its terms again.
       setFirmQuotes((current) => ({ ...current, [inputKey]: { quote: firm, plan } }))
-      if (firm.take.amount < shown) {
+      const firmNet = toAsset ? netBtcChange(fromAsset, toAsset, firm) : undefined
+      if (
+        firm.take.amount < shownTake ||
+        (typeof shownNet === 'bigint' && (typeof firmNet !== 'bigint' || firmNet < shownNet))
+      ) {
         setConfirmError(t('swap.quoteTermsUpdated'))
         return
       }
