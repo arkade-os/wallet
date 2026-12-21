@@ -1898,7 +1898,9 @@ export default function SendForm() {
           <Text bold>Confirm payment</Text>
           {approval && 'refreshed' in approval.terms && approval.terms.refreshed ? (
             <Text color='neutral-500' small wrap>
-              The last price expired before you confirmed it, so this is a new one.
+              {approval.terms.deliveryChanged
+                ? 'The price expired and the delivery method changed. Check the new total before paying.'
+                : 'The price expired. Check the new total before paying.'}
             </Text>
           ) : null}
           <Text

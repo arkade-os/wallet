@@ -2057,7 +2057,13 @@ describe('Send screen', () => {
       })
       vi.mocked(payAssetRequest).mockImplementation(async (request, deps) => {
         await quoteReady
-        await deps.ui.confirmPayment({ assetId: request.assetId, assetAmount: request.amount, payAmountSats: 2000n })
+        await deps.ui.confirmPayment({
+          assetId: request.assetId,
+          assetAmount: request.amount,
+          payAmountSats: 2000n,
+          refreshed: true,
+          deliveryChanged: true,
+        })
         throw new PaymentDeclined()
       })
       const balances = [
@@ -2119,7 +2125,10 @@ describe('Send screen', () => {
       })
       if (rail === 'direct')
         expect(await screen.findByTestId('taxi-confirm-costs')).toHaveTextContent('Send 10 AAA. Fee: 2 AAA.')
-      else expect(await screen.findByText(/sats to send/)).toHaveTextContent('Pay 2,000 sats to send 10 AAA')
+      else {
+        expect(await screen.findByText(/sats to send/)).toHaveTextContent('Pay 2,000 sats to send 10 AAA')
+        expect(screen.getByText(/delivery method changed/)).toBeInTheDocument()
+      }
       fireEvent.click(screen.getByText('Cancel'))
       await waitFor(() => expect(screen.queryByText('Confirm payment')).not.toBeInTheDocument())
     })
