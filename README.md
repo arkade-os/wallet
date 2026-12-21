@@ -136,11 +136,8 @@ The installed archive includes these sources in `dist/wallet/index.js.map`.
 three unpublished Taxi libraries; the SDK and swap come from npm at exact versions.
 Workspace overrides and the lockfile bind the Taxi packages to these archives, and
 the client and covenant use Wallet's SDK through scoped overrides. Run `pnpm verify:artifacts` before installation and
-`pnpm verify:artifacts --installed` afterward; verification authenticates installed
-package bytes before importing their code.
-
-`node scripts/carrier-artifacts/pack.mjs --bundle <bundle-directory>` validates
-and copies the manifest-listed archives without rebuilding them.
+`pnpm verify:artifacts --installed` afterward; verification compares installed
+package bytes with the archives without executing them.
 
 ## Development
 
@@ -230,8 +227,9 @@ node --experimental-eventsource scripts/taxi-native-ci.mjs "Mobile Chrome"
 
 The [regtest fixture](regtest/README.md) starts an isolated Taxi, funded solver,
 price feed and relay. Wallet verifies the signed market card, temporarily installs
-the local registries, then runs eight browser cases, the same-quote funding
-recovery proof and a final reclaim case that advances the isolated clock.
+the local registries and runs eight browser cases. Regtest simulates a lost
+funding response and reopens the swap database using the wallet’s installed SDK.
+The final browser case asks regtest to advance the isolated clock for reclaim.
 Each browser job rejects skipped, failed or flaky cases and restores the registries.
 
 Append `--manual` locally to keep the app, solver and isolated stack running after

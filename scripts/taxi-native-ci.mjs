@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,11 +12,6 @@ export const refs = Object.freeze({
   taxi: 'e9d7be237b6eddb2c4c3fbd0a9ed5ddf654b0602',
 })
 const projects = ['Mobile Chrome', 'Google Chrome']
-const registryPaths = [
-  'public/solver-registry/wallet-native.card.json',
-  'public/solver-registry/regtest.json',
-  'public/asset-registry/regtest.json',
-]
 const execute = promisify(execFile)
 
 export function assertNativeReport(report, expected) {
@@ -42,7 +37,6 @@ export async function runNativeProject({
   taxiRoot = process.env.TAXI_NATIVE_TAXI_ROOT ?? '.local-tests/native-taxi',
   git = async (args) => (await execute('git', args, { windowsHide: true, maxBuffer: 32 * 1024 * 1024 })).stdout.trim(),
   loadRfq = () => import(new URL('../regtest/lib/taxi-rfq.mjs', import.meta.url).href),
-  writeRegistry = writeNativeRegistry,
 } = {}) {
   const root = resolve(walletRoot)
   const solver = resolve(root, solverRoot)
@@ -56,14 +50,7 @@ export async function runNativeProject({
     gitlink,
     'Wrong regtest source checkpoint',
   )
-  const prepare = async ({ env, rawCard, discoveryPubkey, solverAddress, onCleanup }) => {
-    for (const path of registryPaths) {
-      const file = resolve(root, path)
-      const original = await readFile(file).catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)))
-      onCleanup(() => (original === null ? rm(file, { force: true }) : writeFile(file, original)))
-    }
-    await writeRegistry({ env, rawCard, discoveryPubkey, solverAddress, commit: refs.solver })
-  }
+  const prepare = (context) => writeNativeRegistry({ ...context, root, commit: refs.solver })
 
   async function manualSession({ env, namespace, onCleanup, redact }) {
     let webOutput = ''
@@ -117,20 +104,22 @@ export async function runNativeProject({
   }
 
   const run = async (context) => {
-    const { env, runCommand, root: runRoot } = context
+    const { runCommand, proveFunding } = context
     assert.equal(typeof runCommand, 'function', 'Native RFQ runCommand is unavailable')
     await runCommand('wallet-git-info', 'pnpm', ['git-info'])
     await runCommand('wallet-worker', 'pnpm', ['build:worker'])
     await browser(runCommand, 'playwright', 'playwright.taxi-regtest.config.ts', 'native-results.json', 8)
-    await runCommand(
-      'native-funding-proof',
-      process.execPath,
-      ['--experimental-eventsource', 'scripts/taxi-native-funding.mjs'],
-      {
-        timeout: 480_000,
-        env: { ...env, NODE_EXTRA_CA_CERTS: resolve(runRoot, 'cert.pem'), NODE_TLS_REJECT_UNAUTHORIZED: '1' },
-      },
-    )
+    await runCommand('verify-archives', process.execPath, ['scripts/carrier-artifacts/verify.mjs', '--installed'])
+    const { artifacts } = JSON.parse(await readFile(resolve(root, 'vendor/carrier/manifest.json'), 'utf8'))
+    await proveFunding({
+      source: { ...refs, regtest: gitlink, wallet: await git(['-C', root, 'rev-parse', 'HEAD']) },
+      cohort: artifacts.map(({ package: name, version, sha256, source }) => ({
+        package: name,
+        version,
+        sha256,
+        source,
+      })),
+    })
     if (manual) await manualSession(context)
     await browser(
       runCommand,

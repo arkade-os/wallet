@@ -285,26 +285,25 @@ beforeEach(() => {
 
 afterEach(() => vi.clearAllMocks())
 
-function Payer() {
-  const { quoteAssetPayment, acceptAssetPayment } = useContext(SwapsContext)
-  const [state, setState] = useState('pay asset')
-  return (
-    <button
-      onClick={async () => {
-        try {
-          const quote = await quoteAssetPayment(
-            { arkAddress: 'recipient', assetId: ASSET_ID, amount: 500n },
-            { receiveAddress: 'recipient', carrier: { mode: 'purchase' } },
-          )
-          await acceptAssetPayment(quote)
-        } catch (error) {
-          setState((error as Error).message)
-        }
-      }}
-    >
-      {state}
-    </button>
-  )
+function Payer({ check = false }: { check?: boolean }) {
+  const { quoteAssetPayment, acceptAssetPayment, checkAssetPayment } = useContext(SwapsContext)
+  const [state, setState] = useState(check ? 'check' : 'pay asset')
+  const pay = async () => {
+    const quote = await quoteAssetPayment(
+      { arkAddress: 'recipient', assetId: ASSET_ID, amount: 500n },
+      { receiveAddress: 'recipient', carrier: { mode: 'purchase' } },
+    )
+    return acceptAssetPayment(quote)
+  }
+  const submit = async () => {
+    try {
+      const payment = await (check ? checkAssetPayment() : pay())
+      setState(payment.fundingTxid ?? 'pending')
+    } catch (error) {
+      setState((error as Error).message)
+    }
+  }
+  return <button onClick={submit}>{state}</button>
 }
 
 function Trade() {
@@ -358,24 +357,6 @@ async function rejectAssetPayment(quoteId: string, error: Error) {
   fireEvent.click(screen.getByText('pay asset'))
   await screen.findByText(error.message)
   return view
-}
-
-function PaymentCheck() {
-  const { checkAssetPayment } = useContext(SwapsContext)
-  const [state, setState] = useState('check')
-  return (
-    <button
-      onClick={async () => {
-        try {
-          setState((await checkAssetPayment()).fundingTxid!)
-        } catch (error) {
-          setState((error as Error).message)
-        }
-      }}
-    >
-      {state}
-    </button>
-  )
 }
 
 describe('SwapsProvider', () => {
@@ -882,30 +863,8 @@ describe('SwapsProvider', () => {
     })
     mocks.quote.mockResolvedValue(quoted)
     mocks.accept.mockResolvedValue({ ...swap, id: `offer:${quoted.id}` })
-    function AssetPaymentScreen() {
-      const { quoteAssetPayment, acceptAssetPayment } = useContext(SwapsContext)
-      const [state, setState] = useState('ready')
-      return (
-        <button
-          onClick={async () => {
-            try {
-              const quote = await quoteAssetPayment(
-                { arkAddress: 'recipient', assetId: ASSET_ID, amount: 500n },
-                { receiveAddress: 'recipient', carrier: { mode: 'purchase' } },
-              )
-              const accepted = await acceptAssetPayment(quote)
-              setState(accepted.fundingTxid!)
-            } catch (error) {
-              setState((error as Error).message)
-            }
-          }}
-        >
-          {state}
-        </button>
-      )
-    }
-    await renderReady({}, <AssetPaymentScreen />)
-    fireEvent.click(screen.getByText('ready'))
+    await renderReady({}, <Payer />)
+    fireEvent.click(screen.getByText('pay asset'))
     await screen.findByText('funding-txid')
     expect(mocks.quote).toHaveBeenCalledWith({
       give: 'arkade:regtest/slip44:1',
@@ -951,7 +910,7 @@ describe('SwapsProvider', () => {
     const view = await rejectAssetPayment('original', new Error('reply lost'))
     view.unmount()
     mocks.swaps.mockResolvedValue([{ ...swap, id: 'another', fundingTxid: 'wrong' }])
-    const check = await renderReady({}, <PaymentCheck />)
+    const check = await renderReady({}, <Payer check />)
     fireEvent.click(screen.getByText('check'))
     await screen.findByText('Check asset payment: its funding is still unresolved')
     expect(localStorage.length).toBe(1)
@@ -968,7 +927,7 @@ describe('SwapsProvider', () => {
     const payer = await rejectAssetPayment('original', new Error('reply lost'))
     payer.unmount()
     mocks.getSwapRecord.mockResolvedValue(unsentRecord())
-    const check = await renderReady({}, <PaymentCheck />)
+    const check = await renderReady({}, <Payer check />)
     fireEvent.click(screen.getByText('check'))
     await screen.findByText('The payment was not sent. Please try again.')
     expect(mocks.getSwapRecord).toHaveBeenCalledWith('original')
@@ -988,7 +947,7 @@ describe('SwapsProvider', () => {
   it('releases a journal whose swap record was never written', async () => {
     storePendingPayment()
     mocks.getSwapRecord.mockResolvedValue(undefined)
-    await renderReady({}, <PaymentCheck />)
+    await renderReady({}, <Payer check />)
     fireEvent.click(screen.getByText('check'))
     await screen.findByText('The payment was not sent. Please try again.')
     expect(localStorage.length).toBe(0)
@@ -1007,7 +966,7 @@ describe('SwapsProvider', () => {
   ])('retains the journal for %s', async (_name, record) => {
     storePendingPayment()
     mocks.getSwapRecord.mockResolvedValue(record)
-    await renderReady({}, <PaymentCheck />)
+    await renderReady({}, <Payer check />)
     fireEvent.click(screen.getByText('check'))
     await screen.findByText('Check asset payment: its funding is still unresolved')
     expect(localStorage.length).toBe(1)
@@ -1025,7 +984,7 @@ describe('SwapsProvider', () => {
         vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
           throw new Error('storage unavailable')
         })
-      await renderReady({}, <PaymentCheck />)
+      await renderReady({}, <Payer check />)
       fireEvent.click(screen.getByText('check'))
       await screen.findByText('storage unavailable')
       expect(localStorage.length).toBe(1)

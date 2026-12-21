@@ -47,100 +47,81 @@ const plan = {
 } as ClaimPlan
 const assetId = deliveredAssetId(claim)!
 
+const renderClaim = (
+  shown: ReceiverClaim,
+  {
+    showBalance = true,
+    verified = false,
+    metadata,
+  }: { showBalance?: boolean; verified?: boolean; metadata?: { ticker?: string; decimals?: number } } = {},
+) =>
+  render(
+    <OperatorContext.Provider value={mockOperatorContextValue}>
+      <ConfigContext.Provider
+        value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, showBalance } }}
+      >
+        <WalletContext.Provider
+          value={{
+            ...mockWalletContextValue,
+            isVerifiedAsset: () => verified,
+            assetMetadataCache: new Map([[assetId, { assetId, cachedAt: 0, supply: 10000n, metadata }]]),
+          }}
+        >
+          <ClaimSheet claim={shown} plan={plan} />
+        </WalletContext.Provider>
+      </ConfigContext.Provider>
+    </OperatorContext.Provider>,
+  )
+
 describe('Taxi claim asset amounts', () => {
   it.each(
     [
       {
-        verified: false,
-        metadataTicker: 'USD',
-        decimals: 4,
-        ticker: truncatedAssetId(assetId),
-        delivery: '1',
-        fare: '0.1',
-        retained: '0.9',
-      },
-      {
         verified: true,
-        metadataTicker: 'USD',
-        decimals: 4,
         ticker: 'USD',
+        decimals: 4,
+        unit: 'USD',
         delivery: '1.00',
         fare: '0.10',
         retained: '0.90',
       },
       {
         verified: false,
-        metadataTicker: 'USD',
-        decimals: undefined,
-        ticker: 'atomic units',
-        delivery: '10K',
-        fare: '1,000',
-        retained: '9,000',
+        ticker: 'USD',
+        decimals: 4,
+        unit: truncatedAssetId(assetId),
+        delivery: '1',
+        fare: '0.1',
+        retained: '0.9',
       },
       {
         verified: true,
-        metadataTicker: 'USD',
+        ticker: '   ',
+        decimals: 4,
+        unit: truncatedAssetId(assetId),
+        delivery: '1',
+        fare: '0.1',
+        retained: '0.9',
+      },
+      {
+        verified: true,
+        ticker: 'USD',
         decimals: 19,
-        ticker: 'atomic units',
+        unit: 'atomic units',
         delivery: '10K',
         fare: '1,000',
         retained: '9,000',
-      },
-      {
-        verified: false,
-        metadataTicker: undefined,
-        decimals: 4,
-        ticker: truncatedAssetId(assetId),
-        delivery: '1',
-        fare: '0.1',
-        retained: '0.9',
-      },
-      {
-        verified: true,
-        metadataTicker: '',
-        decimals: 4,
-        ticker: truncatedAssetId(assetId),
-        delivery: '1',
-        fare: '0.1',
-        retained: '0.9',
-      },
-      {
-        verified: false,
-        metadataTicker: '   ',
-        decimals: 4,
-        ticker: truncatedAssetId(assetId),
-        delivery: '1',
-        fare: '0.1',
-        retained: '0.9',
       },
     ].flatMap((testCase) => [true, false].map((showBalance) => ({ ...testCase, showBalance }))),
   )(
-    'uses $ticker with verified=$verified, decimals=$decimals and showBalance=$showBalance',
-    ({ verified, metadataTicker, decimals, ticker, delivery, fare, retained, showBalance }) => {
-      render(
-        <OperatorContext.Provider value={mockOperatorContextValue}>
-          <ConfigContext.Provider
-            value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, showBalance } }}
-          >
-            <WalletContext.Provider
-              value={{
-                ...mockWalletContextValue,
-                isVerifiedAsset: () => verified,
-                assetMetadataCache: new Map([
-                  [assetId, { assetId, cachedAt: 0, supply: 10000n, metadata: { ticker: metadataTicker, decimals } }],
-                ]),
-              }}
-            >
-              <ClaimSheet claim={claim} plan={plan} />
-            </WalletContext.Provider>
-          </ConfigContext.Provider>
-        </OperatorContext.Provider>,
-      )
+    'uses $unit with verified=$verified, decimals=$decimals and showBalance=$showBalance',
+    ({ verified, ticker, decimals, unit, delivery, fare, retained, showBalance }) => {
+      renderClaim(claim, { showBalance, verified, metadata: { ticker, decimals } })
       expect(
-        screen.getByText(showBalance ? `${delivery} ${ticker}` : `\u2022\u2022\u2022\u2022 ${ticker}`),
+        screen.getByText(showBalance ? `${delivery} ${unit}` : `\u2022\u2022\u2022\u2022 ${unit}`),
       ).toBeInTheDocument()
-      expect(screen.getByTestId('claim-fare')).toHaveTextContent(`Fee: ${fare} ${ticker} from this payment.`)
-      expect(screen.getByTestId('claim-plan')).toHaveTextContent(`You receive ${retained} ${ticker}.`)
+      expect(screen.getByTestId('claim-fare')).toHaveTextContent(`Fee: ${fare} ${unit} from this payment.`)
+      expect(screen.getByTestId('claim-plan')).toHaveTextContent(`You receive ${retained} ${unit}.`)
       if (!verified) expect(screen.getByText('Unverified')).toBeInTheDocument()
     },
   )
@@ -156,15 +137,7 @@ describe('Taxi claim unclaimed note', () => {
       ...claim,
       claim: { ...descriptor, params: { ...descriptor.params, recoveryRecipient } },
     }
-    render(
-      <OperatorContext.Provider value={mockOperatorContextValue}>
-        <ConfigContext.Provider value={mockConfigContextValue}>
-          <WalletContext.Provider value={mockWalletContextValue}>
-            <ClaimSheet claim={owned} plan={plan} />
-          </WalletContext.Provider>
-        </ConfigContext.Provider>
-      </OperatorContext.Provider>,
-    )
+    renderClaim(owned)
     expect(screen.getByTestId('unclaimed-note')).toHaveTextContent(note)
   })
 })

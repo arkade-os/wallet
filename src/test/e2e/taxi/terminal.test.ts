@@ -1,10 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { ArkAddress, RestIndexerProvider } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
-import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
-import { parseEnv, promisify } from 'node:util'
 import {
   actor,
   walletContexts,
@@ -29,21 +25,6 @@ import { durableHolds, journal, type Outpoint } from './reservationEvidence'
 test('A finalized competing reclaim releases only the provably unspent held receiver input', async ({
   browser,
 }, info) => {
-  const infrastructureFile = process.env.TAXI_REGTEST_ENV_FILE!
-  const infrastructure = parseEnv(await readFile(infrastructureFile, 'utf8'))
-  const namespace = infrastructure.REGTEST_PROJECT
-  if (!namespace) throw new Error('Native namespace is required')
-  expect(namespace).toMatch(/^taxi-native-[0-9a-f]{8}$/)
-  expect(infrastructure.REGTEST_CONTAINER_PREFIX).toBe(`${namespace}-`)
-  expect(dirname(infrastructureFile)).toBe(resolve('.local-tests', namespace))
-  expect(taxiUrl).toBe(`http://127.0.0.1:${infrastructure.TAXI_HTTP_PORT}`)
-  expect(process.env.TAXI_REGTEST_ARKD_URL).toBe(`http://127.0.0.1:${infrastructure.ARKD_PORT}`)
-  const runner = resolve('regtest/regtest.mjs')
-  const invoke = (...args: string[]) =>
-    promisify(execFile)(process.execPath, [runner, ...args, '--env', infrastructureFile], {
-      timeout: 60_000,
-      env: { ...process.env, ...infrastructure },
-    })
   const contexts = await walletContexts(browser, 3)
   const policy = await admin<Policy>('policy')
   try {
@@ -85,8 +66,8 @@ test('A finalized competing reclaim releases only the provably unspent held rece
       await admin<{ advances: { id: string; recoveryLocktime: { kind: string; value: string } }[] }>('advances')
     ).advances.find((row) => row.id === transfer.id)!
     expect(row.recoveryLocktime.kind).toBe('time')
-    await invoke('rpc', 'setmocktime', String(BigInt(row.recoveryLocktime.value) + 1n))
-    await invoke('mine', '11')
+    const { advanceTaxiClock } = await import('../../../../regtest/lib/taxi-rfq-ownership.mjs')
+    await advanceTaxiClock(row.recoveryLocktime.value)
     await expect.poll(async () => (await status(transfer.id)).state, { timeout: 120_000 }).toBe('recovered')
     const spentClaim = (await indexer.getVtxos({ outpoints: [claimPoint] })).vtxos
     expect(spentClaim).toMatchObject([{ ...claimPoint, isSpent: true }])

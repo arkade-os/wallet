@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
 import { endpoint, requiredValue } from './taxi-native-env.mjs'
 import { stableStringify, validateCard, validateIndex, marketNetworkErrors } from '@arkade-os/solver-discovery'
 import { schnorr } from '@noble/curves/secp256k1.js'
@@ -52,7 +52,7 @@ export function nativeRegistry(rawCard, { assetId, discoveryPubkey, feedUrl, rel
   return index
 }
 
-export async function writeNativeRegistry({ env, rawCard, discoveryPubkey, solverAddress, commit }) {
+export async function writeNativeRegistry({ env, rawCard, discoveryPubkey, root, commit, onCleanup }) {
   const assetId = requiredValue(env, 'TAXI_NATIVE_RFQ_ASSET_ID')
   const index = nativeRegistry(rawCard, {
     assetId,
@@ -61,18 +61,14 @@ export async function writeNativeRegistry({ env, rawCard, discoveryPubkey, solve
     feedUrl: endpoint(env, 'TAXI_NATIVE_PRICE_FEED_URL'),
     relayUrl: endpoint(env, 'TAXI_NATIVE_ADVERTISED_RELAY_URL', ['wss:']),
   })
-  const fixture = {
-    TAXI_NATIVE_RFQ_ASSET_ID: assetId,
-    TAXI_NATIVE_RFQ_SOLVER_ADDRESS: solverAddress,
-    TAXI_NATIVE_RFQ_ATOMIC_UNITS: requiredValue(env, 'TAXI_NATIVE_RFQ_ATOMIC_UNITS'),
-    TAXI_NATIVE_RFQ_FARE_SATS: requiredValue(env, 'TAXI_NATIVE_RFQ_FARE_SATS'),
-  }
-  for (const [file, contents] of [
+  for (const [path, contents] of [
     ['public/solver-registry/wallet-native.card.json', rawCard],
     ['public/solver-registry/regtest.json', JSON.stringify(index)],
     ['public/asset-registry/regtest.json', JSON.stringify([assetId])],
-    [requiredValue(env, 'TAXI_NATIVE_REGTEST_FIXTURE_FILE'), JSON.stringify(fixture)],
   ]) {
+    const file = resolve(root, path)
+    const original = await readFile(file).catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)))
+    onCleanup(() => (original === null ? rm(file, { force: true }) : writeFile(file, original)))
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, contents)
   }

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
-import { it as test, vi } from 'vitest'
-import { createSwapClient } from '@arkade-os/swap'
+import { it as test } from 'vitest'
 import { stableStringify, validateCard } from '@arkade-os/solver-discovery'
 import { schnorr } from '@noble/curves/secp256k1.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hex } from '@scure/base'
-import { nativeRegistry } from './taxi-native-registry.mjs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { nativeRegistry, writeNativeRegistry } from './taxi-native-registry.mjs'
 import { endpoint, sanitizedError } from './taxi-native-env.mjs'
-import { fundingFailure, nativeFundingDiscovery } from './taxi-native-funding.mjs'
 
 const key = new Uint8Array(32).fill(3)
 const assetId = 'ab'.repeat(34)
@@ -49,81 +50,6 @@ function signedCard(update = {}) {
     ) + '\n'
   )
 }
-
-test('prepares the real public discovery snapshot before funding, without registry or wallet effects', async () => {
-  const card = JSON.parse(signedCard())
-  const fetchImpl = vi.fn(() => {
-    throw new Error('Unexpected registry fetch')
-  })
-  const send = vi.fn(() => {
-    throw new Error('Unexpected wallet spend')
-  })
-  const reader = vi.fn(() => {
-    throw new Error('Unexpected chain read')
-  })
-  const broadcaster = vi.fn(() => {
-    throw new Error('Unexpected chain submission')
-  })
-  const wallet = {
-    getOperatorInfo: async () => ({ network: 'regtest', signerPubkey: options.discoveryPubkey, deprecatedSigners: [] }),
-    send,
-    getOutputIndexer: reader,
-    getSubmitProvider: broadcaster,
-  }
-  const unavailable = createSwapClient({
-    wallet,
-    fetchImpl,
-    discovery: {
-      registryUrl: null,
-      localCards: [{ card, network: 'regtest' }],
-      network: 'regtest',
-      transportCards: null,
-    },
-  })
-  await assert.rejects(unavailable.markets(), (error) => error.name === 'DiscoverySnapshotUnavailable')
-  await unavailable[Symbol.asyncDispose]()
-  const discovery = await nativeFundingDiscovery(card, assetId, options.feedUrl, fetchImpl)
-  const client = createSwapClient({ wallet, fetchImpl, discovery })
-  try {
-    const markets = await client.markets()
-    assert.equal(markets.length, 1)
-    assert.equal(markets[0].backend, 'rfq')
-    assert.equal(markets[0].solver, 'wallet-native')
-    const resolution = await client.resolve({
-      give: 'arkade:regtest/slip44:1',
-      take: `arkade:regtest/asset:${assetId}`,
-      amount: 3000n,
-      amountOn: 'give',
-    })
-    assert.equal(resolution.eligible, 1)
-    assert.equal(resolution.market.backend, 'rfq')
-    assert.deepEqual(discovery.snapshot[0].transports, card.transports)
-    assert.equal(discovery.snapshot[0].discovery_pubkey, card.discovery_pubkey)
-    assert.equal(resolution.snapshot.source, 'injected')
-    for (const effect of [fetchImpl, send, reader, broadcaster]) assert.equal(effect.mock.calls.length, 0)
-  } finally {
-    await client[Symbol.asyncDispose]()
-  }
-})
-
-test('refuses invalid, wrong-asset and wrong-feed funding snapshots before any provider effects', async () => {
-  const fetchImpl = vi.fn(() => {
-    throw new Error('Unexpected registry fetch')
-  })
-  await assert.rejects(
-    nativeFundingDiscovery(JSON.parse(signedCard({ version: 99 })), assetId, options.feedUrl, fetchImpl),
-    /discovery failed/,
-  )
-  await assert.rejects(
-    nativeFundingDiscovery(JSON.parse(signedCard()), 'cd'.repeat(34), options.feedUrl, fetchImpl),
-    /does not serve/,
-  )
-  await assert.rejects(
-    nativeFundingDiscovery(JSON.parse(signedCard()), assetId, 'http://127.0.0.1:19999/price', fetchImpl),
-    /does not serve/,
-  )
-  assert.equal(fetchImpl.mock.calls.length, 0)
-})
 
 test('preserves the original signed card and enriches every flat market with authentic rendezvous', () => {
   const raw = signedCard()
@@ -192,21 +118,37 @@ test('requires credential-free advertised wss endpoints and redacts private fail
   )
 })
 
-test('reports only bounded public ownership fields, never failure prose or arbitrary properties', () => {
-  const error = Object.assign(new Error('password=PRIVATE'), {
-    fundingProofScope: {
-      service: 'arkd',
-      expectedProject: 'taxi-native-a1b2c3d4',
-      observedProject: 'other',
-      expectedHostPort: '32101',
-      bindings: Array.from({ length: 20 }, () => ({ HostIp: '0.0.0.0', HostPort: '32101', privateKey: 'PRIVATE' })),
-      mnemonic: 'PRIVATE',
-    },
-  })
-  const summary = fundingFailure(error)
-  assert.equal(summary.scope.bindings.length, 8)
-  assert.equal(summary.scope.bindings[0].HostIp, '0.0.0.0')
-  assert(!JSON.stringify(summary).includes('PRIVATE'))
-  assert(!JSON.stringify(summary).includes('password'))
-  assert.equal(fundingFailure(undefined).error, 'Error')
+test('restores existing registries and removes temporary ones even after partial setup', async () => {
+  for (const fail of [false, true]) {
+    const root = await mkdtemp(join(tmpdir(), 'wallet-registry-'))
+    const hooks = []
+    const dir = join(root, 'public/solver-registry')
+    const card = join(dir, 'wallet-native.card.json')
+    const index = join(dir, 'regtest.json')
+    try {
+      await mkdir(dir, { recursive: true })
+      await writeFile(index, 'original')
+      if (fail) await writeFile(join(root, 'public/asset-registry'), 'block writes')
+      const setup = writeNativeRegistry({
+        root,
+        rawCard: signedCard(),
+        discoveryPubkey: options.discoveryPubkey,
+        commit: options.commit,
+        env: {
+          TAXI_NATIVE_RFQ_ASSET_ID: assetId,
+          TAXI_NATIVE_PRICE_FEED_URL: options.feedUrl,
+          TAXI_NATIVE_ADVERTISED_RELAY_URL: options.relayUrl,
+        },
+        onCleanup: (hook) => hooks.push(hook),
+      })
+      if (fail) await assert.rejects(setup)
+      else await setup
+      assert.equal(JSON.parse(await readFile(index, 'utf8')).commit, options.commit)
+      for (const hook of hooks.reverse()) await hook()
+      assert.equal(await readFile(index, 'utf8'), 'original')
+      await assert.rejects(readFile(card), { code: 'ENOENT' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
 })

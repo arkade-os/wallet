@@ -904,6 +904,17 @@ describe('verified Taxi history', () => {
     updatedAt: 1700000001,
   } satisfies TaxiActivity
 
+  const send = (over: Partial<TaxiActivity> = {}) =>
+    ({
+      ...delivery,
+      transferId: 'payment',
+      role: 'sender',
+      state: 'locked',
+      claimTxid: undefined,
+      lockupTxid: 'lockup',
+      ...over,
+    }) satisfies TaxiActivity
+
   it('shows verified own claim gains as received and preserves unrelated sends', () => {
     const gain = arkTx('claim', {
       type: TxType.TxSent,
@@ -925,14 +936,7 @@ describe('verified Taxi history', () => {
   })
 
   it('shows a free Taxi send as a send, not a burn', () => {
-    const payment = {
-      ...delivery,
-      transferId: 'payment',
-      role: 'sender',
-      state: 'locked',
-      claimTxid: undefined,
-      lockupTxid: 'lockup',
-    } satisfies TaxiActivity
+    const payment = send()
     const lockup = arkTx('lockup', {
       type: TxType.TxSent,
       amount: 0,
@@ -946,17 +950,9 @@ describe('verified Taxi history', () => {
     expect(isBurn(unseen)).toBe(false)
   })
 
-  it('folds the release that pays a held send back into the send, never a row of its own', () => {
+  it('folds a held send’s release into the send and drops only that transaction’s rows', () => {
     const release = 'ee'.repeat(32)
-    const payment = {
-      ...delivery,
-      transferId: 'payment',
-      role: 'sender',
-      state: 'recovered',
-      claimTxid: undefined,
-      lockupTxid: 'lockup',
-      releaseTxid: release,
-    } satisfies TaxiActivity
+    const payment = send({ state: 'recovered', releaseTxid: release })
     const lockup = arkTx('lockup', {
       type: TxType.TxSent,
       amount: 0,
@@ -976,19 +972,6 @@ describe('verified Taxi history', () => {
     expect(activitiesToTxs([activity(release, [payout])], { ...empty, taxi: [payment] })).toEqual([
       expect.objectContaining({ type: 'sent', taxi: payment, redeemTxid: '' }),
     ])
-  })
-
-  it('drops only the rows of the transaction a record names as its release', () => {
-    const release = 'cc'.repeat(32)
-    const payment = {
-      ...delivery,
-      transferId: 'payment',
-      role: 'sender',
-      state: 'recovered',
-      claimTxid: undefined,
-      lockupTxid: 'lockup',
-      releaseTxid: release,
-    } satisfies TaxiActivity
     const batch = { ...arkTx('', { amount: 5000 }), key: { arkTxid: '', boardingTxid: '', commitmentTxid: release } }
     expect(activitiesToTxs([activity('batch', [batch])], { ...empty, taxi: [payment] })).toContainEqual(
       expect.objectContaining({ roundTxid: release, amount: 5000 }),

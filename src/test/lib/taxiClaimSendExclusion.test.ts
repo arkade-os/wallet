@@ -122,6 +122,11 @@ async function fundedWallet(intentRepository = new InMemoryBatchRegistrationRepo
   return { wallet, coins, submits, to }
 }
 
+const nextSubmit = async (submits: { inputs: string[]; finish: () => void }[]) => {
+  await vi.waitFor(() => expect(submits).toHaveLength(1), LOADED)
+  return submits[0]
+}
+
 const offer = {
   taxi: { url: 'https://taxi.test' },
   claim: { transferId: 'delivery', claim: { outpoint: { txid: 'dd'.repeat(32), vout: 0 } } },
@@ -134,22 +139,16 @@ describe('a Taxi recycle claim and an ordinary send never select the same coin',
   beforeEach(() => localStorage.clear())
 
   it('keeps a send off the coin a claim holds', async () => {
-    const control = await fundedWallet()
-    const unheld = sendOffChain(control.wallet, 2_000, control.to)
-    await vi.waitFor(() => expect(control.submits).toHaveLength(1), LOADED)
-    const [picked] = control.submits[0].inputs
-    control.submits[0].finish()
-    await unheld
-    await control.wallet.dispose()
-
     const { wallet, coins, submits, to } = await fundedWallet()
-    await claim(wallet, coins.find((coin) => key(coin) === picked)!)
+    const held = coins[0]
+    const picked = key(held)
+    await claim(wallet, held)
     await expect(sendOffChain(wallet, 25_000, to)).rejects.toThrow()
     expect(submits).toHaveLength(0)
     const sending = sendOffChain(wallet, 2_000, to)
-    await vi.waitFor(() => expect(submits).toHaveLength(1), LOADED)
-    expect(submits[0].inputs).not.toContain(picked)
-    submits[0].finish()
+    const submitted = await nextSubmit(submits)
+    expect(submitted.inputs).not.toContain(picked)
+    submitted.finish()
     await sending
     await wallet.dispose()
   })
@@ -157,10 +156,10 @@ describe('a Taxi recycle claim and an ordinary send never select the same coin',
   it('refuses a claim on the coin a send is submitting, and leaves no hold behind', async () => {
     const { wallet, coins, submits, to } = await fundedWallet()
     const sending = sendOffChain(wallet, 2_000, to)
-    await vi.waitFor(() => expect(submits).toHaveLength(1), LOADED)
-    const coin = coins.find((candidate) => key(candidate) === submits[0].inputs[0])!
+    const submitted = await nextSubmit(submits)
+    const coin = coins.find((candidate) => key(candidate) === submitted.inputs[0])!
     await expect(claim(wallet, coin)).rejects.toMatchObject({ name: 'VtxoReservedError', holder: 'in-flight' })
-    submits[0].finish()
+    submitted.finish()
     await sending
     await reconcileTaxiInputReservations(asReservationWallet(wallet), 'regtest', SERVER)
     expect(localStorage.length).toBe(0)

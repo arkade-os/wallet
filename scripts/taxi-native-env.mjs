@@ -2,13 +2,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 
-export const fixtureKeys = [
-  'TAXI_NATIVE_RFQ_ASSET_ID',
-  'TAXI_NATIVE_RFQ_SOLVER_ADDRESS',
-  'TAXI_NATIVE_RFQ_ATOMIC_UNITS',
-  'TAXI_NATIVE_RFQ_FARE_SATS',
-]
-
 /** @param {NodeJS.ProcessEnv} env @param {string} name */
 export function requiredValue(env, name) {
   const value = env[name]?.trim()
@@ -25,19 +18,10 @@ export function endpoint(env, name, protocols = ['http:', 'https:']) {
   return url.href.replace(/\/$/, '')
 }
 
-export function loadNativeEnv({ required = false, fixture = true } = {}) {
+export function loadNativeEnv({ required = false } = {}) {
   const path = resolve(process.env.TAXI_NATIVE_REGTEST_ENV_FILE ?? '.env.test.local')
   if (required && !existsSync(path)) throw new Error('Provide a private TAXI_NATIVE_REGTEST_ENV_FILE')
-  const env = { ...(existsSync(path) ? parseEnv(readFileSync(path, 'utf8')) : {}), ...process.env }
-  const fixturePath = env.TAXI_NATIVE_REGTEST_FIXTURE_FILE
-  if (fixture && fixturePath && existsSync(fixturePath)) {
-    const values = JSON.parse(readFileSync(fixturePath, 'utf8'))
-    for (const key of fixtureKeys) {
-      if (typeof values[key] !== 'string') throw new Error(`Native fixture is missing ${key}`)
-      env[key] = values[key]
-    }
-  } else if (required && fixture) throw new Error('Run taxi-native-ci.mjs to create the native fixture first')
-  return env
+  return { ...(existsSync(path) ? parseEnv(readFileSync(path, 'utf8')) : {}), ...process.env }
 }
 
 /** @param {unknown} error @param {NodeJS.ProcessEnv} env */

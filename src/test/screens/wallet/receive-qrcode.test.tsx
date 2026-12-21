@@ -243,6 +243,22 @@ const recvWrites = (setRecvInfo: ReturnType<typeof vi.fn>) =>
     typeof update === 'function' ? update(tapFixture().flow!.recvInfo) : update,
   )
 
+const listeningWallet = () => {
+  let update!: (value: unknown) => void
+  const stop = vi.fn()
+  return {
+    svcWallet: {
+      ...mockSvcWallet,
+      onWalletUpdate: (callback: (value: unknown) => void) => {
+        update = callback
+        return stop
+      },
+    },
+    emit: (value: unknown) => update(value),
+    stop,
+  }
+}
+
 describe('Receive QR Code screen', () => {
   beforeEach(() => {
     copyToClipboardMock.mockClear()
@@ -252,89 +268,54 @@ describe('Receive QR Code screen', () => {
   })
 
   it.each(['VTXO_UPDATE', 'UTXO_UPDATE'])(
-    'ignores a foreign wallet raw %s without reporting a payment',
+    'reports only a captured-wallet %s, never a raw service-worker message',
     async (type) => {
+      const { svcWallet, emit } = listeningWallet()
       const navigate = vi.fn()
       const setRecvInfo = vi.fn()
       const notifyPaymentReceived = vi.fn()
-      const onWalletUpdate = vi.fn(() => () => {})
       const add = vi.mocked(navigator.serviceWorker.addEventListener)
       add.mockClear()
       renderReceiveQrCode({
         ...tapFixture(),
-        wallet: { svcWallet: { ...mockSvcWallet, onWalletUpdate } as any },
+        wallet: { svcWallet: svcWallet as any },
         flow: { ...tapFixture().flow, setRecvInfo },
         navigation: { navigate },
         notifications: { notifyPaymentReceived },
       })
-      const event = {
-        data: {
-          type,
-          broadcast: true,
-          walletRequestBinding: { scope: 'b'.repeat(64), network: 'regtest' },
-          payload: type === 'VTXO_UPDATE' ? { newVtxos: [{ value: 500 }] } : { coins: [{ value: 500 }] },
-        },
-      } as MessageEvent
+      const payload = type === 'VTXO_UPDATE' ? { newVtxos: [{ value: 500 }] } : { coins: [{ value: 500 }] }
       await act(async () => {
+        const event = {
+          data: {
+            type,
+            broadcast: true,
+            walletRequestBinding: { scope: 'b'.repeat(64), network: 'regtest' },
+            payload,
+          },
+        } as MessageEvent
         for (const [name, listener] of add.mock.calls)
           if (name === 'message') (listener as (event: MessageEvent) => void)(event)
       })
       expect(navigate).not.toHaveBeenCalledWith(Pages.ReceiveSuccess)
       expect(recvWrites(setRecvInfo)).not.toContainEqual(expect.objectContaining({ received: true }))
       expect(notifyPaymentReceived).not.toHaveBeenCalled()
-      expect(onWalletUpdate).toHaveBeenCalledOnce()
+
+      await act(async () => emit({ type, payload }))
+      expect(recvWrites(setRecvInfo)).toContainEqual(expect.objectContaining({ received: true, satoshis: 500 }))
+      expect(notifyPaymentReceived).toHaveBeenCalledWith(500)
+      expect(navigate).toHaveBeenCalledWith(Pages.ReceiveSuccess)
     },
   )
 
-  it.each(['VTXO_UPDATE', 'UTXO_UPDATE'])('reports a legitimate captured-wallet %s', async (type) => {
-    let update!: (value: unknown) => void
-    const onWalletUpdate = vi.fn((callback: (value: unknown) => void) => {
-      update = callback
-      return () => {}
-    })
-    const navigate = vi.fn()
-    const setRecvInfo = vi.fn()
-    const notifyPaymentReceived = vi.fn()
-    renderReceiveQrCode({
-      ...tapFixture(),
-      wallet: { svcWallet: { ...mockSvcWallet, onWalletUpdate } as any },
-      flow: { ...tapFixture().flow, setRecvInfo },
-      navigation: { navigate },
-      notifications: { notifyPaymentReceived },
-    })
-    await act(async () =>
-      update({ type, payload: type === 'VTXO_UPDATE' ? { newVtxos: [{ value: 500 }] } : { coins: [{ value: 500 }] } }),
-    )
-    expect(recvWrites(setRecvInfo)).toContainEqual(expect.objectContaining({ received: true, satoshis: 500 }))
-    expect(notifyPaymentReceived).toHaveBeenCalledWith(500)
-    expect(navigate).toHaveBeenCalledWith(Pages.ReceiveSuccess)
-  })
-
   it('ignores a valid old-wallet update during the next wallet render before listener cleanup', async () => {
-    let firstUpdate!: (value: unknown) => void
-    let secondUpdate!: (value: unknown) => void
-    const stopFirst = vi.fn()
-    const stopSecond = vi.fn()
-    const first = {
-      ...mockSvcWallet,
-      onWalletUpdate: (callback: (value: unknown) => void) => {
-        firstUpdate = callback
-        return stopFirst
-      },
-    }
-    const second = {
-      ...mockSvcWallet,
-      onWalletUpdate: (callback: (value: unknown) => void) => {
-        secondUpdate = callback
-        return stopSecond
-      },
-    }
+    const first = listeningWallet()
+    const second = listeningWallet()
     const navigate = vi.fn()
     const notifyPaymentReceived = vi.fn()
     const setRecvInfo = vi.fn()
     const view = renderReceiveQrCode({
       ...tapFixture(),
-      wallet: { svcWallet: first as any },
+      wallet: { svcWallet: first.svcWallet as any },
       navigation: { navigate },
       notifications: { notifyPaymentReceived },
     })
@@ -342,26 +323,26 @@ describe('Receive QR Code screen', () => {
     view.rerender(
       buildTree({
         ...tapFixture({ off: 'ark1walletB', bd: 'bc1walletB' }),
-        wallet: { svcWallet: second as any },
+        wallet: { svcWallet: second.svcWallet as any },
         flow: { ...tapFixture().flow, setRecvInfo },
         navigation: { navigate },
         notifications: { notifyPaymentReceived },
         onLayout: () => {
-          expect(stopFirst).not.toHaveBeenCalled()
-          firstUpdate(payment)
+          expect(first.stop).not.toHaveBeenCalled()
+          first.emit(payment)
         },
       }),
     )
     expect(navigate).not.toHaveBeenCalledWith(Pages.ReceiveSuccess)
     expect(notifyPaymentReceived).not.toHaveBeenCalled()
-    expect(stopFirst).toHaveBeenCalledOnce()
-    await act(async () => secondUpdate(payment))
+    expect(first.stop).toHaveBeenCalledOnce()
+    await act(async () => second.emit(payment))
     expect(recvWrites(setRecvInfo)).toContainEqual(expect.objectContaining({ received: true, satoshis: 500 }))
     expect(navigate).toHaveBeenCalledExactlyOnceWith(Pages.ReceiveSuccess)
     view.unmount()
-    await act(async () => secondUpdate(payment))
+    await act(async () => second.emit(payment))
     expect(navigate).toHaveBeenCalledOnce()
-    expect(stopSecond).toHaveBeenCalledOnce()
+    expect(second.stop).toHaveBeenCalledOnce()
   })
 
   const expectNoCopyFormatsOrShare = () => {

@@ -27,31 +27,29 @@ const read = (r: TaxiActivity) => {
 
 describe('taxiActivityView', () => {
   it.each([
-    ['sender', undefined, 'Held by Taxi', 'pending', "The Taxi holds it for you until it's collected."],
-    ['receiver', 'receiver', 'Held by Taxi', 'pending', "The Taxi holds it for you until it's collected."],
-    ['receiver', undefined, 'Not claimed', 'void', 'The Taxi is holding it for the sender.'],
+    ['recovered', 'sender', undefined, 'Held by Taxi', 'pending', "The Taxi holds it for you until it's collected."],
+    ['recovered', 'receiver', 'receiver', 'Held by Taxi', 'pending', "The Taxi holds it for you until it's collected."],
+    ['recovered', 'receiver', undefined, 'Not claimed', 'void', 'The Taxi is holding it for the sender.'],
+    ['recovering', 'sender', undefined, 'Not claimed', 'pending', 'The Taxi is taking it back to hold for you.'],
+    ['recovering', 'receiver', 'receiver', 'Not claimed', 'pending', 'The Taxi is taking it back to hold for you.'],
+    [
+      'recovering',
+      'receiver',
+      undefined,
+      'Not claimed',
+      'pending',
+      'The Taxi is taking it back to hold for the sender.',
+    ],
   ] as const)(
-    'reads a recovered %s record returning to %s as held, never as returned',
-    (role, returnsTo, label, tone, held) => {
-      expect(read(record({ role, returnsTo }))).toEqual({
+    'reads a %s %s record returning to %s as held, never as returned',
+    (state, role, returnsTo, label, tone, held) => {
+      expect(read(record({ state, role, returnsTo }))).toEqual({
         label,
         tone,
         explanation: `It wasn't claimed in time. ${held}`,
       })
     },
   )
-
-  it.each([
-    ['sender', undefined, 'The Taxi is taking it back to hold for you.'],
-    ['receiver', 'receiver', 'The Taxi is taking it back to hold for you.'],
-    ['receiver', undefined, 'The Taxi is taking it back to hold for the sender.'],
-  ] as const)('reads a recovering %s record returning to %s as taken back to hold', (role, returnsTo, held) => {
-    expect(read(record({ role, returnsTo, state: 'recovering' }))).toEqual({
-      label: 'Not claimed',
-      tone: 'pending',
-      explanation: `It wasn't claimed in time. ${held}`,
-    })
-  })
 
   it.each([
     ['sender', undefined, 'Returned', 'void'],
@@ -64,13 +62,16 @@ describe('taxiActivityView', () => {
         tone,
         explanation: 'The Taxi returned this payment to you.',
       })
-      expect(read(record({ role, returnsTo, releaseTxid: 'not-a-txid' })).label).toBe('Held by Taxi')
-      expect(taxiActivityTxids(record({ role, returnsTo, releaseTxid: 'ee'.repeat(32) }))).toContain('ee'.repeat(32))
     },
   )
 
-  it.each(['sender', 'receiver'] as const)('reads a %s record in a state it does not know as unknown', (role) => {
-    expect(read(record({ role, state: 'renamed-later' }))).toEqual({
+  it('requires a canonical release txid and lists it with the record txids', () => {
+    expect(read(record({ releaseTxid: 'not-a-txid' })).label).toBe('Held by Taxi')
+    expect(taxiActivityTxids(record({ releaseTxid: 'ee'.repeat(32) }))).toContain('ee'.repeat(32))
+  })
+
+  it('reads a record in a state it does not know as unknown', () => {
+    expect(read(record({ state: 'renamed-later' }))).toEqual({
       label: 'Unknown',
       tone: 'void',
       explanation: 'The Taxi reports a status this wallet does not recognize.',
