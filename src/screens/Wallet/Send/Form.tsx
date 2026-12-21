@@ -111,7 +111,7 @@ import {
 } from '../../../lib/directTaxiSend'
 import { useTaxiPaymentGuard } from '../../../hooks/useTaxiPaymentGuard'
 import { useTaxiInfo } from '../../../hooks/useTaxiInfo'
-import { arkadeContextOf, TAXI_REFUSAL_TEXT, vetAssetTaxi } from '../../../lib/receiverTaxi'
+import { TAXI_REFUSAL_TEXT, vetAssetTaxi, walletArkadeContext } from '../../../lib/receiverTaxi'
 import { CashContext } from '../../../providers/cash'
 import ContactPicker from '../../../components/ContactPicker'
 import Checkbox from '../../../components/Checkbox'
@@ -219,12 +219,11 @@ function AssetIcon({ asset }: { asset: AssetOption | null }) {
   )
 }
 
-type VetContext = ReturnType<typeof arkadeContextOf>
-
-// An operator info this wallet cannot read yet vets no Taxi.
-const vetContextOf = (operatorInfo: Parameters<typeof arkadeContextOf>[0]): VetContext | undefined => {
+// Planning uses the operator's published limits. Only quote verification needs a clock.
+const vetContextOf = (operatorInfo: Parameters<typeof walletArkadeContext>[0]) => {
   try {
-    return arkadeContextOf(operatorInfo, () => Promise.reject(new Error('planning a Taxi reads no chain tip')))
+    const { serverKey, hrp, dust, vtxoMinAmount } = walletArkadeContext(operatorInfo)
+    return { serverKey, hrp, dust, vtxoMinAmount }
   } catch {
     return undefined
   }

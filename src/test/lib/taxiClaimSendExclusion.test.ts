@@ -143,6 +143,7 @@ describe('a Taxi recycle claim and an ordinary send never select the same coin',
     const held = coins[0]
     const picked = key(held)
     await claim(wallet, held)
+    // A 25,000 sat send needs all three 10,000 sat coins regardless of selection order.
     await expect(sendOffChain(wallet, 25_000, to)).rejects.toThrow()
     expect(submits).toHaveLength(0)
     const sending = sendOffChain(wallet, 2_000, to)

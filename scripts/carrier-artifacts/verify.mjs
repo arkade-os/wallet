@@ -40,11 +40,14 @@ function tarFiles(archivePath, bytes) {
       `${archivePath}: invalid tar member ${name}`,
     )
     const path = prefix ? prefix + '/' + name : name
+    assert(
+      header[156] === 0 || header[156] === 48,
+      `${archivePath}: unsupported tar type ${header[156]} for ${path} (regular files only, no PAX or GNU long names)`,
+    )
     const relative = path.slice('package/'.length)
     assert(
       path.startsWith('package/') &&
         !path.includes('\\') &&
-        (header[156] === 0 || header[156] === 48) &&
         relative.split('/').every((part) => part && part !== '.' && part !== '..') &&
         !files.has(relative),
       archivePath + ': unsupported package member ' + path,

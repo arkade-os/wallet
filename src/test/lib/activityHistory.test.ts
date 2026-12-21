@@ -948,6 +948,8 @@ describe('verified Taxi history', () => {
     const [unseen] = activitiesToTxs([], { ...empty, taxi: [payment] })
     expect(unseen).toMatchObject({ type: 'sent', taxi: payment })
     expect(isBurn(unseen)).toBe(false)
+    const [btc] = activitiesToTxs([], { ...empty, taxi: [send({ assetId: undefined, units: '100' })] })
+    expect(btc).toMatchObject({ type: 'sent', amount: 100 })
   })
 
   it('folds a held send’s release into the send and drops only that transaction’s rows', () => {

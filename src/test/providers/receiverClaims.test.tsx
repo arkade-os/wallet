@@ -261,8 +261,10 @@ describe('Taxi claim watch', () => {
     feed.purchase
       .mockRejectedValueOnce(new CovenantSpendBusyError([`${'22'.repeat(32)}:0`], new Error('VTXO_ALREADY_REGISTERED')))
       .mockResolvedValueOnce('33'.repeat(32))
-    renderClaims({ svcWallet: walletWith(async () => []) })
+    renderClaims({ svcWallet: walletWith(async () => []) }, { autoClaimFreeTaxi: true })
     await waitFor(() => expect(claimButton()).toBeEnabled())
+    expect(navigator.locks).toBeUndefined()
+    expect(feed.purchase).not.toHaveBeenCalled()
 
     fireEvent.click(claimButton())
     await waitFor(() =>
