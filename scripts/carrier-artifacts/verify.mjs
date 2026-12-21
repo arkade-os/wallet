@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -124,11 +125,29 @@ for (const artifact of artifacts) {
   assert.equal(artifact.source?.repository, REPOSITORY, `${artifact.file} source repository mismatch`)
   assert.equal(artifact.source?.commit, artifacts[0].source.commit, 'Taxi sources must use the same commit')
   assert.equal(artifact.source?.directory, PINNED[artifact.package], `${artifact.file} source directory mismatch`)
-  assert.match(artifact.source?.commit ?? '', /^[a-f0-9]{40}$/, `${artifact.file} records no source commit`)
+  for (const field of ['commit', 'repositoryTree', 'tree', 'directoryTree'])
+    assert.match(artifact.source?.[field] ?? '', /^[a-f0-9]{40}$/, `${artifact.file} records no source ${field}`)
+  assert.equal(artifact.source?.tree, artifact.source?.directoryTree, `${artifact.file} source tree mismatch`)
   assert(
     artifact.file.endsWith(`-${artifact.version}-${artifact.source?.commit?.slice(0, 8)}.tgz`),
     `${artifact.file} does not carry version and source commit`,
   )
+}
+
+const sourceRoot = process.env.TAXI_NATIVE_TAXI_ROOT
+if (sourceRoot) {
+  const git = (ref) =>
+    execFileSync('git', ['-C', sourceRoot, 'rev-parse', '--verify', ref], { encoding: 'utf8' }).trim()
+  assert.equal(artifacts[0].source.commit, git('HEAD'), 'Taxi source commit does not match checkout')
+  const repositoryTree = git('HEAD^{tree}')
+  for (const { file, source } of artifacts) {
+    assert.equal(source.repositoryTree, repositoryTree, `${file} repository tree does not match checkout`)
+    assert.equal(
+      source.directoryTree,
+      git(`HEAD:${source.directory}`),
+      `${file} directory tree does not match checkout`,
+    )
+  }
 }
 
 const root = readJson(at('package.json'))

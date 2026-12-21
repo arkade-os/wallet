@@ -58,6 +58,11 @@ it.each([
     (bytes) => bytes.toString().replace('packages/client', 'packages/other'),
     'source directory',
   ],
+  [
+    join(vendor, 'manifest.json'),
+    (bytes) => bytes.toString().replace(artifacts[0].source.tree, '0'.repeat(40)),
+    'source tree mismatch',
+  ],
   ['pnpm-lock.yaml', (bytes) => bytes.toString().replace(artifacts[0].integrity, 'changed'), 'does not bind'],
   ['node_modules/@arkade-taxi/client/dist/index.js', (bytes) => bytes + ' ', 'installed bytes differ'],
 ])('rejects a change in %s', (file, change, reason) => {

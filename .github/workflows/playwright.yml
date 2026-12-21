@@ -122,6 +122,8 @@ jobs:
       - uses: pnpm/action-setup@v6
       - name: Verify native wallet archives
         run: node scripts/carrier-artifacts/verify.mjs
+        env:
+          TAXI_NATIVE_TAXI_ROOT: .local-tests/native-taxi
       - name: Install native wallet
         run: pnpm install --frozen-lockfile
       - name: Verify installed native wallet packages
