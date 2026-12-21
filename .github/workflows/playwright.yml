@@ -107,13 +107,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: arkade-os/intent-solver
-          ref: 3d196c3a7834c1caee0c827695eba748cb98ebfa
+          ref: 77e116f027d5f38f0fde40a4c559c74508ce2313
           path: .local-tests/native-solver
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: ArkLabsHQ/arkade-taxi
-          ref: 507418fc0f00c257db2e9b31d059a68be95f0328
+          ref: f9c78cbfcde46c09bee0e63d3c79fdaf75d40f30
           path: .local-tests/native-taxi
           persist-credentials: false
       - uses: actions/setup-node@v7

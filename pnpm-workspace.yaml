@@ -10,7 +10,7 @@ onlyBuiltDependencies:
 overrides:
   '@arkade-taxi/covenant': 'file:vendor/carrier/arkade-taxi-covenant-0.0.0-1476025c.tgz'
   '@arkade-taxi/protocol': 'file:vendor/carrier/arkade-taxi-protocol-0.0.0-1476025c.tgz'
-  '@arkade-taxi/client': 'file:vendor/carrier/arkade-taxi-client-0.0.0-507418fc.tgz'
+  '@arkade-taxi/client': 'file:vendor/carrier/arkade-taxi-client-0.0.0-f9c78cbf.tgz'
   '@arkade-taxi/client>@arkade-os/sdk': 0.5.24
   '@arkade-taxi/covenant>@arkade-os/sdk': 0.5.24
   '@babel/core': '>=7.29.6 <8.0.0'
