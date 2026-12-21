@@ -307,6 +307,26 @@ function Payer() {
   )
 }
 
+function Trade() {
+  const { quoteExchange, acceptSwapQuote } = useContext(SwapsContext)
+  const [review, setReview] = useState<Quote>()
+  const [error, setError] = useState('')
+  const plan = {
+    deposit: { asset: { id: 'btc' }, atomic: 1000n },
+    receive: { asset: { id: ASSET_ID }, atomic: 1000n },
+  } as never
+  const failed = (err: Error) => setError(err.message)
+  return (
+    <>
+      <button onClick={() => void quoteExchange(plan).then(setReview).catch(failed)}>review</button>
+      <button disabled={!review} onClick={() => review && void acceptSwapQuote(review).catch(failed)}>
+        confirm
+      </button>
+      <output>{error}</output>
+    </>
+  )
+}
+
 const unsentRecord = (over: Record<string, unknown> = {}) => ({
   id: 'original',
   family: 'offer',
@@ -318,6 +338,27 @@ const unsentRecord = (over: Record<string, unknown> = {}) => ({
 })
 // What a lost reply leaves: swap writes the record before it funds, and nothing here proves the funding unsent.
 const ambiguousRecord = () => unsentRecord({ status: 'pending', fundingNotSubmitted: undefined })
+
+const paymentQuote = (id: string, over: Record<string, unknown> = {}) =>
+  ({ id, give: { amount: 1000n }, ...over }) as Quote
+const storePendingPayment = () =>
+  storeAssetPayment('test-sender-regtest', 'regtest', {
+    quoteId: 'original',
+    arkAddress: 'recipient',
+    assetId: ASSET_ID,
+    amount: '500',
+    payAmountSats: '1000',
+  })
+
+async function rejectAssetPayment(quoteId: string, error: Error) {
+  mocks.quote.mockResolvedValue(paymentQuote(quoteId))
+  mocks.accept.mockRejectedValueOnce(error)
+  mocks.getSwapRecord.mockResolvedValue(ambiguousRecord())
+  const view = await renderReady({}, <Payer />)
+  fireEvent.click(screen.getByText('pay asset'))
+  await screen.findByText(error.message)
+  return view
+}
 
 function PaymentCheck() {
   const { checkAssetPayment } = useContext(SwapsContext)
@@ -784,36 +825,11 @@ describe('SwapsProvider', () => {
   })
 
   it('prepares a review without funding and accepts exactly its original quote', async () => {
-    const quoted = {
-      id: 'reviewed-quote',
-      give: { amount: 1000n },
+    const quoted = paymentQuote('reviewed-quote', {
       take: { amount: 1000n },
       expiresAt: Math.floor(Date.now() / 1000) + 600,
-    } as Quote
+    })
     mocks.quote.mockResolvedValue(quoted)
-    function Trade() {
-      const { quoteExchange, acceptSwapQuote } = useContext(SwapsContext)
-      const [review, setReview] = useState<Quote>()
-      return (
-        <>
-          <button
-            onClick={async () =>
-              setReview(
-                await quoteExchange({
-                  deposit: { asset: { id: 'btc' }, atomic: 1000n },
-                  receive: { asset: { id: ASSET_ID }, atomic: 1000n },
-                } as never),
-              )
-            }
-          >
-            review
-          </button>
-          <button disabled={!review} onClick={() => review && void acceptSwapQuote(review)}>
-            confirm
-          </button>
-        </>
-      )
-    }
     await renderReady({}, <Trade />)
     fireEvent.click(screen.getByText('review'))
     await waitFor(() => expect(screen.getByText('confirm')).toBeEnabled())
@@ -828,34 +844,6 @@ describe('SwapsProvider', () => {
   it('refuses a prepared quote after the owning wallet client changes', async () => {
     const quoted = { id: 'old-wallet-quote', take: { amount: 1000n }, expiresAt: Date.now() / 1000 + 600 } as Quote
     mocks.quote.mockResolvedValue(quoted)
-    function Trade() {
-      const { quoteExchange, acceptSwapQuote } = useContext(SwapsContext)
-      const [review, setReview] = useState<Quote>()
-      const [error, setError] = useState('')
-      return (
-        <>
-          <button
-            onClick={() =>
-              void quoteExchange({
-                deposit: { asset: { id: 'btc' }, atomic: 1000n },
-                receive: { asset: { id: ASSET_ID }, atomic: 1000n },
-              } as never)
-                .then(setReview)
-                .catch((error: Error) => setError(error.message))
-            }
-          >
-            review
-          </button>
-          <button
-            disabled={!review}
-            onClick={() => review && void acceptSwapQuote(review).catch((error: Error) => setError(error.message))}
-          >
-            confirm
-          </button>
-          <output>{error}</output>
-        </>
-      )
-    }
     const view = await renderReady({}, <Trade />)
     fireEvent.click(screen.getByText('review'))
     await waitFor(() => expect(screen.getByText('confirm')).toBeEnabled())
@@ -876,25 +864,6 @@ describe('SwapsProvider', () => {
         resolve = done
       }),
     )
-    function Trade() {
-      const { quoteExchange } = useContext(SwapsContext)
-      const [error, setError] = useState('')
-      return (
-        <>
-          <button
-            onClick={() =>
-              void quoteExchange({
-                deposit: { asset: { id: 'btc' }, atomic: 1000n },
-                receive: { asset: { id: ASSET_ID }, atomic: 1000n },
-              } as never).catch((error: Error) => setError(error.message))
-            }
-          >
-            review
-          </button>
-          <output>{error}</output>
-        </>
-      )
-    }
     const view = await renderReady({}, <Trade />)
     fireEvent.click(screen.getByText('review'))
     await waitFor(() => expect(mocks.quote).toHaveBeenCalledOnce())
@@ -908,11 +877,9 @@ describe('SwapsProvider', () => {
   })
 
   it('quotes an exact asset payment and accepts the original prepared quote', async () => {
-    const quoted = {
-      id: 'asset-payment-quote',
-      give: { amount: 1000n },
+    const quoted = paymentQuote('asset-payment-quote', {
       expiresAt: Math.floor(Date.now() / 1000) + 600,
-    } as Quote
+    })
     mocks.quote.mockResolvedValue(quoted)
     mocks.accept.mockResolvedValue({ ...swap, id: `offer:${quoted.id}` })
     function AssetPaymentScreen() {
@@ -953,12 +920,7 @@ describe('SwapsProvider', () => {
   })
 
   it('blocks a new quote after ambiguous acceptance, including a remounted payer with spare funds', async () => {
-    mocks.quote.mockResolvedValue({ id: 'ambiguous-asset-quote', give: { amount: 1000n } })
-    mocks.accept.mockRejectedValue(new Error('reply lost after submission'))
-    mocks.getSwapRecord.mockResolvedValue(ambiguousRecord())
-    const view = await renderReady({}, <Payer />)
-    fireEvent.click(screen.getByText('pay asset'))
-    await screen.findByText('reply lost after submission')
+    const view = await rejectAssetPayment('ambiguous-asset-quote', new Error('reply lost after submission'))
     await act(async () => {
       fireEvent.click(screen.getByText('reply lost after submission'))
     })
@@ -974,7 +936,7 @@ describe('SwapsProvider', () => {
   })
 
   it('aborts before acceptance when its critical journal cannot be written', async () => {
-    mocks.quote.mockResolvedValue({ id: 'storage-quote', give: { amount: 1000n } })
+    mocks.quote.mockResolvedValue(paymentQuote('storage-quote'))
     const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('storage unavailable')
     })
@@ -986,12 +948,7 @@ describe('SwapsProvider', () => {
   })
 
   it('checks only the original stored swap after ambiguity, without accepting or quoting again', async () => {
-    mocks.quote.mockResolvedValue({ id: 'original', give: { amount: 1000n } })
-    mocks.accept.mockRejectedValue(new Error('reply lost'))
-    mocks.getSwapRecord.mockResolvedValue(ambiguousRecord())
-    const view = await renderReady({}, <Payer />)
-    fireEvent.click(screen.getByText('pay asset'))
-    await screen.findByText('reply lost')
+    const view = await rejectAssetPayment('original', new Error('reply lost'))
     view.unmount()
     mocks.swaps.mockResolvedValue([{ ...swap, id: 'another', fundingTxid: 'wrong' }])
     const check = await renderReady({}, <PaymentCheck />)
@@ -1008,12 +965,7 @@ describe('SwapsProvider', () => {
   })
 
   it('releases only the original proven-unsent payment after remount, allowing a new payment', async () => {
-    mocks.quote.mockResolvedValue({ id: 'original', give: { amount: 1000n } })
-    mocks.accept.mockRejectedValueOnce(new Error('reply lost'))
-    mocks.getSwapRecord.mockResolvedValue(ambiguousRecord())
-    const payer = await renderReady({}, <Payer />)
-    fireEvent.click(screen.getByText('pay asset'))
-    await screen.findByText('reply lost')
+    const payer = await rejectAssetPayment('original', new Error('reply lost'))
     payer.unmount()
     mocks.getSwapRecord.mockResolvedValue(unsentRecord())
     const check = await renderReady({}, <PaymentCheck />)
@@ -1024,7 +976,7 @@ describe('SwapsProvider', () => {
     expect(mocks.quote).toHaveBeenCalledOnce()
     expect(mocks.accept).toHaveBeenCalledOnce()
     check.unmount()
-    mocks.quote.mockResolvedValue({ id: 'next', give: { amount: 1000n } })
+    mocks.quote.mockResolvedValue(paymentQuote('next'))
     mocks.accept.mockResolvedValue({ ...swap, id: 'offer:next' })
     await renderReady({}, <Payer />)
     fireEvent.click(screen.getByText('pay asset'))
@@ -1034,13 +986,7 @@ describe('SwapsProvider', () => {
   })
 
   it('releases a journal whose swap record was never written', async () => {
-    storeAssetPayment('test-sender-regtest', 'regtest', {
-      quoteId: 'original',
-      arkAddress: 'recipient',
-      assetId: ASSET_ID,
-      amount: '500',
-      payAmountSats: '1000',
-    })
+    storePendingPayment()
     mocks.getSwapRecord.mockResolvedValue(undefined)
     await renderReady({}, <PaymentCheck />)
     fireEvent.click(screen.getByText('check'))
@@ -1059,13 +1005,7 @@ describe('SwapsProvider', () => {
     ['already funded', unsentRecord({ fundingTxid: 'submitted' })],
     ['unresolved record', unsentRecord({ status: 'pending' })],
   ])('retains the journal for %s', async (_name, record) => {
-    storeAssetPayment('test-sender-regtest', 'regtest', {
-      quoteId: 'original',
-      arkAddress: 'recipient',
-      assetId: ASSET_ID,
-      amount: '500',
-      payAmountSats: '1000',
-    })
+    storePendingPayment()
     mocks.getSwapRecord.mockResolvedValue(record)
     await renderReady({}, <PaymentCheck />)
     fireEvent.click(screen.getByText('check'))
@@ -1078,13 +1018,7 @@ describe('SwapsProvider', () => {
   it.each(['read', 'clear'])(
     'retains the journal when storage %s fails during proven-unsent recovery',
     async (stage) => {
-      storeAssetPayment('test-sender-regtest', 'regtest', {
-        quoteId: 'original',
-        arkAddress: 'recipient',
-        assetId: ASSET_ID,
-        amount: '500',
-        payAmountSats: '1000',
-      })
+      storePendingPayment()
       mocks.getSwapRecord.mockResolvedValue(unsentRecord())
       if (stage === 'read') mocks.getSwapRecord.mockRejectedValue(new Error('storage unavailable'))
       else
@@ -1100,7 +1034,7 @@ describe('SwapsProvider', () => {
   )
 
   it('clears only a real SDK insufficient-funds refusal before persistence', async () => {
-    mocks.quote.mockResolvedValue({ id: 'unfundable', give: { asset: 'btc', amount: 1000n } })
+    mocks.quote.mockResolvedValue(paymentQuote('unfundable', { give: { asset: 'btc', amount: 1000n } }))
     mocks.accept.mockRejectedValue(new InsufficientFunds('btc' as never, 1000n, 0n))
     await renderReady({}, <Payer />)
     fireEvent.click(screen.getByText('pay asset'))
@@ -1110,14 +1044,14 @@ describe('SwapsProvider', () => {
   })
 
   it('clears the journal when acceptance is refused before any swap record exists', async () => {
-    mocks.quote.mockResolvedValue({ id: 'expired', give: { amount: 1000n } })
+    mocks.quote.mockResolvedValue(paymentQuote('expired'))
     mocks.accept.mockRejectedValueOnce(new QuoteExpired('expired', 100, 200))
     await renderReady({}, <Payer />)
     fireEvent.click(screen.getByText('pay asset'))
     await waitFor(() => expect(mocks.getSwapRecord).toHaveBeenCalledWith('expired'))
     await waitFor(() => expect(screen.getByRole('button')).not.toHaveTextContent('pay asset'))
     expect(localStorage.length).toBe(0)
-    mocks.quote.mockResolvedValue({ id: 'next', give: { amount: 1000n } })
+    mocks.quote.mockResolvedValue(paymentQuote('next'))
     mocks.accept.mockResolvedValue({ ...swap, id: 'offer:next' })
     fireEvent.click(screen.getByRole('button'))
     await waitFor(() => expect(mocks.accept).toHaveBeenCalledTimes(2))
@@ -1125,18 +1059,13 @@ describe('SwapsProvider', () => {
   })
 
   it('keeps the journal when acceptance fails after its swap record exists', async () => {
-    mocks.quote.mockResolvedValue({ id: 'original', give: { amount: 1000n } })
-    mocks.accept.mockRejectedValue(new Error('reply lost'))
-    mocks.getSwapRecord.mockResolvedValue(ambiguousRecord())
-    await renderReady({}, <Payer />)
-    fireEvent.click(screen.getByText('pay asset'))
-    await screen.findByText('reply lost')
+    await rejectAssetPayment('original', new Error('reply lost'))
     expect(mocks.getSwapRecord).toHaveBeenCalledWith('original')
     expect(localStorage.length).toBe(1)
   })
 
   it('keeps the journal when the swap record cannot be read after a refusal', async () => {
-    mocks.quote.mockResolvedValue({ id: 'expired', give: { amount: 1000n } })
+    mocks.quote.mockResolvedValue(paymentQuote('expired'))
     mocks.accept.mockRejectedValue(new QuoteExpired('expired', 100, 200))
     mocks.getSwapRecord.mockRejectedValue(new Error('storage unavailable'))
     await renderReady({}, <Payer />)
@@ -1148,12 +1077,10 @@ describe('SwapsProvider', () => {
   })
 
   it('retains a named impostor refusal and blocks corruption before a new quote', async () => {
-    mocks.quote.mockResolvedValue({ id: 'impostor', give: { amount: 1000n } })
-    mocks.accept.mockRejectedValue(Object.assign(new Error('unknown acceptance'), { name: 'InsufficientFunds' }))
-    mocks.getSwapRecord.mockResolvedValue(ambiguousRecord())
-    const view = await renderReady({}, <Payer />)
-    fireEvent.click(screen.getByText('pay asset'))
-    await screen.findByText('unknown acceptance')
+    const view = await rejectAssetPayment(
+      'impostor',
+      Object.assign(new Error('unknown acceptance'), { name: 'InsufficientFunds' }),
+    )
     expect(localStorage.length).toBe(1)
     const storageKey = localStorage.key(0)!
     localStorage.setItem(storageKey, '{}')

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page } from '@playwright/test'
 import { ArkAddress, RestIndexerProvider, asset } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import type { TaxiClient } from '@arkade-taxi/client'
@@ -31,6 +31,13 @@ export async function admin<T>(path: string, method = 'GET', body?: unknown): Pr
   const payload = await response.json()
   if (!response.ok) throw new Error(`Taxi ${path}: HTTP ${response.status}: ${JSON.stringify(payload)}`)
   return payload as T
+}
+
+export function walletContexts(browser: Browser, count: number) {
+  const { use } = test.info().project
+  return Promise.all(
+    Array.from({ length: count }, () => browser.newContext({ ...use, ...use.contextOptions, baseURL: use.baseURL })),
+  )
 }
 
 export async function actor(page: Page, sats: number, autoClaimFreeTaxi = false): Promise<Actor> {

@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path'
 import { parseEnv, promisify } from 'node:util'
 import {
   actor,
+  walletContexts,
   admin,
   advances,
   fresh,
@@ -37,21 +38,13 @@ test('A finalized competing reclaim releases only the provably unspent held rece
   expect(dirname(infrastructureFile)).toBe(resolve('.local-tests', namespace))
   expect(taxiUrl).toBe(`http://127.0.0.1:${infrastructure.TAXI_HTTP_PORT}`)
   expect(process.env.TAXI_REGTEST_ARKD_URL).toBe(`http://127.0.0.1:${infrastructure.ARKD_PORT}`)
-  const runner = resolve(dirname(infrastructureFile), 'regtest/regtest.mjs')
+  const runner = resolve('regtest/regtest.mjs')
   const invoke = (...args: string[]) =>
     promisify(execFile)(process.execPath, [runner, ...args, '--env', infrastructureFile], {
       timeout: 60_000,
       env: { ...process.env, ...infrastructure },
     })
-  const contexts = await Promise.all(
-    [0, 1, 2].map(() =>
-      browser.newContext({
-        ...info.project.use,
-        ...info.project.use.contextOptions,
-        baseURL: info.project.use.baseURL,
-      }),
-    ),
-  )
+  const contexts = await walletContexts(browser, 3)
   const policy = await admin<Policy>('policy')
   try {
     await admin('policy', 'PATCH', { assetRules: [rule(null)] })

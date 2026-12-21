@@ -6,6 +6,7 @@ import { prettyNumber } from '../../../lib/format'
 import { dismissPaymentSuccess, navigateHome, prePay } from '../utils'
 import {
   actor,
+  walletContexts,
   admin,
   advances,
   claim,
@@ -29,15 +30,7 @@ import {
 } from './helpers'
 
 test('Ordinary sats transfer preserves balances without a Taxi advance', async ({ browser }, testInfo) => {
-  const contexts = await Promise.all(
-    [0, 1].map(() =>
-      browser.newContext({
-        ...testInfo.project.use,
-        ...testInfo.project.use.contextOptions,
-        baseURL: testInfo.project.use.baseURL,
-      }),
-    ),
-  )
+  const contexts = await walletContexts(browser, 2)
   try {
     const alice = await actor(await contexts[0].newPage(), 5000)
     const bob = await actor(await contexts[1].newPage(), 0)
@@ -70,16 +63,8 @@ test('Ordinary sats transfer preserves balances without a Taxi advance', async (
   }
 })
 
-test('Sub-dust approval, claim and live Taxi receipts', async ({ browser }, testInfo) => {
-  const contexts = await Promise.all(
-    [0, 1].map(() =>
-      browser.newContext({
-        ...testInfo.project.use,
-        ...testInfo.project.use.contextOptions,
-        baseURL: testInfo.project.use.baseURL,
-      }),
-    ),
-  )
+test('Sub-dust approval, claim and live Taxi receipts', async ({ browser }) => {
+  const contexts = await walletContexts(browser, 2)
   const policy = await admin<Policy>('policy')
   let known = await advances()
   try {
@@ -153,15 +138,7 @@ for (const queuedOnly of [true, false]) {
       ? 'Assets: queued free claims recycle and preserve every balance'
       : 'Assets: plain send, sponsored delivery and paused refusal preserve every balance',
     async ({ browser }, testInfo) => {
-      const contexts = await Promise.all(
-        [0, 1, 2].map(() =>
-          browser.newContext({
-            ...testInfo.project.use,
-            ...testInfo.project.use.contextOptions,
-            baseURL: testInfo.project.use.baseURL,
-          }),
-        ),
-      )
+      const contexts = await walletContexts(browser, 3)
       const policy = await admin<Policy>('policy')
       try {
         const alice = await actor(await contexts[0].newPage(), 20_000)
@@ -295,15 +272,7 @@ test('Native BTC exact-out asset payment repays the Taxi loan once', async ({ br
   if (decimals === undefined || !Number.isInteger(decimals) || decimals < 0 || decimals > 8)
     throw new Error('Native RFQ fixture needs registered decimals from 0 to 8')
   const amount = atomicToUnits(units, decimals)
-  const contexts = await Promise.all(
-    [0, 1].map(() =>
-      browser.newContext({
-        ...testInfo.project.use,
-        ...testInfo.project.use.contextOptions,
-        baseURL: testInfo.project.use.baseURL,
-      }),
-    ),
-  )
+  const contexts = await walletContexts(browser, 2)
   const policy = await admin<Policy>('policy')
   try {
     const assetRule = rule(assetId)

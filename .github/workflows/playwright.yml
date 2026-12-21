@@ -99,37 +99,27 @@ jobs:
       fail-fast: false
       matrix:
         project: ['Mobile Chrome', 'Google Chrome']
-    env:
-      ARKD_IMAGE: ghcr.io/arkade-os/arkd:v0.9.27@sha256:34ffd4d7e12bb870b2f71cf79af9769b4999e8afe2197e9d00d251210aa93a13
-      ARKD_WALLET_IMAGE: ghcr.io/arkade-os/arkd-wallet:v0.9.27@sha256:f1f674cce066bec11329c6784a55d373a05269d5e2a91a7080c8b35627575f51
-      ARKD_SIGNER_IMAGE: ghcr.io/arkade-os/arkd-signer:v0.9.27@sha256:d6d1e008a0f51ed510b8924fb6175e93c83d1c0c96d9943f4656e7eb95aac185
-      EMULATOR_IMAGE: ghcr.io/arkade-os/emulator:v0.0.10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
+          submodules: recursive
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: ArkLabsHQ/arkade-regtest
-          ref: 206768d2ca85068d460f6ae8316c8d5d2cf9e8bf
-          path: regtest
-          persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: arkade-os/intent-solver
           ref: f73af9de672239adda331af74c488dc1fadb534e
           path: .local-tests/native-solver
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ArkLabsHQ/arkade-taxi
           ref: 1476025ce9ef907d156da494159548ef86fe11f5
           path: .local-tests/native-taxi
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - name: Verify native wallet archives
         run: node scripts/carrier-artifacts/verify.mjs
       - name: Install native wallet

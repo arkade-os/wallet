@@ -34,26 +34,26 @@ Recovery records are stored in this browser, not in the Nostr backup; use the sa
 
 ## Environment Variables
 
-| Variable                      | Description                                                          | Example Value                                                                        |
-| ----------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `VITE_OPERATOR_URL`           | Override the default operator URL (`VITE_ARK_SERVER` still works)    | `VITE_OPERATOR_URL=http://localhost:7070`                                            |
-| `VITE_ELECTRUM_URL`           | Regtest-only Electrum WebSocket endpoint for an isolated local stack | `VITE_ELECTRUM_URL=ws://127.0.0.1:50003`                                             |
-| `VITE_APP_VERSION`            | App version string shown in support diagnostics                      | `VITE_APP_VERSION=1.2.3`                                                             |
-| `VITE_CHATWOOT_WEBSITE_TOKEN` | ChatWoot website token for customer support integration              | `VITE_CHATWOOT_WEBSITE_TOKEN=your-token`                                             |
-| `VITE_CHATWOOT_BASE_URL`      | ChatWoot server base URL for customer support integration            | `VITE_CHATWOOT_BASE_URL=https://app.chatwoot.com`                                    |
-| `VITE_EXECUTOR_ENABLED`       | Set to `false` to turn the Executor off (no in-app setting)          | `VITE_EXECUTOR_ENABLED=false`                                                        |
-| `VITE_EXECUTOR_URL`           | Override the network's Executor, which boards and renews offline     | `VITE_EXECUTOR_URL=http://localhost:7280`                                            |
-| `VITE_EXECUTOR_RENEWAL_WINDOW`| Regtest only: the Executor's renewal window in seconds               | `VITE_EXECUTOR_RENEWAL_WINDOW=85800`                                                 |
-| `VITE_MAX_PERCENTAGE`         | Override the max fee percentage (default 10)                         | `VITE_MAX_PERCENTAGE=5`                                                              |
-| `VITE_NOSTR_RELAY_URL`        | Override the default Nostr relay URLs for backup                     | `VITE_NOSTR_RELAY_URL=wss://relay.example.com`                                       |
-| `VITE_SENTRY_DSN`             | Enable Sentry error tracking (only in production, not on localhost)  | `VITE_SENTRY_DSN=your-sentry-dsn`                                                    |
-| `VITE_UTXO_MAX_AMOUNT`        | Override the server's utxoMaxAmount                                  | `VITE_UTXO_MAX_AMOUNT=-1`                                                            |
-| `VITE_UTXO_MIN_AMOUNT`        | Override the server's utxoMinAmount                                  | `VITE_UTXO_MIN_AMOUNT=330`                                                           |
-| `VITE_VERIFIED_ASSETS_URL`    | URL to fetch the verified assets list                                | `VITE_VERIFIED_ASSETS_URL=https://arklabshq.github.io/asset-registry/mutinynet.json` |
-| `VITE_VTXO_MAX_AMOUNT`        | Override the server's vtxoMaxAmount                                  | `VITE_VTXO_MAX_AMOUNT=-1`                                                            |
-| `VITE_VTXO_MIN_AMOUNT`        | Override the server's vtxoMinAmount                                  | `VITE_VTXO_MIN_AMOUNT=330`                                                           |
-| `CI`                          | Set to `true` for Continuous Integration environments                | `CI=true`                                                                            |
-| `GENERATE_SOURCEMAP`          | Disable source map generation during build                           | `GENERATE_SOURCEMAP=false`                                                           |
+| Variable                      | Description                                                         | Example Value                                                                        |
+| ----------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `VITE_OPERATOR_URL`           | Override the default operator URL (`VITE_ARK_SERVER` still works)   | `VITE_OPERATOR_URL=http://localhost:7070`                                            |
+| `VITE_ELECTRUM_URL`           | Regtest-only Electrum WebSocket for an isolated local stack         | `VITE_ELECTRUM_URL=ws://127.0.0.1:50003`                                             |
+| `VITE_APP_VERSION`            | App version string shown in support diagnostics                     | `VITE_APP_VERSION=1.2.3`                                                             |
+| `VITE_CHATWOOT_WEBSITE_TOKEN` | ChatWoot website token for customer support integration             | `VITE_CHATWOOT_WEBSITE_TOKEN=your-token`                                             |
+| `VITE_CHATWOOT_BASE_URL`      | ChatWoot server base URL for customer support integration           | `VITE_CHATWOOT_BASE_URL=https://app.chatwoot.com`                                    |
+| `VITE_EXECUTOR_ENABLED`       | Set to `false` to turn the Executor off (no in-app setting)         | `VITE_EXECUTOR_ENABLED=false`                                                        |
+| `VITE_EXECUTOR_URL`           | Override the network's Executor, which boards and renews offline    | `VITE_EXECUTOR_URL=http://localhost:7280`                                            |
+| `VITE_EXECUTOR_RENEWAL_WINDOW`| Regtest only: the Executor's renewal window in seconds              | `VITE_EXECUTOR_RENEWAL_WINDOW=85800`                                                 |
+| `VITE_MAX_PERCENTAGE`         | Override the max fee percentage (default 10)                        | `VITE_MAX_PERCENTAGE=5`                                                              |
+| `VITE_NOSTR_RELAY_URL`        | Override the default Nostr relay URLs for backup                    | `VITE_NOSTR_RELAY_URL=wss://relay.example.com`                                       |
+| `VITE_SENTRY_DSN`             | Enable Sentry error tracking (only in production, not on localhost) | `VITE_SENTRY_DSN=your-sentry-dsn`                                                    |
+| `VITE_UTXO_MAX_AMOUNT`        | Override the server's utxoMaxAmount                                 | `VITE_UTXO_MAX_AMOUNT=-1`                                                            |
+| `VITE_UTXO_MIN_AMOUNT`        | Override the server's utxoMinAmount                                 | `VITE_UTXO_MIN_AMOUNT=330`                                                           |
+| `VITE_VERIFIED_ASSETS_URL`    | URL to fetch the verified assets list                               | `VITE_VERIFIED_ASSETS_URL=https://arklabshq.github.io/asset-registry/mutinynet.json` |
+| `VITE_VTXO_MAX_AMOUNT`        | Override the server's vtxoMaxAmount                                 | `VITE_VTXO_MAX_AMOUNT=-1`                                                            |
+| `VITE_VTXO_MIN_AMOUNT`        | Override the server's vtxoMinAmount                                 | `VITE_VTXO_MIN_AMOUNT=330`                                                           |
+| `CI`                          | Set to `true` for Continuous Integration environments               | `CI=true`                                                                            |
+| `GENERATE_SOURCEMAP`          | Disable source map generation during build                          | `GENERATE_SOURCEMAP=false`                                                           |
 
 ## Docker
 
@@ -125,7 +125,7 @@ pnpm install
 `vendor/carrier/manifest.json` records the source revisions and digests of the
 three unpublished Taxi libraries; the SDK and swap come from npm at exact versions.
 Workspace overrides and the lockfile bind the Taxi packages to these archives, and
-every consumer must resolve one SDK and one signer. Run `pnpm verify:artifacts` before installation and
+the client and covenant use Wallet's SDK through scoped overrides. Run `pnpm verify:artifacts` before installation and
 `pnpm verify:artifacts --installed` afterward; verification authenticates installed
 package bytes before importing their code.
 
@@ -158,14 +158,7 @@ Requires Docker and Node.js v20.19+ or v22.12+. The stack is driven by the in-ho
 
 Use `pnpm run regtest:stop` to stop it and `pnpm run regtest:clean` to tear it down.
 
-`.env.regtest` selects the wallet's required services explicitly; optional executor
-and LNURL server profiles stay off. Wallet tests run with Vitest, while
 `pnpm test:regtest` runs the submodule's CLI checks with Node's native test runner.
-CI runs both.
-
-Browser CI uses the funded Ark CLI for offchain faucets. Its explorer keeps real
-Bitcoin RPC and Electrum data while disabling optional SQL mining analytics,
-whose startup depends on GitHub's public API.
 
 ### Funding your local wallet
 
@@ -214,31 +207,22 @@ On CI the standard suite runs as four parallel jobs: two browser projects (`Mobi
 The groups list files explicitly, so **a new test file must be added to one of them**,
 otherwise it will never run on CI.
 
-Two separate native Taxi jobs run eight primary cases and one final recovery case
-in each browser project, for eighteen cases in total.
-They verify the wallet's manifest-listed packages and that the solver vendors the
-same archive bytes, then start an isolated Arkade/Taxi stack (its emulator serves only the solver), fund the
-current solver, mint ARFQ and publish its actual signed discovery card through
-a local WSS relay. The exact-out case checks the single fill, receiver recycle
-and all four parties' final balances.
-Swap-screen cases trade in both directions and verify the compiled programs and
-exact balances. The interrupted-claim case checks that an unspent input stays
-reserved through a tab close, service worker restart and ordinary wallet lock/unlock.
-Each native job also runs the public SDK's same-quote funding regression: one real
-send loses its reply, empty deposit reads and a reopened database cannot fund it
-again, and restored indexer proof adopts the original transaction. It verifies
-one send and provider submission plus exact three-party balances.
-Only after the primary cases finish, the terminal phase advances that run's
-regtest clock and proves a finalized reclaim unlocks the still-unspent receiver
-input without resubmitting the old claim. Both phase reports reject missing,
-skipped, failed or flaky cases.
+### Native Taxi tests
 
-`node --experimental-eventsource scripts/taxi-native-ci.mjs "Google Chrome"`
-runs that lane from a prepared checkout with its exact solver, Taxi and regtest
-sources and the four provider images set as in the workflow. It owns its Docker
-namespace, private fixture files and daemon, and restores the generated registry
-files during cleanup. `Mobile Chrome` selects the other project. A missing native
-fixture fails the test rather than skipping it.
+Initialize the pinned `regtest` submodule and check out the solver and Taxi at
+the revisions and paths in the [Playwright workflow](.github/workflows/playwright.yml).
+Install and build the solver as shown there. Run either browser project with
+
+```bash
+node --experimental-eventsource scripts/taxi-native-ci.mjs "Google Chrome"
+node --experimental-eventsource scripts/taxi-native-ci.mjs "Mobile Chrome"
+```
+
+The [regtest fixture](regtest/README.md) starts an isolated Taxi, funded solver,
+price feed and relay. Wallet verifies the signed market card, temporarily installs
+the local registries, then runs eight browser cases, the same-quote funding
+recovery proof and a final reclaim case that advances the isolated clock.
+Each browser job rejects skipped, failed or flaky cases and restores the registries.
 
 Append `--manual` locally to keep the app, solver and isolated stack running after
 the primary tests. The harness prints the wallet URL and a loopback stop URL.

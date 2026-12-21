@@ -7,7 +7,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { hex } from '@scure/base'
 import { nativeRegistry } from './taxi-native-registry.mjs'
 import { endpoint, sanitizedError } from './taxi-native-env.mjs'
-import { nativeFundingDiscovery } from './taxi-native-funding.mjs'
+import { fundingFailure, nativeFundingDiscovery } from './taxi-native-funding.mjs'
 
 const key = new Uint8Array(32).fill(3)
 const assetId = 'ab'.repeat(34)
@@ -190,4 +190,23 @@ test('requires credential-free advertised wss endpoints and redacts private fail
     sanitizedError(new Error('bad phrase and secret'), { ARK_MNEMONIC: 'phrase', ARKD_PASSWORD: 'secret' }),
     'bad [redacted] and [redacted]',
   )
+})
+
+test('reports only bounded public ownership fields, never failure prose or arbitrary properties', () => {
+  const error = Object.assign(new Error('password=PRIVATE'), {
+    fundingProofScope: {
+      service: 'arkd',
+      expectedProject: 'taxi-native-a1b2c3d4',
+      observedProject: 'other',
+      expectedHostPort: '32101',
+      bindings: Array.from({ length: 20 }, () => ({ HostIp: '0.0.0.0', HostPort: '32101', privateKey: 'PRIVATE' })),
+      mnemonic: 'PRIVATE',
+    },
+  })
+  const summary = fundingFailure(error)
+  assert.equal(summary.scope.bindings.length, 8)
+  assert.equal(summary.scope.bindings[0].HostIp, '0.0.0.0')
+  assert(!JSON.stringify(summary).includes('PRIVATE'))
+  assert(!JSON.stringify(summary).includes('password'))
+  assert.equal(fundingFailure(undefined).error, 'Error')
 })

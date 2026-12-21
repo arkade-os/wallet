@@ -31,7 +31,7 @@ export function startNativeWebServer(env, options = {}) {
         VITE_SOLVER_REGISTRY_URL: `${url.origin}/solver-registry/regtest.json`,
         VITE_NOSTR_RELAY_URL: endpoint(env, 'TAXI_NATIVE_ADVERTISED_RELAY_URL', ['wss:']),
         VITE_EMULATOR_PUBKEY: requiredValue(env, 'VITE_EMULATOR_PUBKEY'),
-        // The native stack starts only the emulator profile: no Executor answers at the regtest default.
+        // The isolated Taxi stack does not start an Executor.
         VITE_EXECUTOR_ENABLED: 'false',
       },
       ...options,

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { basename, dirname, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parseEnv, promisify } from 'node:util'
+import { promisify } from 'node:util'
 
 const command = promisify(execFile)
 const json = async (path) => JSON.parse(await readFile(path, 'utf8'))
@@ -52,7 +52,7 @@ export function fundingFailure(error) {
 }
 
 export async function nativeFundingDiscovery(card, assetId, feedUrl, fetchImpl = globalThis.fetch) {
-  const { discover } = await import('@arkade-os/solver-discovery')
+  const { assetIdOf, discover } = await import('@arkade-os/solver-discovery')
   const { markets, sources } = await discover({
     registries: [],
     localCards: [{ card, network: 'regtest' }],
@@ -68,8 +68,8 @@ export async function nativeFundingDiscovery(card, assetId, feedUrl, fetchImpl =
       (market) =>
         market.solver === 'wallet-native' &&
         market.sourceType === 'local' &&
-        market.base_asset.id === 'arkade:regtest/slip44:1' &&
-        market.quote_asset.id === `arkade:regtest/asset:${assetId}` &&
+        assetIdOf(market.base_asset) === 'arkade:regtest/slip44:1' &&
+        assetIdOf(market.quote_asset) === `arkade:regtest/asset:${assetId}` &&
         market.price_feed === feedUrl &&
         market.discovery_pubkey === card.discovery_pubkey,
     ),
@@ -78,81 +78,23 @@ export async function nativeFundingDiscovery(card, assetId, feedUrl, fetchImpl =
   return { registryUrl: null, snapshot: markets, network: 'regtest', transportCards: null }
 }
 
-export async function assertNativeFundingOwnership(
-  walletRoot = process.cwd(),
-  nativeEnvFile = process.env.TAXI_NATIVE_REGTEST_ENV_FILE,
-  runCommand = command,
-) {
-  walletRoot = resolve(walletRoot)
-  assert(nativeEnvFile, 'Provide the private native wallet env file')
-  nativeEnvFile = resolve(nativeEnvFile)
-  const namespace = basename(dirname(nativeEnvFile))
-  assert.match(namespace, /^taxi-native-[0-9a-f]{8}$/)
-  const root = resolve(walletRoot, '.local-tests', namespace)
-  assert.equal(nativeEnvFile, resolve(root, 'wallet.env'))
-  const env = parseEnv(await readFile(nativeEnvFile, 'utf8'))
-  const infrastructureFile = resolve(env.TAXI_REGTEST_ENV_FILE)
-  assert.equal(infrastructureFile, resolve(root, 'infrastructure.env'))
-  const infrastructure = parseEnv(await readFile(infrastructureFile, 'utf8'))
-  assert.equal(infrastructure.REGTEST_PROJECT, namespace)
-  assert.equal(infrastructure.REGTEST_CONTAINER_PREFIX, `${namespace}-`)
-  const state = await json(resolve(walletRoot, '.local-tests/native-ci-state.json'))
-  assert.equal(state.namespace, namespace)
-  assert.equal(state.root, root)
-  assert.equal(state.infrastructureEnv, infrastructureFile)
-  assert.equal(state.taxiStarted, true)
-  const operatorUrl = loopback(env.TAXI_REGTEST_ARKD_URL)
-  assert.equal(operatorUrl, `http://127.0.0.1:${infrastructure.ARKD_PORT}`)
-  const adminUrl = loopback(env.TAXI_REGTEST_ADMIN_URL)
-  assert.equal(adminUrl, `http://127.0.0.1:${infrastructure.TAXI_ADMIN_PORT}`)
-  loopback(env.TAXI_NATIVE_WALLET_URL)
-  for (const [service, internalPort, hostPort] of [
-    ['arkd', 7070, infrastructure.ARKD_PORT],
-    ['taxi', 8081, infrastructure.TAXI_ADMIN_PORT],
-  ]) {
-    const { stdout } = await runCommand(
-      'docker',
-      [
-        'inspect',
-        '--format',
-        `{{index .Config.Labels "com.docker.compose.project"}}\n{{json (index .NetworkSettings.Ports "${internalPort}/tcp")}}`,
-        `${namespace}-${service}`,
-      ],
-      { windowsHide: true, timeout: 10_000 },
-    )
-    const [project, ports] = stdout.trim().split(/\r?\n/)
-    let bindings
-    try {
-      bindings = JSON.parse(ports)
-      assert.equal(project, namespace)
-      assert.deepEqual(bindings, [{ HostIp: '127.0.0.1', HostPort: hostPort }])
-    } catch (error) {
-      error.fundingProofScope = {
-        service,
-        expectedProject: namespace,
-        observedProject: project,
-        expectedHostPort: hostPort,
-        bindings,
-      }
-      throw error
-    }
-  }
-  return { walletRoot, env, infrastructureFile, infrastructure, namespace, root, operatorUrl, adminUrl }
-}
-
 export async function runFundingProof(
   walletRoot = process.cwd(),
   nativeEnvFile = process.env.TAXI_NATIVE_REGTEST_ENV_FILE,
 ) {
-  const scope = await assertNativeFundingOwnership(walletRoot, nativeEnvFile)
+  const { assertTaxiRfqOwnership } = await import('../regtest/lib/taxi-rfq-ownership.mjs')
+  walletRoot = resolve(walletRoot)
+  const scope = await assertTaxiRfqOwnership(walletRoot, nativeEnvFile)
   const { env, infrastructureFile, infrastructure, namespace, root, operatorUrl, adminUrl } = scope
-  walletRoot = scope.walletRoot
+  loopback(env.TAXI_NATIVE_WALLET_URL)
   const { refs } = await import(pathToFileURL(resolve(walletRoot, 'scripts/taxi-native-ci.mjs')).href)
   const source = {
     wallet: undefined,
     solver: undefined,
     taxi: undefined,
-    regtest: refs.regtest,
+    regtest: (
+      await command('git', ['rev-parse', 'HEAD:regtest'], { cwd: walletRoot, windowsHide: true })
+    ).stdout.trim(),
   }
   for (const [name, path] of [
     ['wallet', walletRoot],
@@ -257,7 +199,7 @@ export async function runFundingProof(
     await command(
       process.execPath,
       [
-        resolve(root, 'regtest/regtest.mjs'),
+        resolve(walletRoot, 'regtest/regtest.mjs'),
         'ark',
         '--env',
         infrastructureFile,

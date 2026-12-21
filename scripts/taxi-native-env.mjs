@@ -36,7 +36,7 @@ export function loadNativeEnv({ required = false, fixture = true } = {}) {
       if (typeof values[key] !== 'string') throw new Error(`Native fixture is missing ${key}`)
       env[key] = values[key]
     }
-  } else if (required && fixture) throw new Error('Run taxi-native-setup.mjs to create the native fixture first')
+  } else if (required && fixture) throw new Error('Run taxi-native-ci.mjs to create the native fixture first')
   return env
 }
 

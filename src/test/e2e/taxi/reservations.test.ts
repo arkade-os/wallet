@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { RestIndexerProvider } from '@arkade-os/sdk'
 import {
   actor,
+  walletContexts,
   admin,
   advances,
   fresh,
@@ -21,15 +22,7 @@ import { durableHolds, journal } from './reservationEvidence'
 test('Ambiguous Taxi claim keeps its unspent input reserved across tab and worker restart', async ({
   browser,
 }, testInfo) => {
-  const contexts = await Promise.all(
-    [0, 1, 2].map(() =>
-      browser.newContext({
-        ...testInfo.project.use,
-        ...testInfo.project.use.contextOptions,
-        baseURL: testInfo.project.use.baseURL,
-      }),
-    ),
-  )
+  const contexts = await walletContexts(browser, 3)
   const policy = await admin<Policy>('policy')
   try {
     await admin('policy', 'PATCH', { assetRules: [rule(null)] })

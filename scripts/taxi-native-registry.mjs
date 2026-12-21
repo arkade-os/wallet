@@ -1,3 +1,6 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { endpoint, requiredValue } from './taxi-native-env.mjs'
 import { stableStringify, validateCard, validateIndex, marketNetworkErrors } from '@arkade-os/solver-discovery'
 import { schnorr } from '@noble/curves/secp256k1.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -47,4 +50,30 @@ export function nativeRegistry(rawCard, { assetId, discoveryPubkey, feedUrl, rel
   const valid = validateIndex(index, 'regtest')
   if (!valid.ok) throw new Error(`Invalid native registry index: ${valid.errors.join('; ')}`)
   return index
+}
+
+export async function writeNativeRegistry({ env, rawCard, discoveryPubkey, solverAddress, commit }) {
+  const assetId = requiredValue(env, 'TAXI_NATIVE_RFQ_ASSET_ID')
+  const index = nativeRegistry(rawCard, {
+    assetId,
+    discoveryPubkey,
+    commit,
+    feedUrl: endpoint(env, 'TAXI_NATIVE_PRICE_FEED_URL'),
+    relayUrl: endpoint(env, 'TAXI_NATIVE_ADVERTISED_RELAY_URL', ['wss:']),
+  })
+  const fixture = {
+    TAXI_NATIVE_RFQ_ASSET_ID: assetId,
+    TAXI_NATIVE_RFQ_SOLVER_ADDRESS: solverAddress,
+    TAXI_NATIVE_RFQ_ATOMIC_UNITS: requiredValue(env, 'TAXI_NATIVE_RFQ_ATOMIC_UNITS'),
+    TAXI_NATIVE_RFQ_FARE_SATS: requiredValue(env, 'TAXI_NATIVE_RFQ_FARE_SATS'),
+  }
+  for (const [file, contents] of [
+    ['public/solver-registry/wallet-native.card.json', rawCard],
+    ['public/solver-registry/regtest.json', JSON.stringify(index)],
+    ['public/asset-registry/regtest.json', JSON.stringify([assetId])],
+    [requiredValue(env, 'TAXI_NATIVE_REGTEST_FIXTURE_FILE'), JSON.stringify(fixture)],
+  ]) {
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, contents)
+  }
 }

@@ -861,6 +861,22 @@ describe('Send screen', () => {
     return { payment, resume, forget }
   }
 
+  const pendingAssetPayment = (over: Record<string, string> = {}) => ({
+    quoteId: 'original-quote',
+    arkAddress:
+      'tark1qplnj2gett9j483fchy6chaxn4y52c4g7n5djh9xua3ywdxw0ldatc3e9xcj9xpx0r5tmr0dgvu2f4s352muklg0tcxx0scnnkraajy9jgz4xl',
+    assetId: '44'.repeat(32),
+    amount: '500',
+    payAmountSats: '1000',
+    ...over,
+  })
+  const pendingAssetWallet = () =>
+    ({
+      ...mockSvcWallet,
+      getAddress: () => 'tark1ownaddress',
+      getBoardingAddress: async () => 'bcrt1ownaddress',
+    }) as typeof mockSvcWallet
+
   it.each(['returned', 'unresolved'] as const)(
     'restores the bitcoin amount field when a pending Taxi payment is %s',
     async (outcome) => {
@@ -1264,14 +1280,7 @@ describe('Send screen', () => {
   )
 
   it.each([undefined, 2])('restores original Taxi asset units (%s decimals)', async (decimals) => {
-    const pending = {
-      quoteId: 'original-quote',
-      arkAddress:
-        'tark1qplnj2gett9j483fchy6chaxn4y52c4g7n5djh9xua3ywdxw0ldatc3e9xcj9xpx0r5tmr0dgvu2f4s352muklg0tcxx0scnnkraajy9jgz4xl',
-      assetId: '44'.repeat(32),
-      amount: '1000',
-      payAmountSats: '1000',
-    }
+    const pending = pendingAssetPayment({ amount: '1000' })
     vi.mocked(getPendingAssetPayment).mockResolvedValue(pending)
     const checkAssetPayment = vi.fn().mockResolvedValue({ id: pending.quoteId, fundingTxid: 'original-txid' })
     const navigate = vi.fn()
@@ -1289,11 +1298,7 @@ describe('Send screen', () => {
                 ? []
                 : [[pending.assetId, { cachedAt: 0, metadata: { name: 'Asset', ticker: 'ASSET', decimals } }]],
             ),
-            svcWallet: {
-              ...mockSvcWallet,
-              getAddress: () => 'tark1ownaddress',
-              getBoardingAddress: async () => 'bcrt1ownaddress',
-            } as any,
+            svcWallet: pendingAssetWallet(),
           },
           navigationContext: { ...mockNavigationContextValue, navigate },
         })}
@@ -1321,14 +1326,7 @@ describe('Send screen', () => {
   it.each(['absent', 'unreadable'] as const)(
     'refreshes the pending form only after a successful journal reread (%s)',
     async (journal) => {
-      const pending = {
-        quoteId: 'original-quote',
-        arkAddress:
-          'tark1qplnj2gett9j483fchy6chaxn4y52c4g7n5djh9xua3ywdxw0ldatc3e9xcj9xpx0r5tmr0dgvu2f4s352muklg0tcxx0scnnkraajy9jgz4xl',
-        assetId: '44'.repeat(32),
-        amount: '500',
-        payAmountSats: '1000',
-      }
+      const pending = pendingAssetPayment()
       vi.mocked(getPendingAssetPayment).mockResolvedValue(pending)
       const checkAssetPayment = vi.fn().mockImplementation(async () => {
         if (journal === 'absent') vi.mocked(getPendingAssetPayment).mockResolvedValue(undefined)
@@ -1342,11 +1340,7 @@ describe('Send screen', () => {
             navigationContext: { ...mockNavigationContextValue, navigate },
             walletContext: {
               ...mockWalletContextValue,
-              svcWallet: {
-                ...mockSvcWallet,
-                getAddress: () => 'tark1ownaddress',
-                getBoardingAddress: async () => 'bcrt1ownaddress',
-              } as any,
+              svcWallet: pendingAssetWallet(),
             },
           })}
         </SwapsContext.Provider>,
@@ -1502,21 +1496,11 @@ describe('Send screen', () => {
   })
 
   it('refuses the restored native payment after switching wallet identity', async () => {
-    const pending = {
-      quoteId: 'original-quote',
-      arkAddress: 'original-recipient',
-      assetId: '44'.repeat(32),
-      amount: '500',
-      payAmountSats: '1000',
-    }
+    const pending = pendingAssetPayment({ arkAddress: 'original-recipient' })
     vi.mocked(getPendingAssetPayment).mockResolvedValueOnce(pending).mockResolvedValue(undefined)
     const checkAssetPayment = vi.fn()
     const quoteAssetPayment = vi.fn()
-    const wallet = {
-      ...mockSvcWallet,
-      getAddress: () => 'tark1ownaddress',
-      getBoardingAddress: async () => 'bcrt1ownaddress',
-    }
+    const wallet = pendingAssetWallet()
     const form = (svcWallet: typeof wallet) => (
       <SwapsContext.Provider value={{ checkAssetPayment, quoteAssetPayment } as never}>
         {sendForm({ walletContext: { ...mockWalletContextValue, svcWallet: svcWallet as any } })}
@@ -1560,6 +1544,7 @@ describe('Send screen', () => {
       const key = await SingleKey.fromHex(signer).xOnlyPublicKey()
       receiver = new ArkAddress(key, key, 'tark').encode()
     })
+    beforeEach(() => vi.stubGlobal('PointerEvent', MouseEvent))
     afterEach(() => {
       vi.unstubAllEnvs()
       vi.unstubAllGlobals()
@@ -1577,7 +1562,11 @@ describe('Send screen', () => {
     // A new URL each time: the client keeps a URL's terms for 30 s.
     const serveTaxi = (
       rules: object[],
-      { paused = false, reply }: { paused?: boolean | (() => boolean); reply?: () => Promise<Response> } = {},
+      {
+        paused = false,
+        reply,
+        receiverOnly = false,
+      }: { paused?: boolean | (() => boolean); reply?: () => Promise<Response>; receiverOnly?: boolean } = {},
     ) => {
       const url = `http://taxi-${++taxis}.test`
       const info = () => ({
@@ -1592,6 +1581,7 @@ describe('Send screen', () => {
         paused: typeof paused === 'function' ? paused() : paused,
       })
       vi.stubGlobal('fetch', vi.fn(reply ?? (async () => new Response(JSON.stringify(info())))))
+      vi.stubEnv('VITE_TAXI_URL', receiverOnly ? OWN_TAXI : url)
       return url
     }
     type Taxi = { payer: 'receiver' | 'sender'; url: string }
@@ -1649,13 +1639,15 @@ describe('Send screen', () => {
     const sentWith = () => vi.mocked(sendDirectTaxi).mock.calls[0][0]
 
     it('sends a sub-dust amount through a free recycle when the request asks the receiver to repay', async () => {
-      const url = serveTaxi([
-        rule(null, 'either', [
-          ['paid', 'sats', 5],
-          ['free', 'sats', 0],
-        ]),
-      ])
-      vi.stubEnv('VITE_TAXI_URL', OWN_TAXI)
+      const url = serveTaxi(
+        [
+          rule(null, 'either', [
+            ['paid', 'sats', 5],
+            ['free', 'sats', 0],
+          ]),
+        ],
+        { receiverOnly: true },
+      )
       vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
       const navigate = renderTaxiForm({ recipient: satsRequest({ payer: 'receiver', url }) })
       fireEvent.click(await continueWhenReady())
@@ -1675,7 +1667,6 @@ describe('Send screen', () => {
       ['a request whose sender pays', (url) => satsRequest({ payer: 'sender', url })],
     ])('sends a sub-dust amount to %s as a plain coin, never a recycle', async (_, recipient) => {
       const url = serveTaxi([rule(null, 'either', [['free', 'sats', 0]])])
-      vi.stubEnv('VITE_TAXI_URL', url)
       const navigate = renderTaxiForm({ recipient: recipient(url), arkAddress: receiver, satoshis: 100 })
       fireEvent.click(await continueWhenReady())
       await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
@@ -1688,7 +1679,6 @@ describe('Send screen', () => {
       ['a request whose sender pays', (url) => assetRequest({ payer: 'sender', url })],
     ])('never sends an asset to %s through a recycle', async (_, recipient) => {
       const url = serveTaxi([rule('*', 'either', [['free', 'sats', 0]])])
-      vi.stubEnv('VITE_TAXI_URL', url)
       const navigate = renderTaxiForm(assetSend(recipient(url)))
       fireEvent.click(await continueWhenReady())
       await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
@@ -1696,13 +1686,15 @@ describe('Send screen', () => {
     })
 
     it('sends an asset through a free recycle when the request asks the receiver to repay', async () => {
-      const url = serveTaxi([
-        rule('*', 'either', [
-          ['paid', 'sats', 5],
-          ['free', 'sats', 0],
-        ]),
-      ])
-      vi.stubEnv('VITE_TAXI_URL', OWN_TAXI)
+      const url = serveTaxi(
+        [
+          rule('*', 'either', [
+            ['paid', 'sats', 5],
+            ['free', 'sats', 0],
+          ]),
+        ],
+        { receiverOnly: true },
+      )
       vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
       const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })))
       fireEvent.click(await continueWhenReady())
@@ -1717,7 +1709,6 @@ describe('Send screen', () => {
 
     it('sends an asset through a free sponsored delivery, confirming only the amount', async () => {
       const url = serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])])
-      vi.stubEnv('VITE_TAXI_URL', url)
       quoting({ mode: 'sponsored', assetId, assetAmount: 1_000n, fareCurrency: 'asset', fareUnits: 0n })
       const navigate = renderTaxiForm(assetSend())
       fireEvent.click(await continueWhenReady())
@@ -1734,7 +1725,7 @@ describe('Send screen', () => {
       ],
       ['cannot be reached', () => serveTaxi([], { reply: () => Promise.reject(new TypeError('fetch failed')) })],
     ])('sends an asset plainly when the Taxi %s', async (_, taxi) => {
-      vi.stubEnv('VITE_TAXI_URL', taxi())
+      taxi()
       const navigate = renderTaxiForm(assetSend())
       fireEvent.click(await continueWhenReady())
       await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
@@ -1742,13 +1733,15 @@ describe('Send screen', () => {
     })
 
     it('pays the cheapest recycle fare when the sats cannot carry a partial send plainly', async () => {
-      const url = serveTaxi([
-        rule('*', 'recycle', [
-          ['dear', 'sats', 9],
-          ['cheap', 'sats', 5],
-        ]),
-      ])
-      vi.stubEnv('VITE_TAXI_URL', OWN_TAXI)
+      const url = serveTaxi(
+        [
+          rule('*', 'recycle', [
+            ['dear', 'sats', 9],
+            ['cheap', 'sats', 5],
+          ]),
+        ],
+        { receiverOnly: true },
+      )
       quoting({ mode: 'recycle', assetId, assetAmount: 1_000n, fareCurrency: 'sats', fareUnits: 5n })
       const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })), { sats: 300 })
       fireEvent.click(await continueWhenReady())
@@ -1760,7 +1753,6 @@ describe('Send screen', () => {
 
     it('pays a sponsored fare in the asset when the sats cannot carry a partial send plainly', async () => {
       const url = serveTaxi([rule('*', 'either', [['fee', 'sameAsset', 200]])])
-      vi.stubEnv('VITE_TAXI_URL', url)
       quoting({ mode: 'sponsored', assetId, assetAmount: 1_000n, fareCurrency: 'asset', fareUnits: 200n })
       const navigate = renderTaxiForm(assetSend(), { sats: 300 })
       fireEvent.click(await continueWhenReady())
@@ -1781,7 +1773,7 @@ describe('Send screen', () => {
     })
 
     it('sends a partial asset plainly when its asset coin carries the receiver’s output', async () => {
-      vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'either', [['fee', 'sameAsset', 200]])]))
+      serveTaxi([rule('*', 'either', [['fee', 'sameAsset', 200]])])
       const navigate = renderTaxiForm(assetSend(), { sats: 400 })
       fireEvent.click(await continueWhenReady())
       await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails))
@@ -1805,20 +1797,14 @@ describe('Send screen', () => {
         /^Taxi unavailable: it can.t be reached$/,
       ],
     ])('refuses a partial asset send out loud when %s', async (_, taxi, reason) => {
-      vi.stubEnv('VITE_TAXI_URL', taxi())
+      taxi()
       renderTaxiForm(assetSend(), { sats: 300 })
       expect(await screen.findByTestId('error-message')).toHaveTextContent(reason)
       expect(screen.getByText('Continue').closest('button')).toBeDisabled()
     })
 
     it.each<[string, (url: string) => SendInfo]>([
-      [
-        'an asset',
-        (url) => {
-          vi.stubEnv('VITE_TAXI_URL', url)
-          return assetSend()
-        },
-      ],
+      ['an asset', () => assetSend()],
       [
         'a sub-dust amount its receiver asked a Taxi to carry',
         (url) => ({ recipient: satsRequest({ payer: 'receiver', url }) }),
@@ -1858,10 +1844,7 @@ describe('Send screen', () => {
 
     it('re-reads the Taxi after a failed send, so the retry follows its current terms', async () => {
       let paused = false
-      vi.stubEnv(
-        'VITE_TAXI_URL',
-        serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])], { paused: () => paused }),
-      )
+      serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])], { paused: () => paused })
       vi.mocked(sendDirectTaxi).mockImplementation(async () => {
         paused = true
         throw new Error('Taxi is paused')
@@ -1924,8 +1907,7 @@ describe('Send screen', () => {
         },
       ],
     ])('clears a failed Taxi send’s error once the %s changes', async (_, edit) => {
-      vi.stubGlobal('PointerEvent', MouseEvent)
-      vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])]))
+      serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])])
       const refusal = 'operator-fare output is below the covenant dust floor 330'
       vi.mocked(sendDirectTaxi).mockRejectedValue(new Error(refusal))
       renderTaxiForm(assetSend())
@@ -1936,9 +1918,7 @@ describe('Send screen', () => {
     })
 
     it('never lets a request’s recycle consent for one asset carry another', async () => {
-      vi.stubGlobal('PointerEvent', MouseEvent)
       const url = serveTaxi([rule('*', 'either', [['free', 'sats', 0]])])
-      vi.stubEnv('VITE_TAXI_URL', url)
       vi.mocked(sendDirectTaxi).mockResolvedValue('taxi-txid')
       const navigate = renderTaxiForm(assetSend(assetRequest({ payer: 'receiver', url })), { other: 5_000n })
       await continueWhenReady()
@@ -1952,7 +1932,6 @@ describe('Send screen', () => {
     })
 
     it('keeps a request that names a sats amount a bitcoin send, even when an asset is picked', async () => {
-      vi.stubGlobal('PointerEvent', MouseEvent)
       renderTaxiForm({ recipient: satsRequest() })
       await waitFor(() => expect(screen.getByTestId('asset-selector')).toHaveTextContent('Bitcoin'))
       fireEvent.click(screen.getByTestId('asset-selector'))
@@ -1998,7 +1977,7 @@ describe('Send screen', () => {
     })
 
     it('checks an app request own held Taxi submission without denying or sending again', async () => {
-      vi.stubEnv('VITE_TAXI_URL', serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])]))
+      serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])])
       const resume = vi.fn().mockResolvedValue('new-taxi-txid')
       const pending = new PendingDirectTaxi(
         {
@@ -2059,8 +2038,6 @@ describe('Send screen', () => {
       ['native', 'BBB'],
     ] as const)('keeps %s quote approval paired with its asset after switching to %s', async (rail, selection) => {
       const url = serveTaxi([rule('*', 'recycle', [['free', 'sameAsset', 0]])])
-      vi.stubEnv('VITE_TAXI_URL', url)
-      vi.stubGlobal('PointerEvent', MouseEvent)
       const otherId = '22'.repeat(34)
       let releaseQuote!: () => void
       const quoteReady = new Promise<void>((resolve) => {

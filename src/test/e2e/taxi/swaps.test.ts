@@ -4,7 +4,18 @@ import type { OfferSwapRecord } from '@arkade-os/swap'
 import { ASSET_CARRIER_SATS, bindingProgram } from '@arkade-os/swap/protocol'
 import { hex } from '@scure/base'
 import { navigateHome, navigateToSwaps } from '../utils'
-import { actor, admin, advances, importAsset, ledger, nativeOffers, shift, tr, type Actor } from './helpers'
+import {
+  actor,
+  walletContexts,
+  admin,
+  advances,
+  importAsset,
+  ledger,
+  nativeOffers,
+  shift,
+  tr,
+  type Actor,
+} from './helpers'
 
 type RecordedBinding = NonNullable<OfferSwapRecord['binding']>
 
@@ -196,11 +207,7 @@ for (const reverse of [false, true]) {
         process.env.TAXI_REGTEST_ARKD_URL ?? 'http://localhost:7070',
       ).getAssetDetails(assetId)
       expect(details.metadata?.decimals).toBe(0)
-      const context = await browser.newContext({
-        ...info.project.use,
-        ...info.project.use.contextOptions,
-        baseURL: info.project.use.baseURL,
-      })
+      const [context] = await walletContexts(browser, 1)
       try {
         const trader = await actor(await context.newPage(), 100_000)
         await importAsset(trader, assetId)
