@@ -8,8 +8,8 @@ import { promisify } from 'node:util'
 import { writeNativeRegistry } from './taxi-native-registry.mjs'
 
 export const refs = Object.freeze({
-  solver: '5155345591b386e18d05fe23732c30d4f9db93b4',
-  taxi: 'def9ce4487b5e30d6a4c524e0b43eeb0a979a352',
+  solver: '7c03e85bada42e414d03588e62f9d6e362e9aad0',
+  taxi: 'e9d7be237b6eddb2c4c3fbd0a9ed5ddf654b0602',
 })
 const projects = ['Mobile Chrome', 'Google Chrome']
 const registryPaths = [
