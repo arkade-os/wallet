@@ -1,32 +1,16 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import {
-  TaxiActivityStore,
-  claimKey,
-  taxiActivityTxids as storedTxids,
-  type TaxiActivity as StoredTaxiActivity,
-} from '@arkade-taxi/client/wallet'
+import { TaxiActivityStore, type HeldEntry, releaseTxidOf, type TaxiActivity } from '@arkade-taxi/client/wallet'
 import { atomicToUnits } from './assets'
-import { isCanonicalTxid, pluralSats } from './carrierActivity'
-import type { HeldEntry } from './heldCollect'
+import { pluralSats } from './carrierActivity'
 import { prettyHide } from './format'
 import { translate } from './i18n'
 import { consoleError } from './logs'
 import { boundedFetch, taxiClient } from './receiverTaxi'
+import { browserStorage } from './storage'
 import type { CarrierReceiptRows } from './swapDisplay'
 import { Language, type Tx } from './types'
 
-export { taxiActivityKey } from '@arkade-taxi/client/wallet'
-
-/** A record as stored, plus the release that paid out what its Taxi held, which the store keeps but never reads. */
-export type TaxiActivity = StoredTaxiActivity & { releaseTxid?: string }
-
-export const releaseTxidOf = (r: TaxiActivity): string | undefined =>
-  isCanonicalTxid(r.releaseTxid) ? r.releaseTxid : undefined
-
-export const taxiActivityTxids = (r: TaxiActivity): string[] => [
-  ...storedTxids(r),
-  ...[releaseTxidOf(r)].filter((txid): txid is string => Boolean(txid)),
-]
+export { taxiActivityKey, taxiActivityTxids, type TaxiActivity } from '@arkade-taxi/client/wallet'
 
 export type TaxiTone = 'pending' | 'failed' | 'done' | 'void'
 
@@ -38,11 +22,7 @@ export interface TaxiActivityView {
 }
 
 const activityStore = new TaxiActivityStore({
-  storage: {
-    getItem: (key) => localStorage.getItem(key),
-    setItem: (key, value) => localStorage.setItem(key, value),
-    removeItem: (key) => localStorage.removeItem(key),
-  },
+  storage: browserStorage,
   client: (url) => taxiClient(url, boundedFetch),
   onError: (error, message) => consoleError(error, message),
 })
@@ -64,20 +44,8 @@ export const useTaxiActivity = (network: string): TaxiActivity[] => {
   return useMemo(() => readTaxiActivity(network), [version, network])
 }
 
-/** Notes on this wallet's record of `held` the release that paid it out. */
-export const recordTaxiRelease = (network: string, url: string, held: HeldEntry, releaseTxid: string): void => {
-  if (!isCanonicalTxid(releaseTxid)) return
-  const r = readTaxiActivity(network).find(
-    (r) => r.role === held.owner && r.taxiUrl === url && r.transferId === held.transferId,
-  )
-  if (!r || r.releaseTxid === releaseTxid) return
-  const next: TaxiActivity = { ...r, releaseTxid }
-  recordTaxiActivity(next)
-}
-
-/** By claim key alone, so a page that has not heard the entry listed since a reload can tell. */
-export const isTaxiReleased = (network: string, key: string): boolean =>
-  readTaxiActivity(network).some((r) => claimKey(r.taxiUrl, r.transferId) === key && releaseTxidOf(r))
+export const recordTaxiRelease = activityStore.recordRelease
+export const isTaxiReleased = activityStore.isReleased
 
 /** What collecting `held` costs, in the receipt's units. */
 export const heldFareText = (

@@ -4,6 +4,16 @@ import { Config, LnSendActivity, Wallet } from '../lib/types'
 import { consoleError } from './logs'
 import { isValidUrl } from './validators'
 
+export const browserStorage = {
+  get length() {
+    return localStorage.length
+  },
+  key: (index: number) => localStorage.key(index),
+  getItem: (key: string) => localStorage.getItem(key),
+  setItem: (key: string, value: string) => localStorage.setItem(key, value),
+  removeItem: (key: string) => localStorage.removeItem(key),
+}
+
 // clear localStorage but persist config (with asset data reset)
 export async function clearStorage(): Promise<void> {
   const config = readConfigFromStorage()

@@ -12,6 +12,7 @@ import { ReceiverClaimsContext, ReceiverClaimsProvider } from '../../providers/r
 import { claimKey, type walletClaimWatch } from '../../lib/receiverClaims'
 import { translations } from '../../lib/i18n'
 import { rememberReceiverTaxi } from '../../lib/storage'
+import { heldCoinFixture, heldOwnerKey, ownerKey } from '../lib/heldCoin'
 import { mockOperatorContextValue, mockConfigContextValue, mockWalletContextValue } from '../screens/mocks'
 
 const TAXI = 'https://taxi.test'
@@ -48,7 +49,6 @@ const activity = vi.hoisted(() => {
 const collecting = vi.hoisted(() => ({ coins: [] as unknown[], journal: [] as unknown[], collectHeld: vi.fn() }))
 vi.mock('@arkade-taxi/client/wallet', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@arkade-taxi/client/wallet')>()),
-  heldCoin: (_held: unknown, coins: unknown[]) => coins[0],
   collectHeld: collecting.collectHeld,
 }))
 
@@ -94,7 +94,6 @@ vi.mock('../../lib/taxiActivity', () => ({
   watchTaxiActivity: activity.watch,
   readTaxiActivity: () => activity.records,
   useTaxiActivity: () => activity.records,
-  releaseTxidOf: (r: { releaseTxid?: string }) => r.releaseTxid,
   recordTaxiActivity: () => {},
   recordTaxiRelease: activity.release,
   isTaxiReleased: () => false,
@@ -108,8 +107,11 @@ vi.mock('../../lib/directTaxiSend', () => ({
 vi.mock('../../lib/taxiInputReservations', () => ({
   reconcileTaxiInputReservations: async () => {},
   reserveTaxiClaim: async () => {},
-  readTaxiInputReservations: async () => collecting.journal,
-  reserveTaxiInputs: async () => ({ release: async () => {} }),
+  collectReservations: () => ({
+    list: async () => collecting.journal,
+    reserve: async () => ({ release: async () => {} }),
+    free: async () => {},
+  }),
 }))
 vi.mock('../../lib/swapRepository', () => ({ unreservedCoins: async () => collecting.coins }))
 vi.mock('../../screens/Wallet/Receive/ClaimSheet', () => ({
@@ -355,7 +357,7 @@ describe('Taxi activity', () => {
     const released = {
       transferId: 't9',
       owner: 'sender',
-      ownerKey: '07'.repeat(32),
+      ownerKey: heldOwnerKey,
       state: 'released',
       owedSats: '100',
       fareSats: '0',
@@ -369,7 +371,7 @@ describe('Taxi activity', () => {
     renderClaims({
       svcWallet: {
         ...walletWith(async () => []),
-        identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(7) },
+        identity: { xOnlyPublicKey: async () => ownerKey },
       },
     })
 
@@ -382,16 +384,16 @@ describe('Taxi activity', () => {
       ),
     )
     expect(activity.release).toHaveBeenCalledTimes(1)
-    expect(feed.senderKeys).toEqual([['07'.repeat(32)]])
+    expect(feed.senderKeys).toEqual([[heldOwnerKey]])
   })
 
   it('collects a free entry a Taxi holds for this wallet by itself, and records its release', async () => {
     rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
-    const coin = { txid: '33'.repeat(32), vout: 0, value: 1_000 }
+    const coin = heldCoinFixture('33', 1_000)
     const entry = {
       transferId: 't9',
       owner: 'sender',
-      ownerKey: '07'.repeat(32),
+      ownerKey: heldOwnerKey,
       state: 'held',
       owedSats: '100',
       fareSats: '0',
@@ -408,7 +410,7 @@ describe('Taxi activity', () => {
       renderClaims({
         svcWallet: {
           ...walletWith(async () => []),
-          identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(7) },
+          identity: { xOnlyPublicKey: async () => ownerKey },
         },
       })
 
@@ -442,7 +444,7 @@ describe('Taxi activity', () => {
   })
   const asSender = {
     ...walletWith(async () => []),
-    identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(7) },
+    identity: { xOnlyPublicKey: async () => ownerKey },
   }
   const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
 
@@ -457,7 +459,7 @@ describe('Taxi activity', () => {
     const entry = {
       transferId: 't7',
       owner: 'sender',
-      ownerKey: '07'.repeat(32),
+      ownerKey: heldOwnerKey,
       state: 'released',
       owedSats: '100',
       fareSats: '0',
@@ -477,7 +479,7 @@ describe('Taxi activity', () => {
       expect(activity.release).toHaveBeenCalledTimes(1)
       expect(feed.urls).toEqual([PAYEE])
       expect(feed.calls).toEqual([[]])
-      expect(feed.senderKeys).toEqual([['07'.repeat(32)]])
+      expect(feed.senderKeys).toEqual([[heldOwnerKey]])
       expect(offered().textContent).toBe('')
     } finally {
       activity.records = []
@@ -489,7 +491,7 @@ describe('Taxi activity', () => {
     const entry = {
       transferId: 't7',
       owner: 'sender',
-      ownerKey: '07'.repeat(32),
+      ownerKey: heldOwnerKey,
       state: 'held',
       owedSats: '100',
       fareSats: '0',
@@ -503,7 +505,7 @@ describe('Taxi activity', () => {
       { ...entry, transferId: 't5', fareSats: '5' },
       { ...entry, transferId: 't4', asset },
     ]
-    collecting.coins = [{ txid: '33'.repeat(32), vout: 0, value: 1_000 }]
+    collecting.coins = [heldCoinFixture('33', 1_000)]
     collecting.collectHeld.mockResolvedValue('ee'.repeat(32))
     Object.assign(feed, { claims: [], held: [entry, ...charging], urls: [], calls: [], senderKeys: [] })
     Object.defineProperty(navigator, 'locks', { value: {}, configurable: true })
@@ -544,7 +546,7 @@ describe('Taxi activity', () => {
     const released = {
       transferId: 't9',
       owner: 'sender',
-      ownerKey: '07'.repeat(32),
+      ownerKey: heldOwnerKey,
       state: 'released',
       owedSats: '100',
       fareSats: '0',
@@ -577,7 +579,7 @@ describe('Taxi activity', () => {
     const heldEntry = (transferId: string, over: Record<string, unknown> = {}) => ({
       transferId,
       owner: 'sender',
-      ownerKey: '07'.repeat(32),
+      ownerKey: heldOwnerKey,
       state: 'held',
       owedSats: '100',
       fareSats: '0',

@@ -88,7 +88,14 @@ import {
 } from '../../../components/ui/dropdown-menu'
 import { hapticLight } from '../../../lib/haptics'
 import { getDefaultTaxiUrlForNetwork, getReceiverTaxiUrlForNetwork, testDomains } from '../../../lib/constants'
-import { planAssetSend, planSubdustSend, taxiTargetFor } from '../../../lib/taxiPlan'
+import {
+  planAssetSend,
+  planSubdustSend,
+  taxiSendRequest,
+  taxiSendTarget,
+  taxiTargetFor,
+  vetFreeBitcoinTaxi,
+} from '@arkade-taxi/client/wallet'
 import UnverifiedBadge from '../../../components/UnverifiedBadge'
 import { useTranslation } from '../../../providers/language'
 import {
@@ -104,13 +111,7 @@ import {
 } from '../../../lib/directTaxiSend'
 import { useTaxiPaymentGuard } from '../../../hooks/useTaxiPaymentGuard'
 import { useTaxiInfo } from '../../../hooks/useTaxiInfo'
-import {
-  arkadeContextOf,
-  TAXI_REFUSAL_TEXT,
-  vetAssetTaxi,
-  vetBitcoinTaxi,
-  type TaxiInfo,
-} from '../../../lib/receiverTaxi'
+import { arkadeContextOf, TAXI_REFUSAL_TEXT, vetAssetTaxi } from '../../../lib/receiverTaxi'
 import { CashContext } from '../../../providers/cash'
 import ContactPicker from '../../../components/ContactPicker'
 import Checkbox from '../../../components/Checkbox'
@@ -229,13 +230,6 @@ const vetContextOf = (operatorInfo: Parameters<typeof arkadeContextOf>[0]): VetC
   }
 }
 
-// Named, because without a fareId vetBitcoinTaxi prices the Taxi's first fare.
-const freeSubdustOffer = (info: TaxiInfo, ctx: VetContext, receiverAddress: string, amount: bigint) => {
-  const offer = vetBitcoinTaxi(info, ctx, { receiverAddress, amount })
-  const free = offer.ok ? offer.fares.find(({ units }) => units === 0n) : undefined
-  return free ? vetBitcoinTaxi(info, ctx, { receiverAddress, amount, fareId: free.fare.id }) : offer
-}
-
 export default function SendForm() {
   const { operatorInfo } = useContext(OperatorContext)
   const { config, effectiveTheme, useFiat } = useContext(ConfigContext)
@@ -326,14 +320,7 @@ export default function SendForm() {
     paused: walletChanged,
   })
 
-  const pendingSendInfo = ({ record }: PendingDirectTaxi | ReturnedDirectTaxi): SendInfo =>
-    record.assetId === undefined
-      ? { arkAddress: record.receiverAddress, satoshis: Number(record.assetAmount) }
-      : {
-          arkAddress: record.receiverAddress,
-          assets: [{ assetId: record.assetId, amount: BigInt(record.assetAmount) }],
-          satoshis: 0,
-        }
+  const pendingSendInfo = ({ record }: PendingDirectTaxi | ReturnedDirectTaxi): SendInfo => taxiSendTarget(record)
 
   useEffect(() => {
     if (!walletChanged) return
@@ -452,7 +439,10 @@ export default function SendForm() {
       ? planSubdustSend(
           bitcoinTaxi?.payer,
           taxiRead.info && vetContext
-            ? freeSubdustOffer(taxiRead.info, vetContext, sendInfo.arkAddress!, BigInt(Math.floor(sendSats)))
+            ? vetFreeBitcoinTaxi(taxiRead.info, vetContext, {
+                receiverAddress: sendInfo.arkAddress!,
+                amount: BigInt(Math.floor(sendSats)),
+              })
             : undefined,
         )
       : undefined
@@ -1332,11 +1322,14 @@ export default function SendForm() {
         txid = await sendDirectTaxi({
           wallet: svcWallet,
           operatorInfo,
-          taxi: { ...(asset ? directRequestTaxi : bitcoinTaxi), url: taxiUrl, fareId: taxiPlan.fareId },
-          receiverAddress: originalSend.arkAddress!,
-          assetId: asset?.assetId,
-          amount: asset ? asset.amount : BigInt(originalSend.satoshis ?? 0),
-          mode: taxiPlan.mode,
+          ...taxiSendRequest({
+            plan: taxiPlan,
+            requestTaxi: asset ? directRequestTaxi : bitcoinTaxi,
+            url: taxiUrl,
+            receiverAddress: originalSend.arkAddress!,
+            asset,
+            satoshis: originalSend.satoshis,
+          }),
           confirmPayment,
         })
       }

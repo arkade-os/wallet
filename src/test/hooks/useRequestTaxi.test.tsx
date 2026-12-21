@@ -3,23 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ArkAddress } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import { TAXI_CHECK_MS, useRequestTaxi, type RequestTaxiAsk } from '../../hooks/useRequestTaxi'
-import { probeBitcoinTaxi, probeOwnTaxi, vetAssetTaxi, vetBitcoinTaxi } from '../../lib/receiverTaxi'
 import fixtures from '../fixtures.json'
-
-vi.mock('../../lib/receiverTaxi', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../lib/receiverTaxi')>()),
-  arkadeContextOf: () => ({ serverKey: new Uint8Array(32), hrp: 'tark', dust: 330n, vtxoMinAmount: 1n }),
-  probeOwnTaxi: vi.fn(),
-  probeBitcoinTaxi: vi.fn(),
-  vetAssetTaxi: vi.fn(),
-  vetBitcoinTaxi: vi.fn(),
-}))
 
 const RECEIVER = fixtures.lib.bip21.arkAddress
 const SCRIPT = hex.encode(ArkAddress.decode(RECEIVER).pkScript)
-const KEY = 'ab'.repeat(32)
-const info = { operatorKey: KEY } as never
-const operator = { network: 'mutinynet', url: 'https://ark.test', signerPubkey: 'cd'.repeat(32) } as never
+const SIGNER = 'ab'.repeat(32)
+const KEY = 'cd'.repeat(32)
+const operator = {
+  network: 'mutinynet',
+  url: 'https://ark.test',
+  signerPubkey: SIGNER,
+  dust: 330n,
+  vtxoMinAmount: 1n,
+} as never
 const holding = (...values: number[]) =>
   ({ getSpendableVtxos: async () => values.map((value) => ({ script: SCRIPT, value })) }) as never
 const ask = (over: Partial<RequestTaxiAsk> = {}): RequestTaxiAsk => ({
@@ -29,77 +25,117 @@ const ask = (over: Partial<RequestTaxiAsk> = {}): RequestTaxiAsk => ({
   receiverAddress: RECEIVER,
   ...over,
 })
-const taxi = (payer: 'receiver' | 'sender') => ({ payer, url: 'https://taxi.test', operatorKey: KEY })
 
-beforeEach(() => {
-  vi.clearAllMocks()
-  vi.mocked(probeOwnTaxi).mockResolvedValue({ ok: true, info })
-  vi.mocked(vetAssetTaxi).mockReturnValue({ ok: true, info, offers: [{ mode: 'recycle', fareId: 'free', units: 0n }] })
-  vi.mocked(probeBitcoinTaxi).mockResolvedValue({
-    ok: true,
-    info,
-    fares: [
-      { fare: { id: 'paid' }, units: 5n },
-      { fare: { id: 'free' }, units: 0n },
-    ],
-  } as never)
-  vi.mocked(vetBitcoinTaxi).mockReturnValue({ ok: true, info, modes: ['recycle', 'purchase', 'sponsored'] } as never)
+type Fare = [id: string, currency: 'sats' | 'sameAsset', units: number]
+const rule = (asset: string | null, claim: 'recycle' | 'either', fares: Fare[]) => ({
+  assetId: asset,
+  enabled: true,
+  claim,
+  maxTopupSats: null,
+  unclaimedMode: 'reclaim',
+  fares: fares.map(([id, currency, units]) => ({ id, currency, pricing: { kind: 'flat', units: String(units) } })),
 })
-afterEach(() => vi.useRealTimers())
+const taxiInfo = (assetRules: object[]) => ({
+  protocolVersion: 1,
+  operatorKey: KEY,
+  serverKey: SIGNER,
+  arkdUrl: 'http://operator.local',
+  dust: '330',
+  vtxoMinAmount: '1',
+  assetRules,
+  maxPerPaymentTopupSats: '100000',
+  paused: false,
+})
+// A new URL each time: the client keeps a URL's terms for 30 s.
+let taxis = 0
+const serve = (body: object | (() => Promise<Response>)) => {
+  const url = `https://taxi-request-${++taxis}.test`
+  const fetch = vi.fn(async () => (typeof body === 'function' ? body() : new Response(JSON.stringify(body))))
+  vi.stubGlobal('fetch', fetch)
+  return url
+}
+const receiveFree = [rule('*', 'either', [['free', 'sats', 0]])]
+const receiveBitcoin = [
+  rule(null, 'either', [
+    ['paid', 'sats', 5],
+    ['free', 'sats', 0],
+  ]),
+]
+const asked = (url: string, payer: 'receiver' | 'sender') => ({
+  checking: false,
+  taxi: { payer, url, operatorKey: KEY },
+})
+
+beforeEach(() => vi.clearAllMocks())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 describe('useRequestTaxi', () => {
   it.each([
-    [330, taxi('receiver')],
-    [329, taxi('sender')],
-  ])('for an asset, with a %i-sat coin, asks for %o', async (coin, expected) => {
-    const { result } = renderHook(() => useRequestTaxi(ask(), operator, holding(coin)))
+    [330, 'receiver'],
+    [329, 'sender'],
+  ] as const)('for an asset, with a %i-sat coin, asks the %s to repay', async (coin, payer) => {
+    const url = serve(taxiInfo(receiveFree))
+    const { result } = renderHook(() => useRequestTaxi(ask({ url }), operator, holding(coin)))
     expect(result.current).toEqual({ checking: true })
-    await waitFor(() => expect(result.current).toEqual({ checking: false, taxi: expected }))
+    await waitFor(() => expect(result.current).toEqual(asked(url, payer)))
   })
 
   it('names no Taxi for an asset the Taxi does not carry', async () => {
-    vi.mocked(vetAssetTaxi).mockReturnValue({ ok: false, reason: 'asset-not-served' })
-    const { result } = renderHook(() => useRequestTaxi(ask(), operator, holding(1_000)))
+    const url = serve(taxiInfo([rule(null, 'either', [['free', 'sats', 0]])]))
+    const { result } = renderHook(() => useRequestTaxi(ask({ url }), operator, holding(1_000)))
     await waitFor(() => expect(result.current).toEqual({ checking: false, taxi: undefined }))
   })
 
   it.each([
-    [100, 230, taxi('receiver')],
+    [100, 230, 'receiver'],
     [100, 229, undefined],
-    [0, 329, taxi('receiver')],
-  ])('for %i sats, with a %i-sat coin, asks for %o through the free fare', async (satoshis, coin, expected) => {
-    const { result } = renderHook(() => useRequestTaxi(ask({ assetId: undefined, satoshis }), operator, holding(coin)))
-    await waitFor(() => expect(result.current).toEqual({ checking: false, taxi: expected }))
-    expect(vi.mocked(vetBitcoinTaxi).mock.calls[0][2]).toMatchObject({ fareId: 'free', amount: BigInt(satoshis || 1) })
-  })
+    [0, 329, 'receiver'],
+  ] as const)(
+    'for %i sats, with a %i-sat coin, asks the %s to repay through the free fare',
+    async (satoshis, coin, payer) => {
+      const url = serve(taxiInfo(receiveBitcoin))
+      const { result } = renderHook(() =>
+        useRequestTaxi(ask({ url, assetId: undefined, satoshis }), operator, holding(coin)),
+      )
+      await waitFor(() =>
+        expect(result.current).toEqual(payer ? asked(url, payer) : { checking: false, taxi: undefined }),
+      )
+    },
+  )
 
   it('gives up after the wait, and a late answer never changes the request', async () => {
     vi.useFakeTimers()
-    let answer!: (result: Awaited<ReturnType<typeof probeOwnTaxi>>) => void
-    vi.mocked(probeOwnTaxi).mockReturnValue(new Promise((resolve) => (answer = resolve)))
-    const { result } = renderHook(() => useRequestTaxi(ask(), operator, holding(1_000)))
+    let answer!: (response: Response) => void
+    const url = serve(() => new Promise((resolve) => (answer = resolve)))
+    const { result } = renderHook(() => useRequestTaxi(ask({ url }), operator, holding(1_000)))
     await act(async () => vi.advanceTimersByTime(TAXI_CHECK_MS))
     expect(result.current).toEqual({ checking: false, taxi: undefined })
-    await act(async () => answer({ ok: true, info }))
+    await act(async () => answer(new Response(JSON.stringify(taxiInfo(receiveFree)))))
     expect(result.current).toEqual({ checking: false, taxi: undefined })
   })
 
   it('checks again for a new address, never showing the old answer for it', async () => {
+    const url = serve(taxiInfo(receiveFree))
     const { result, rerender } = renderHook(
-      ({ address }) => useRequestTaxi(ask({ receiverAddress: address }), operator, holding(1_000)),
+      ({ address }) => useRequestTaxi(ask({ url, receiverAddress: address }), operator, holding(1_000)),
       {
         initialProps: { address: RECEIVER },
       },
     )
-    await waitFor(() => expect(result.current.taxi).toEqual(taxi('receiver')))
-    vi.mocked(probeOwnTaxi).mockReturnValue(new Promise(() => {}))
+    await waitFor(() => expect(result.current).toEqual(asked(url, 'receiver')))
     rerender({ address: fixtures.lib.address.ark[1].address })
     expect(result.current).toEqual({ checking: true })
+    await waitFor(() => expect(result.current).toEqual(asked(url, 'sender')))
   })
 
   it('checks nothing without a Taxi URL', () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
     const { result } = renderHook(() => useRequestTaxi(undefined, operator, holding(1_000)))
     expect(result.current).toEqual({ checking: false })
-    expect(probeOwnTaxi).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

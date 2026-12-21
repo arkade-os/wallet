@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { browserStorage } from '../lib/storage'
+import { useCallback, useEffect, useState } from 'react'
 import type { IWallet } from '@arkade-os/sdk'
 import {
-  getPendingAssetPayment,
-  getPendingDirectTaxi,
-  UnreadableTaxiPayment,
+  checkTaxiPayments,
+  type TaxiPaymentStatus,
+  type PendingAssetPayment,
   type PendingDirectTaxi,
-} from '../lib/directTaxiSend'
-import { UnreadableAssetPayment, type PendingAssetPayment } from '../lib/pendingAssetPayment'
+} from '@arkade-taxi/client/wallet'
+import { getPendingAssetPayment, getPendingDirectTaxi } from '../lib/directTaxiSend'
 
-export type TaxiGuardState = 'checking' | 'clear' | 'pending' | 'unreadable' | 'failed'
-
+export type TaxiGuardState = TaxiPaymentStatus['state']
 export interface TaxiPaymentGuard {
   /** No new send may start in any state but 'clear'. In 'pending' the only action the screen may
    * offer is the check of the payment `found` names. */
@@ -32,70 +32,25 @@ interface TaxiPaymentGuardArgs {
   paused?: boolean
 }
 
-const RETRY_DELAYS = [1000, 2000, 4000]
-
-const unreadableKeyOf = (error: unknown) =>
-  error instanceof UnreadableTaxiPayment || error instanceof UnreadableAssetPayment ? error.key : undefined
-
-type Verdict = Pick<TaxiPaymentGuard, 'state' | 'found' | 'unreadableKey'>
-
 export const useTaxiPaymentGuard = ({ wallet, network, serverUrl, paused }: TaxiPaymentGuardArgs): TaxiPaymentGuard => {
-  const [verdict, setVerdict] = useState<Verdict>({ state: 'checking' })
+  const [verdict, setVerdict] = useState<TaxiPaymentStatus>({ state: 'checking' })
   const [check, setCheck] = useState(0)
-  const timer = useRef<ReturnType<typeof setTimeout>>()
-  const judged = useRef<string | null>(null)
 
   useEffect(() => {
-    if (paused || !wallet) return
-    let active = true
-    let attempt = 0
-    const run = () => {
-      setVerdict({ state: 'checking' })
-      Promise.all([getPendingDirectTaxi(wallet, network, serverUrl), getPendingAssetPayment(wallet, network)])
-        .then(([payment, assetPayment]) => {
-          if (!active) return
-          setVerdict(
-            payment || assetPayment ? { state: 'pending', found: { payment, assetPayment } } : { state: 'clear' },
-          )
-        })
-        .catch((error) => {
-          if (!active) return
-          const unreadableKey = unreadableKeyOf(error)
-          if (unreadableKey !== undefined) {
-            judged.current = localStorage.getItem(unreadableKey)
-            return setVerdict({ state: 'unreadable', unreadableKey })
-          }
-          if (attempt >= RETRY_DELAYS.length) return setVerdict({ state: 'failed' })
-          timer.current = setTimeout(run, RETRY_DELAYS[attempt++])
-        })
-    }
-    run()
-    return () => {
-      active = false
-      clearTimeout(timer.current)
-    }
+    if (paused || !wallet) return setVerdict({ state: 'checking' })
+    return checkTaxiPayments(
+      {
+        storage: browserStorage,
+        direct: () => getPendingDirectTaxi(wallet, network, serverUrl),
+        asset: () => getPendingAssetPayment(wallet, network),
+      },
+      setVerdict,
+    )
   }, [wallet, network, serverUrl, paused, check])
 
   const retry = useCallback(() => setCheck((previous) => previous + 1), [])
-
-  const key = verdict.state === 'unreadable' ? verdict.unreadableKey : undefined
   const discard = useCallback(() => {
-    if (key === undefined) return
-    const raw = localStorage.getItem(key)
-    // Only the record this check judged unreadable: another tab may have put a live payment here
-    // while the question was on screen.
-    if (raw === null || raw !== judged.current) return retry()
-    const copy = `${key}:discarded:${Math.floor(Date.now() / 1000)}`
-    // Nothing is lost: without a readable copy the record stays, and the guard stays blocked.
-    try {
-      localStorage.setItem(copy, raw)
-    } catch {
-      return
-    }
-    if (localStorage.getItem(copy) !== raw) return
-    localStorage.removeItem(key)
-    retry()
-  }, [key, retry])
-
+    if (verdict.state === 'unreadable' && verdict.discard()) retry()
+  }, [verdict, retry])
   return { ...verdict, retry, discard }
 }

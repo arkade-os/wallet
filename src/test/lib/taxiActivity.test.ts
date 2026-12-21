@@ -1,17 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { translate } from '../../lib/i18n'
-import type { HeldEntry } from '../../lib/heldCollect'
-import {
-  isTaxiReleased,
-  readTaxiActivity,
-  recordTaxiActivity,
-  recordTaxiRelease,
-  recordTaxiStatus,
-  releaseTxidOf,
-  taxiActivityTxids,
-  taxiActivityView,
-  type TaxiActivity,
-} from '../../lib/taxiActivity'
+import { taxiActivityTxids, taxiActivityView, type TaxiActivity } from '../../lib/taxiActivity'
 import { Language } from '../../lib/types'
 
 const record = (over: Partial<TaxiActivity>): TaxiActivity => ({
@@ -94,22 +83,5 @@ describe('taxiActivityView', () => {
       tone: 'void',
       explanation: 'The Taxi returned this payment to you.',
     })
-  })
-})
-
-describe('a release on a Taxi record', () => {
-  it('survives the store and a later status update from a copy without it', () => {
-    localStorage.clear()
-    const r = record({ transferId: 'tr_09' })
-    const held = { owner: 'sender', transferId: 'tr_09' } as HeldEntry
-    recordTaxiActivity(r)
-    recordTaxiRelease('regtest', r.taxiUrl, held, 'ee'.repeat(32))
-    recordTaxiStatus(r, { transferId: 'tr_09', state: 'recovered', updatedAt: r.updatedAt + 1 } as never)
-
-    const [stored] = readTaxiActivity('regtest')
-    expect(stored.updatedAt).toBe(r.updatedAt + 1)
-    expect(releaseTxidOf(stored)).toBe('ee'.repeat(32))
-    expect(isTaxiReleased('regtest', `${r.taxiUrl} tr_09`)).toBe(true)
-    expect(isTaxiReleased('regtest', `${r.taxiUrl} tr_10`)).toBe(false)
   })
 })

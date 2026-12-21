@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react'
 import { ArkAddress, type IWallet } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
-import type { OperatorInfo } from '../providers/operator'
-import { consoleError } from '../lib/logs'
-import { unreservedCoins } from '../lib/swapRepository'
-import { planTaxiRequest } from '../lib/taxiPlan'
 import {
   arkadeContextOf,
   boundedFetch,
-  probeBitcoinTaxi,
-  probeOwnTaxi,
-  vetAssetTaxi,
-  vetBitcoinTaxi,
+  planAssetRequest,
+  planBitcoinRequest,
+  probeAssetRequest,
+  probeFreeBitcoinTaxi,
   type TaxiParams,
-} from '../lib/receiverTaxi'
+} from '@arkade-taxi/client/wallet'
+import type { OperatorInfo } from '../providers/operator'
+import { consoleError } from '../lib/logs'
+import { unreservedCoins } from '../lib/swapRepository'
 
 /** How long a QR that would name the Taxi waits for this check before it shows without it, for good. */
 export const TAXI_CHECK_MS = 1_500
@@ -60,31 +59,15 @@ const requestTaxi = async (
         })
       : false
   if (assetId) {
-    const probe = await probeOwnTaxi(url, { ...ctx, assetId })
-    if (!probe.ok) return undefined
-    const offers = vetAssetTaxi(probe.info, ctx, { receiverAddress, assetId, amount: 0n })
-    const freeRecycle = offers.ok && offers.offers.some(({ mode, units }) => mode === 'recycle' && units === 0n)
-    const payer = planTaxiRequest({
-      asset: true,
-      serves: offers.ok,
-      freeRecycle,
-      canRepay: freeRecycle && (await canRepay(ctx.dust)),
-    })
-    return payer && { payer, url, operatorKey: probe.info.operatorKey }
+    const offers = await probeAssetRequest(url, { ...ctx, assetId })
+    const payer = await planAssetRequest(offers, ctx.dust, canRepay)
+    return payer && offers.ok ? { payer, url, operatorKey: offers.info.operatorKey } : undefined
   }
   // With no amount asked, the sender may send the least the Taxi carries, which leaves the most to repay.
   const amount = BigInt(satoshis) > ctx.vtxoMinAmount ? BigInt(satoshis) : ctx.vtxoMinAmount
-  const offer = await probeBitcoinTaxi({ url }, ctx, receiverAddress, amount)
+  const offer = await probeFreeBitcoinTaxi(url, ctx, receiverAddress, amount)
   if (!offer.ok) return undefined
-  const free = offer.fares.find(({ units }) => units === 0n)
-  const vetted = free && vetBitcoinTaxi(offer.info, ctx, { receiverAddress, amount, fareId: free.fare.id })
-  const freeRecycle = Boolean(vetted?.ok && vetted.modes.includes('recycle'))
-  const payer = planTaxiRequest({
-    asset: false,
-    serves: true,
-    freeRecycle,
-    canRepay: freeRecycle && (await canRepay(ctx.dust - amount)),
-  })
+  const payer = await planBitcoinRequest(offer, amount, ctx.dust, canRepay)
   return payer && { payer, url, operatorKey: offer.info.operatorKey }
 }
 

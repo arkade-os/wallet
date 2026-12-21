@@ -11,14 +11,5 @@ const boundedSats = (value: string): bigint => {
   return sats
 }
 
-export const isBoundedSats = (value: string): boolean => {
-  try {
-    boundedSats(value)
-    return true
-  } catch {
-    return false
-  }
-}
-
 export const pluralSats = (value: string, language: Language): string =>
   `${boundedSats(value).toLocaleString('en-US')} ${translate(language, boundedSats(value) === 1n ? 'common.sat' : 'common.sats')}`

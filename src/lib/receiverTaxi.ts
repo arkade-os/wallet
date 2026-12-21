@@ -2,21 +2,7 @@ import { type OperatorInfo, type NetworkName } from '@arkade-os/sdk'
 import { electrumProvider } from './electrum'
 import { arkadeContextOf, type ArkadeContext, type ProbeRefusal } from '@arkade-taxi/client/wallet'
 
-export {
-  arkadeContextOf,
-  boundedFetch,
-  probeBitcoinTaxi,
-  probeOwnTaxi,
-  receiverFareUnits,
-  ruleFor,
-  taxiClient,
-  vetAssetTaxi,
-  vetBitcoinTaxi,
-  type TaxiFare,
-  type TaxiInfo,
-  type TaxiParams,
-  type TaxiProbeContext,
-} from '@arkade-taxi/client/wallet'
+export { arkadeContextOf, boundedFetch, taxiClient, vetAssetTaxi, type TaxiInfo } from '@arkade-taxi/client/wallet'
 
 export const TAXI_REFUSAL_TEXT: Record<ProbeRefusal | 'no-receiver-fare' | 'unverifiable', string> = {
   unreachable: "it can't be reached",

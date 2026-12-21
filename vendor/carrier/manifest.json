@@ -1,30 +1,30 @@
 {
-  "note": "Unreleased Taxi client, covenant and protocol (0.0.0) from arkade-taxi 1476025c, which pin npm @arkade-os/sdk 0.5.21 exactly. Built on Linux in node:24.22.2-bookworm. The SDK and swap themselves come from npm. Archive bytes are immutable.",
-  "assembledAtUtc": "2026-12-18T02:36:36.415Z",
+  "note": "Unreleased Taxi client from 507418fc, covenant and protocol from 1476025c. All are 0.0.0. Client and covenant declare @arkade-os/sdk 0.5.21. Wallet overrides both to its SDK version. Built on Linux in node:24.22.2-bookworm.",
+  "assembledAtUtc": "2026-12-21T09:39:12.176Z",
   "sourceTreeMeaning": "tree and directoryTree identify the package directory; repositoryTree identifies the complete source commit tree.",
   "artifacts": [
     {
       "package": "@arkade-taxi/client",
       "version": "0.0.0",
-      "file": "arkade-taxi-client-0.0.0-1476025c.tgz",
-      "sha256": "c1d26b0d657a8c4eb90c545871e7f10c40be94f0d61fe5f0383a1d6c17e2f0ba",
-      "integrity": "sha512-7cVJePfDyRdDGX3dCrmMEGzAR5bYe5ngPl//i/QfqPWK772yaDmoTVZEcgsmkknmOuCZRnBqxH+5UUqqXzS7Ag==",
-      "bytes": 229554,
+      "file": "arkade-taxi-client-0.0.0-507418fc.tgz",
+      "sha256": "e78446a5a590c15047a98c1ff72e824d682cad9f9e11f590da2cc0319a4ab35d",
+      "integrity": "sha512-ArnyWFA0FCPOEsB5+jl/vOsAO77rSHdy4E+r5YYYNyOgYIGcbkkwRetWjSJI2v7NyYWVB2esfs57sVKOcmRG7Q==",
+      "bytes": 271685,
       "license": "MIT",
       "source": {
         "repository": "https://github.com/ArkLabsHQ/arkade-taxi.git",
-        "commit": "1476025ce9ef907d156da494159548ef86fe11f5",
+        "commit": "507418fc0f00c257db2e9b31d059a68be95f0328",
         "directory": "packages/client",
-        "tree": "fcdb5cb52cc391bfc5969bdebbbfb3f649db2c7a",
-        "directoryTree": "fcdb5cb52cc391bfc5969bdebbbfb3f649db2c7a",
-        "repositoryTree": "37ca1f2379e36671ef4e555d61140004dd4664d2"
+        "tree": "4de1bd3a8730040a6046a1153c09d76d662757db",
+        "directoryTree": "4de1bd3a8730040a6046a1153c09d76d662757db",
+        "repositoryTree": "4fb81fe4a2ec140f70cf7a92817d70bd68332e92"
       },
       "toolchain": {
         "node": "v24.22.2",
         "pnpm": "10.34.5",
         "typescript": "5.9.3",
         "platform": "linux-x64",
-        "command": "pnpm -C packages/client pack in node:24.22.2-bookworm from git archive 1476025ce9ef907d156da494159548ef86fe11f5"
+        "command": "pnpm -C packages/client pack in node:24.22.2-bookworm from git archive 507418fc0f00c257db2e9b31d059a68be95f0328"
       },
       "sdkDependency": "0.5.21",
       "registryPublished": false

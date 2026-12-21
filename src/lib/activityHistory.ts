@@ -8,7 +8,7 @@ import { buildAssetSwapActivityTx } from './swapDisplay'
 import type { ExitRecord } from './exitHistory'
 import type { WalletAssetSwap } from './swapRepository'
 import { arkTransactionToTx, sortLocalTxs, txidOfArkTransaction } from './transactionHistory'
-import { isCanonicalTxid } from './carrierActivity'
+import { mergeTaxiActivity, taxiPaymentTxids } from '@arkade-taxi/client/wallet'
 import type { TaxiActivity } from './taxiActivity'
 import type { Tx } from './types'
 
@@ -283,13 +283,6 @@ const isNetGain = (tx: ArkTransaction): boolean => {
   )
 }
 
-// A sender's spentTxid is the receiver's claim unless the Taxi gave the payment back.
-const taxiTxids = (r: TaxiActivity): string[] =>
-  (r.role === 'sender'
-    ? [r.lockupTxid, ['refunded', 'recovered'].includes(r.state) ? r.spentTxid : undefined]
-    : [r.claimTxid, r.spentTxid]
-  ).filter((txid): txid is string => Boolean(txid))
-
 const taxiOnlyTx = (r: TaxiActivity): Tx => ({
   amount: r.assetId ? 0 : Number(r.units),
   ...(r.assetId
@@ -309,27 +302,17 @@ const taxiOnlyTx = (r: TaxiActivity): Tx => ({
   type: r.role === 'sender' ? 'sent' : 'received',
 })
 
-/** Each record joins every row it shares a txid or transfer id with, or else stands as a row of its own, the
- * `ungroupedLnSendTx` way. A record that cannot be read leaves history as it was: this runs in WalletProvider. */
 const graftTaxi = (rows: Tx[], records: TaxiActivity[]): Tx[] => {
+  if (!records.length) return rows
   try {
-    // A release spends the owner's coin to pay it back with what the Taxi held: the record's outcome, not a payment.
-    // It is an offchain transaction, so a release txid a Taxi names takes no batch or boarding row with it; an exit
-    // row carries the txid of the coin it unrolled, which is the release's own payout once that is the coin exited.
-    const releases = new Set(records.map(({ releaseTxid }) => releaseTxid).filter(isCanonicalTxid))
-    const out = rows.filter((row) => row.type === 'exit' || !releases.has(row.redeemTxid))
-    for (const r of records) {
-      const txids = new Set(taxiTxids(r))
-      let matched = false
-      out.forEach((row, index) => {
-        const rowTxids = [row.redeemTxid, row.roundTxid, row.boardingTxid]
-        if (!rowTxids.some((txid) => txids.has(txid))) return
-        out[index] = { ...row, taxi: r, destination: row.destination ?? r.destination }
-        matched = true
-      })
-      if (!matched) out.push(taxiOnlyTx(r))
-    }
-    return out
+    return mergeTaxiActivity(rows, records, {
+      transactions: (row) => ({
+        txids: [row.redeemTxid, row.roundTxid, row.boardingTxid],
+        releaseCandidate: row.type === 'exit' ? undefined : row.redeemTxid,
+      }),
+      attach: (row, taxi) => ({ ...row, taxi, destination: row.destination ?? taxi.destination }),
+      standalone: taxiOnlyTx,
+    })
   } catch (error) {
     consoleError(error, 'history shows no Taxi records: one cannot be read')
     return rows
@@ -343,7 +326,7 @@ const graftTaxi = (rows: Tx[], records: TaxiActivity[]): Tx[] => {
  * change the row count. */
 export const activitiesToTxs = (activities: Activity[], options: ActivityHistoryOptions): Tx[] => {
   const { swaps, metadata, network, assetDisplay, lnSends = [], exits = [], taxi = [] } = options
-  const claimTxids = new Set(taxi.filter((r) => r.role === 'receiver').flatMap(taxiTxids))
+  const claimTxids = new Set(taxi.filter((r) => r.role === 'receiver').flatMap(taxiPaymentTxids))
   const rows: Tx[] = []
   const groupsOf = new Map<string, number>()
   for (const tx of activities.flatMap((activity) => activity.txs)) {
