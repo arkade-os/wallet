@@ -155,7 +155,7 @@ interface SwapsContextProps {
   acceptPay: (quote: Quote) => Promise<string>
   quoteAssetPayment: (request: AssetPaymentRequest, payment: AssetPayment) => Promise<Quote>
   acceptAssetPayment: (quote: Quote) => Promise<Swap>
-  checkAssetPayment: () => Promise<Swap>
+  checkAssetPayment: (quoteId: string) => Promise<Swap>
   /** Negotiate a Lightning receive and begin driving it, in that order. */
   receiveLightning: (amountSats: number) => Promise<AcceptedLnReceive>
   /** The send path's router. Throws `SwapsHeldElsewhere` rather than dropping
@@ -853,7 +853,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       case 'acceptAssetPayment':
         return acceptAssetPaymentHere(args[0] as string)
       case 'checkAssetPayment':
-        return checkAssetPaymentHere()
+        return checkAssetPaymentHere(args[0] as string)
       case 'receiveLightning':
         return receiveLightningHere(args[0] as number)
       default:
@@ -1185,9 +1185,10 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   const acceptAssetPayment = (quote: Quote): Promise<Swap> =>
     runOnDriver('acceptAssetPayment', [quote.id], () => acceptAssetPaymentHere(quote))
 
-  const fundedAssetPayment = async (client: SwapClient, sender: string): Promise<Swap> => {
+  const fundedAssetPayment = async (client: SwapClient, sender: string, quoteId: string): Promise<Swap> => {
     const pending = readAssetPayment(sender, operatorInfo.network)
     if (!pending) throw new Error('No asset payment to check')
+    if (pending.quoteId !== quoteId) throw new Error('Check asset payment before starting another')
     const swap = (await client.swaps()).find((swap) => swap.id === assetSwapIdOf('offer', pending.quoteId))
     if (!swap?.fundingTxid) {
       const record = await assetSwapRepository.getSwapRecord(pending.quoteId)
@@ -1208,9 +1209,11 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     return swap
   }
 
-  const checkAssetPayment = (): Promise<Swap> => runOnDriver('checkAssetPayment', [])
-  const checkAssetPaymentHere = async (): Promise<Swap> =>
-    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) => fundedAssetPayment(await driving(), sender))
+  const checkAssetPayment = (quoteId: string): Promise<Swap> => runOnDriver('checkAssetPayment', [quoteId])
+  const checkAssetPaymentHere = async (quoteId: string): Promise<Swap> =>
+    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) =>
+      fundedAssetPayment(await driving(), sender, quoteId),
+    )
 
   // Swap writes a quote's record before it funds, so a refusal that left none sent nothing. A failed read proves nothing.
   const refusedBeforeRecord = async (error: unknown, quote: Quote): Promise<boolean> => {
@@ -1231,7 +1234,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       const id = typeof ref === 'string' ? ref : ref.id
       if (pending) {
         if (pending.quoteId !== id) throw new Error('Check asset payment before starting another')
-        return fundedAssetPayment(client, sender)
+        return fundedAssetPayment(client, sender, id)
       }
       const quote = typeof ref === 'string' ? issued.current.get(ref) : ref
       const request = assetPaymentRequests.current.get(id)

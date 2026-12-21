@@ -10,6 +10,7 @@ import { truncatedAssetId } from '../../../lib/assets'
 import { consoleError } from '../../../lib/logs'
 import { deliveredAssetId, receiverFareOf, type ClaimPlan, type ReceiverClaim } from '../../../lib/receiverClaims'
 import { OperatorContext } from '../../../providers/operator'
+import { useTranslation, type LanguageContextProps } from '../../../providers/language'
 import { WalletContext } from '../../../providers/wallet'
 import type { AssetDetails } from '@arkade-os/sdk'
 
@@ -24,29 +25,36 @@ interface ClaimSheetProps {
   onDismiss?: () => void
 }
 
-const sats = (value: bigint) => `${prettyNumber(Number(value))} sats`
+const sats = (value: bigint, t: LanguageContextProps['t']) => `${prettyNumber(Number(value))} ${t('common.sats')}`
 
-const planLine = (plan: ClaimPlan, units: (value: bigint) => string, isAsset: boolean): string => {
-  if (plan.kind === 'purchase') return 'No sats needed to claim.'
+const planLine = (
+  plan: ClaimPlan,
+  units: (value: bigint) => string,
+  isAsset: boolean,
+  t: LanguageContextProps['t'],
+): string => {
+  if (plan.kind === 'purchase') return t('receive.claimNoSatsNeeded')
   if (plan.kind === 'recycle') {
     const change = plan.mergedSats - BigInt(plan.coin.value)
     const balance =
       change === 0n
-        ? 'Your sats balance stays unchanged.'
-        : `Your sats balance ${change > 0n ? 'increases' : 'decreases'} by ${sats(change > 0n ? change : -change)}.`
-    if (isAsset) {
-      const retained = 'deliveredUnits' in plan ? `You receive ${units(plan.deliveredUnits)}. ` : ''
-      return `${retained}${balance}`
+        ? t('receive.claimBalanceUnchanged')
+        : change > 0n
+          ? t('receive.claimBalanceIncreases', { amount: sats(change, t) })
+          : t('receive.claimBalanceDecreases', { amount: sats(-change, t) })
+    if (isAsset && 'deliveredUnits' in plan) {
+      return t('receive.claimRetainedAsset', { amount: units(plan.deliveredUnits), balance })
     }
     return balance
   }
   return plan.reason === 'fare-exceeds-delivery'
-    ? 'The fee exceeds this payment. Leave it to return without a fee.'
-    : `Claiming needs a coin of at least ${sats(plan.neededSats)}, and you have none.`
+    ? t('receive.claimFareExceedsDelivery')
+    : t('receive.claimNeedsCoin', { amount: sats(plan.neededSats, t) })
 }
 
 /** What claiming a Taxi delivery costs the receiver, shown before he signs anything. */
 export default function ClaimSheet({ claim, plan, claiming, spent, error, onClaim, onDismiss }: ClaimSheetProps) {
+  const { t } = useTranslation()
   const { assetMetadataCache, svcWallet, setCacheEntry, isVerifiedAsset } = useContext(WalletContext)
   const { operatorInfo } = useContext(OperatorContext)
   const assetId = deliveredAssetId(claim)
@@ -82,20 +90,22 @@ export default function ClaimSheet({ claim, plan, claiming, spent, error, onClai
   const presentation = rawAssetPresentation(metadata, assetId ? truncatedAssetId(assetId) : 'Asset')
   const designatedCurrency = verifiedDesignatedCurrency(operatorInfo.network, assetId, isVerifiedAsset)
   const trustedTicker = assetId && hasDecimals && isVerifiedAsset(assetId) ? presentation.ticker : undefined
-  const ticker = hasDecimals && assetId ? trustedTicker || truncatedAssetId(assetId) : 'atomic units'
+  const ticker = hasDecimals && assetId ? trustedTicker || truncatedAssetId(assetId) : t('receive.claimAtomicUnits')
   const units = (value: bigint) => `${prettyCurrencyAssetAmount(value, decimals, trustedTicker)} ${ticker}`
   const { kind, value } = descriptor.recoveryLocktime
-  const locktime = kind === 'height' ? `block ${value}` : new Date(Number(value) * 1000).toLocaleString()
+  const locktime =
+    kind === 'height' ? t('receive.claimBlock', { height: value }) : new Date(Number(value) * 1000).toLocaleString()
   const delivery = assetId
     ? units(BigInt(descriptor.assetUnits ?? 0))
     : sats(
         BigInt(descriptor.params.dust) + BigInt(descriptor.params.paymentSats ?? 0) - BigInt(descriptor.params.topup),
+        t,
       )
 
   return (
     <FlexCol gap='1rem'>
       <Text big bold>
-        Claim your Taxi delivery
+        {t('receive.claimTitle')}
       </Text>
       {assetId ? (
         <AssetCard
@@ -108,43 +118,43 @@ export default function ClaimSheet({ claim, plan, claiming, spent, error, onClai
           logoTicker={designatedCurrency}
         />
       ) : (
-        <Text wrap>{`${delivery} received.`}</Text>
+        <Text wrap>{t('receive.claimDeliveryReceived', { amount: delivery })}</Text>
       )}
       <Text wrap testId='claim-fare'>
         {!fare || fare.units === 0n
           ? purchase
-            ? 'Fee: paid by the sender.'
-            : 'Fee: free.'
+            ? t('receive.claimFeePaidBySender')
+            : t('receive.claimFeeFree')
           : fare.currency === 'sats'
-            ? `Fee: ${sats(fare.units)} from your balance.`
-            : `Fee: ${units(fare.units)} from this payment.`}
+            ? t('receive.claimFeeFromBalance', { amount: sats(fare.units, t) })
+            : t('receive.claimFeeFromPayment', { amount: units(fare.units) })}
       </Text>
       {plan ? (
         <Text wrap small color='neutral-500' testId='claim-plan'>
-          {planLine(plan, units, Boolean(assetId))}
+          {planLine(plan, units, Boolean(assetId), t)}
         </Text>
       ) : null}
       {descriptor.unclaimedMode === 'reclaim' || descriptor.params.recoveryRecipient !== 'receiver' ? (
         <Text wrap small color='neutral-500' testId='unclaimed-note'>
           {descriptor.params.recoveryRecipient === 'receiver'
-            ? `If you don't claim by ${locktime}, the Taxi holds it for you.`
-            : `If you don't claim by ${locktime}, the Taxi holds it for the sender.`}
+            ? t('receive.claimUnclaimedForReceiver', { locktime })
+            : t('receive.claimUnclaimedForSender', { locktime })}
         </Text>
       ) : null}
       {error ? <ErrorMessage error text={error} /> : null}
       {spent ? (
         <Text wrap small testId='claim-spent'>
-          This claim was already attempted. Reload the wallet to check its status.
+          {t('receive.claimSpent')}
         </Text>
       ) : null}
       <FlexCol gap='0.5rem'>
         <Button
-          label='Claim'
+          label={t('receive.claimAction')}
           onClick={() => onClaim?.()}
           disabled={!plan || plan.kind === 'wait-for-reclaim' || claiming || spent}
           loading={claiming}
         />
-        <Button label='Not now' onClick={() => onDismiss?.()} secondary />
+        <Button label={t('receive.claimNotNow')} onClick={() => onDismiss?.()} secondary />
       </FlexCol>
     </FlexCol>
   )

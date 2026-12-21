@@ -27,12 +27,31 @@ const activityStore = new TaxiActivityStore({
   onError: (error, message) => consoleError(error, message),
 })
 
+const TAXI_ACTIVITY_STORAGE_KEY = 'taxiActivity'
+let externalVersion = 0
+const storageListeners = new Set<() => void>()
+const onStorage = (event: StorageEvent) => {
+  if (event.key !== TAXI_ACTIVITY_STORAGE_KEY && event.key !== null) return
+  externalVersion += 1
+  storageListeners.forEach((listener) => listener())
+}
+
 export const readTaxiActivity: (network: string) => TaxiActivity[] = activityStore.read
 export const recordTaxiActivity = activityStore.record
 export const recordTaxiStatus = activityStore.recordStatus
 export const forgetTaxiActivity = activityStore.forget
-export const getTaxiActivityVersion = activityStore.getVersion
-export const subscribeTaxiActivity = activityStore.subscribe
+export const getTaxiActivityVersion = (): number => activityStore.getVersion() + externalVersion
+export const subscribeTaxiActivity = (listener: () => void): (() => void) => {
+  const unsubscribe = activityStore.subscribe(listener)
+  if (storageListeners.size === 0) window.addEventListener('storage', onStorage)
+  storageListeners.add(listener)
+  return () => {
+    unsubscribe()
+    if (storageListeners.delete(listener) && storageListeners.size === 0) {
+      window.removeEventListener('storage', onStorage)
+    }
+  }
+}
 export const refreshTaxiActivity = activityStore.refresh
 export const pollTaxiActivity = (network: string, pageProtocol = window.location.protocol): Promise<void> =>
   activityStore.poll(network, pageProtocol)

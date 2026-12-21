@@ -117,7 +117,8 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   useLayoutEffect(() => {
     autoClaimsRef.current = autoClaims
   }, [autoClaims])
-  const { svcWallet, reloadWallet, initialized, authState, vtxos, executorSettledCount } = useContext(WalletContext)
+  const { wallet, svcWallet, reloadWallet, initialized, authState, vtxos, executorSettledCount } =
+    useContext(WalletContext)
   // As App routes it, only 'locked' is locked ('passwordless' counts); svcWallet survives locking, so it can't tell.
   const unlocked = Boolean(initialized) && authState !== 'locked'
   const unlockedRef = useRef(unlocked)
@@ -197,13 +198,25 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   const [collector, setCollector] = useState<HeldCollectQueue>()
   useLayoutEffect(() => {
     // A failed /v1/info read keeps the URL and drops the network: the empty journal would erase every kept coin's stamp.
-    if (!svcWallet || !identity || !operatorInfo.url || !operatorInfo.network || !navigator.locks) {
+    if (
+      !svcWallet ||
+      !identity ||
+      !URL.canParse(operatorInfo.url) ||
+      !operatorInfo.network ||
+      !wallet.pubkey ||
+      !navigator.locks
+    ) {
       setCollector(undefined)
       return
     }
     const network = operatorInfo.network
+    const operator = new URL(operatorInfo.url)
+    const scope = `${network}:${operator.origin}${operator.pathname.replace(/\/$/, '')}:${wallet.pubkey.slice(-64)}`
     const next = new HeldCollectQueue({
-      storage: browserStorage,
+      storage: {
+        getItem: (key) => browserStorage.getItem(`${key}:${scope}`) ?? browserStorage.getItem(key),
+        setItem: (key, value) => browserStorage.setItem(`${key}:${scope}`, value),
+      },
       identity,
       allowed: () => unlockedRef.current,
       getCoins: () => freeCoins(svcWallet, network, operatorInfo.url),
@@ -237,7 +250,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
     next.setActive(unlockedRef.current)
     setCollector(next)
     return () => next.dispose()
-  }, [svcWallet, identity, operatorInfo.url, operatorInfo.network])
+  }, [svcWallet, identity, operatorInfo.url, operatorInfo.network, wallet.pubkey])
   useLayoutEffect(() => {
     collector?.setActive(unlocked)
   }, [collector, unlocked])
@@ -289,6 +302,7 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
           },
           onGone: (key) => {
             queue.withdraw(key)
+            setRequested((current) => (current === key ? undefined : current))
             const record = readTaxiActivity(operatorInfo.network).find(
               (r) => r.role === 'receiver' && claimKey(r.taxiUrl, r.transferId) === key,
             )

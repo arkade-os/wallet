@@ -1571,7 +1571,19 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     reloadTimerRef.current = undefined
     lnurlResyncRef.current?.cancel()
     unsubscribeWalletUpdates()
-    await svcWallet.dispose()
+    try {
+      await svcWallet.dispose()
+    } catch (error) {
+      // The SDK invalidates this proxy before the worker confirms disposal.
+      if (!initAbortRef.current && renderedSvcWallet.current === svcWallet) {
+        setSvcWallet(undefined)
+        setVtxoManager(undefined)
+        setInitialized(false)
+        setDataReady(false)
+        setLoadError('Could not confirm wallet lock. Reload the wallet and try again.')
+      }
+      throw error
+    }
     setCashRecords([])
     cashRecordsRef.current = []
     cashStoreRef.current = undefined
@@ -1587,16 +1599,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const resetWallet = async () => {
-    setCashRecords([])
-    // Aborting the session stops the LNURL history sync writing, so the purge below has nothing racing it.
+    if (!svcWallet) throw new Error('Service worker not initialized')
+    // The repository closes writes during the purge and reopens them on failure.
+    await clearLnurlPaymentsForReset()
     abortInitSession()
     lnurlResyncRef.current?.cancel()
-    if (!svcWallet) throw new Error('Service worker not initialized')
-    // Before anything destructive, and fatal: these records hold preimages, so a
-    // reset that completed without them gone would hand the next wallet the
-    // previous one's payment history. Rejecting here leaves the wallet intact,
-    // and still showing balance updates, as the listeners stop only after it.
-    await clearLnurlPaymentsForReset()
+    setCashRecords([])
     if (statusPingInterval.current) clearInterval(statusPingInterval.current)
     statusPingInterval.current = undefined
     clearTimeout(reloadTimerRef.current)

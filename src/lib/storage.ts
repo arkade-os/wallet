@@ -40,11 +40,13 @@ const setStorageItem = (key: string, value: string): void => {
 
 /** For non-critical persistence where a failed write (quota, private mode)
  * should degrade silently rather than fail the caller. */
-export const setStorageItemSafely = (key: string, value: string, context: string): void => {
+export const setStorageItemSafely = (key: string, value: string, context: string): boolean => {
   try {
     setStorageItem(key, value)
+    return true
   } catch (err) {
     consoleError(err, context)
+    return false
   }
 }
 
@@ -149,19 +151,18 @@ export const readReceiverTaxis = (): RememberedTaxi[] => {
     : []
 }
 
-/** Returns whether the Taxi was not already remembered. */
+/** Returns whether the Taxi was newly remembered and persisted. */
 export const rememberReceiverTaxi = (taxi: RememberedTaxi): boolean => {
   const stored = readReceiverTaxis()
   const same = (other: RememberedTaxi) =>
     other.network === taxi.network && other.url === taxi.url && other.operatorKey === taxi.operatorKey
   if (stored.some(same)) return false
   const next = [...stored, { network: taxi.network, url: taxi.url, operatorKey: taxi.operatorKey }]
-  setStorageItemSafely(
+  return setStorageItemSafely(
     RECEIVER_TAXIS_KEY,
     JSON.stringify(next.slice(-RECEIVER_TAXIS_LIMIT)),
     'Failed to remember the receiver Taxi',
   )
-  return true
 }
 
 // local storage caches the asset details for 24 hours

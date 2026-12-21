@@ -131,6 +131,22 @@ describe('useRequestTaxi', () => {
     await waitFor(() => expect(result.current).toEqual(asked(url, 'sender')))
   })
 
+  it('checks again when a disabled request returns, never showing the old answer for it', async () => {
+    const url = serve(taxiInfo(receiveFree))
+    const request = ask({ url })
+    const initialProps: { request: RequestTaxiAsk | undefined } = { request }
+    const { result, rerender } = renderHook(
+      ({ request }: { request: RequestTaxiAsk | undefined }) => useRequestTaxi(request, operator, holding(1_000)),
+      { initialProps },
+    )
+    await waitFor(() => expect(result.current).toEqual(asked(url, 'receiver')))
+    rerender({ request: undefined })
+    expect(result.current).toEqual({ checking: false })
+    rerender({ request })
+    expect(result.current).toEqual({ checking: true })
+    await waitFor(() => expect(result.current).toEqual(asked(url, 'receiver')))
+  })
+
   it('checks nothing without a Taxi URL', () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)

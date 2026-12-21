@@ -341,7 +341,7 @@ export default function SendForm() {
     }
     if (found.payment && !pendingDirectTaxi.current) {
       if (appIntent?.status === 'send') return leaveAppSend()
-      pendingDirectTaxi.current = { payment: found.payment, send: pendingSendInfo(found.payment) }
+      restoreDiscoveredTaxi(found.payment)
       setError(found.payment.message)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1246,7 +1246,7 @@ export default function SendForm() {
   }
 
   const checkPendingAssetPayment = async (payment: PendingAssetPayment) => {
-    const swap = await checkAssetPayment()
+    const swap = await checkAssetPayment(payment.quoteId)
     setPendingAssetPayment(undefined)
     setSendInfo({ ...assetPaymentSend(payment), txid: swap.fundingTxid, swapId: swap.id })
     navigate(Pages.SendSuccess)
@@ -1297,6 +1297,12 @@ export default function SendForm() {
       setAmountTextValue(sats ? getTextValue(sats) : '')
       setValueSats(sats || undefined)
     }
+  }
+
+  const restoreDiscoveredTaxi = (payment: PendingDirectTaxi) => {
+    const send = pendingSendInfo(payment)
+    pendingDirectTaxi.current = { payment, send }
+    restoreTaxiSend(send)
   }
 
   const payWithDirectTaxi = async () => {
@@ -1380,7 +1386,7 @@ export default function SendForm() {
       })
       if (recorded && !pendingDirectTaxi.current) {
         if (appIntent?.status === 'send') return leaveAppSend()
-        pendingDirectTaxi.current = { payment: recorded, send: pendingSendInfo(recorded) }
+        restoreDiscoveredTaxi(recorded)
       }
       if (pendingDirectTaxi.current) return await payWithDirectTaxi()
       if (payViaReceiverTaxi && sendInfo.arkAddress) return await payWithReceiverTaxi()

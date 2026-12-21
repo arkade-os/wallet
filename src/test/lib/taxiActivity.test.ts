@@ -1,6 +1,13 @@
+import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { translate } from '../../lib/i18n'
-import { taxiActivityTxids, taxiActivityView, type TaxiActivity } from '../../lib/taxiActivity'
+import {
+  recordTaxiActivity,
+  taxiActivityTxids,
+  taxiActivityView,
+  useTaxiActivity,
+  type TaxiActivity,
+} from '../../lib/taxiActivity'
 import { Language } from '../../lib/types'
 
 const record = (over: Partial<TaxiActivity>): TaxiActivity => ({
@@ -85,4 +92,21 @@ describe('taxiActivityView', () => {
       explanation: 'The Taxi returned this payment to you.',
     })
   })
+})
+
+it('updates a pending payment on local writes, remote settlement and storage clear', () => {
+  localStorage.clear()
+  const { result } = renderHook(() => useTaxiActivity('regtest'))
+  act(() => recordTaxiActivity(record({ state: 'quoted' })))
+  expect(result.current[0]?.state).toBe('quoted')
+  localStorage.setItem('taxiActivity', JSON.stringify([record({ state: 'recycled' })]))
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'taxiActivity' }))
+  })
+  expect(result.current[0]?.state).toBe('recycled')
+  localStorage.clear()
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage'))
+  })
+  expect(result.current).toEqual([])
 })

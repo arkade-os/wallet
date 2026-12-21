@@ -1204,6 +1204,31 @@ describe('Send screen', () => {
   })
 
   it.each(['startup', 'continue'] as const)(
+    'restores the recorded target when %s discovers a pending Taxi payment',
+    async (discovery) => {
+      const { payment } = pendingPayment()
+      if (discovery === 'startup') vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+      else vi.mocked(getPendingDirectTaxi).mockResolvedValueOnce(undefined).mockResolvedValue(payment)
+      let release!: (txid: string) => void
+      vi.mocked(resumePendingDirectTaxi).mockReturnValue(
+        new Promise<string>((resolve) => {
+          release = resolve
+        }),
+      )
+      const { navigate, setSendInfo } = appSendSetup(false)
+      if (discovery === 'continue') await clickContinueWhenEnabled()
+      await waitFor(() =>
+        expect(document.querySelector('input[name="send-address"]')).toHaveValue('old-taxi-recipient'),
+      )
+      await waitFor(() => expect(document.querySelector('input[name="send-amount"]')).toHaveValue(100))
+      expect(setSendInfo).toHaveBeenCalledWith({ arkAddress: 'old-taxi-recipient', satoshis: 100 })
+      if (discovery === 'startup') return
+      release('old-taxi-txid')
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
+    },
+  )
+
+  it.each(['startup', 'continue'] as const)(
     'denies a fresh app callback when %s finds an unresolved native asset payment',
     async (discovery) => {
       const pending = {
@@ -1257,7 +1282,7 @@ describe('Send screen', () => {
     )
     fireEvent.click(button)
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess))
-    expect(checkAssetPayment).toHaveBeenCalledOnce()
+    expect(checkAssetPayment).toHaveBeenCalledWith(pending.quoteId)
     expect(setSendInfo).toHaveBeenCalledWith({
       arkAddress: pending.arkAddress,
       assets: [{ assetId: pending.assetId, amount: 1000n }],
@@ -1296,7 +1321,7 @@ describe('Send screen', () => {
       await screen.findByText(
         journal === 'absent' ? 'The payment was not sent. Please try again.' : 'journal unreadable',
       )
-      expect(checkAssetPayment).toHaveBeenCalledOnce()
+      expect(checkAssetPayment).toHaveBeenCalledWith(pending.quoteId)
       expect(navigate).not.toHaveBeenCalledWith(Pages.SendSuccess)
       if (journal === 'absent') expect(screen.queryByText('Check asset payment')).not.toBeInTheDocument()
       else expect(screen.getByText('Check asset payment').closest('button')).toBeDisabled()

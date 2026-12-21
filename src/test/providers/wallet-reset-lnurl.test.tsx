@@ -3,6 +3,7 @@ import { useContext } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeHandle } from '@arkade-os/sdk'
 import { LNURL_LIGHTNING_RAIL } from '@arkade-os/lnurl-client/arkade'
+import BootError from '../../components/BootError'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
 import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
@@ -145,8 +146,19 @@ describe('wallet lock lifecycle', () => {
     await assetSwapRepository.saveSwap(pendingSwap)
     localStorage.setItem(journalKey, journal)
     mocks.service.dispose.mockRejectedValueOnce(new Error('worker disposal failed'))
-    await expect(wallet.lockWallet()).rejects.toThrow('worker disposal failed')
-    expect(wallet.initialized).toBe(true)
+    await act(async () => {
+      await expect(wallet.lockWallet()).rejects.toThrow('worker disposal failed')
+    })
+    expect(wallet.initialized).toBe(false)
+    expect(wallet.svcWallet).toBeUndefined()
+    const recovery = render(
+      <WalletContext.Provider value={wallet}>
+        <BootError />
+      </WalletContext.Provider>,
+    )
+    expect(recovery.getByText(/Could not confirm wallet lock/)).toBeInTheDocument()
+    expect(recovery.getByRole('button', { name: 'Reload' })).toBeInTheDocument()
+    expect(recovery.queryByText('Continue anyway')).toBeNull()
     expect(localStorage.getItem(journalKey)).toBe(journal)
     expect((await assetSwapRepository.getAssetSwapsPage({ limit: 10 })).items).toEqual([pendingSwap])
     expect(mocks.service.clear).not.toHaveBeenCalled()
@@ -247,6 +259,9 @@ describe('wallet reset LNURL boundary', () => {
     await expect(wallet.resetWallet()).rejects.toThrow('preimage purge failed')
 
     expect(unsubscribeWalletUpdates).not.toHaveBeenCalled()
+    mocks.service.getVtxos.mockClear()
+    await act(() => wallet.reloadWallet())
+    expect(mocks.service.getVtxos).toHaveBeenCalled()
   })
 
   it('invalidates old send subscriptions after purge and before localStorage is cleared', async () => {

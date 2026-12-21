@@ -84,7 +84,10 @@ export const useRequestTaxi = (
     )
   const [settled, setSettled] = useState<{ key: string; taxi?: RequestTaxi }>()
   useEffect(() => {
-    if (!ask || !key) return
+    if (!ask || !key) {
+      setSettled(undefined)
+      return
+    }
     let done = false
     const settle = (taxi?: RequestTaxi) => {
       if (done) return

@@ -285,7 +285,7 @@ beforeEach(() => {
 
 afterEach(() => vi.clearAllMocks())
 
-function Payer({ check = false }: { check?: boolean }) {
+function Payer({ check = false, quoteId = 'original' }: { check?: boolean; quoteId?: string }) {
   const { quoteAssetPayment, acceptAssetPayment, checkAssetPayment } = useContext(SwapsContext)
   const [state, setState] = useState(check ? 'check' : 'pay asset')
   const pay = async () => {
@@ -297,7 +297,7 @@ function Payer({ check = false }: { check?: boolean }) {
   }
   const submit = async () => {
     try {
-      const payment = await (check ? checkAssetPayment() : pay())
+      const payment = await (check ? checkAssetPayment(quoteId) : pay())
       setState(payment.fundingTxid ?? 'pending')
     } catch (error) {
       setState((error as Error).message)
@@ -921,6 +921,17 @@ describe('SwapsProvider', () => {
     expect(mocks.accept).toHaveBeenCalledOnce()
     expect(localStorage.length).toBe(0)
     check.unmount()
+  })
+
+  it('refuses to check a stored payment under a different quote id', async () => {
+    storePendingPayment()
+    await renderReady({}, <Payer check quoteId='another' />)
+    fireEvent.click(screen.getByText('check'))
+    await screen.findByText('Check asset payment before starting another')
+    expect(mocks.swaps).not.toHaveBeenCalled()
+    expect(mocks.accept).not.toHaveBeenCalled()
+    expect(mocks.quote).not.toHaveBeenCalled()
+    expect(readAssetPayment('test-sender-regtest', 'regtest')?.quoteId).toBe('original')
   })
 
   it('releases only the original proven-unsent payment after remount, allowing a new payment', async () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   saveAssetMetadataToStorage,
   readAssetMetadataFromStorage,
@@ -8,6 +8,8 @@ import {
   saveAssetMetadataFailuresToStorage,
   readAllTransactionActivityMetadata,
   saveTransactionActivityMetadata,
+  readReceiverTaxis,
+  rememberReceiverTaxi,
 } from '../../lib/storage'
 
 describe('asset metadata storage', () => {
@@ -199,5 +201,22 @@ describe('transaction activity metadata storage', () => {
       networkFee: 0,
     })
     expect(stored['missing']).toBeUndefined()
+  })
+})
+
+describe('rememberReceiverTaxi', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('reports failure instead of remembering a Taxi whose write failed', () => {
+    const taxi = { network: 'regtest', url: 'https://taxi.test', operatorKey: 'ab'.repeat(32) }
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('full')
+    })
+    expect(rememberReceiverTaxi(taxi)).toBe(false)
+    expect(readReceiverTaxis()).toEqual([])
+    expect(rememberReceiverTaxi(taxi)).toBe(true)
+    expect(rememberReceiverTaxi(taxi)).toBe(false)
   })
 })

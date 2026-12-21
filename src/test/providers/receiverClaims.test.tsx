@@ -192,6 +192,7 @@ const renderClaims = (
           value={
             {
               ...mockWalletContextValue,
+              wallet: { pubkey: '02' + '11'.repeat(32) },
               initialized: true,
               authState: 'authenticated',
               reloadWallet: async () => {},
@@ -306,6 +307,8 @@ describe('Taxi activity', () => {
 
   it('auto-collects a free held entry for this wallet and records its release', async () => {
     rememberReceiverTaxi({ network: mockOperatorContextValue.operatorInfo.network, url: TAXI, operatorKey: OPERATOR })
+    const previous = JSON.stringify({ [claimKey(TAXI, 'other-wallet')]: 1 })
+    localStorage.setItem('taxiCollectKept', previous)
     const entry = heldEntry('t9')
     const releasedTxid = 'dd'.repeat(32)
     const released = heldEntry('t10', {
@@ -336,6 +339,9 @@ describe('Taxi activity', () => {
     )
     expect(collecting.collectHeld).toHaveBeenCalledOnce()
     expect(collecting.collectHeld).toHaveBeenCalledWith(expect.objectContaining({ held: entry }))
+    expect(localStorage.getItem('taxiCollectKept')).toBe(previous)
+    const scope = `${mockOperatorContextValue.operatorInfo.network}:http://operator.local:${'11'.repeat(32)}`
+    expect(localStorage.getItem(`taxiCollectKept:${scope}`)).not.toBeNull()
   })
 
   it('watches a recorded payee only for free sender holds, and refreshes when a send recovers', async () => {

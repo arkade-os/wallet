@@ -70,7 +70,8 @@ export async function runNativeProject({
       if (webError) throw webError
       if (web.exitCode !== null || web.signalCode !== null) throw new Error('Native wallet server exited')
       try {
-        if ((await fetch(env.TAXI_NATIVE_WALLET_URL)).ok) break
+        const signal = AbortSignal.timeout(Math.max(0, deadline - Date.now()))
+        if ((await fetch(env.TAXI_NATIVE_WALLET_URL, { signal })).ok && Date.now() < deadline) break
       } catch {}
       if (Date.now() >= deadline) throw new Error('Timed out waiting for manual wallet server')
       await new Promise((done) => setTimeout(done, 1000))
