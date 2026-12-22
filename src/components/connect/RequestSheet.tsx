@@ -124,7 +124,18 @@ export default function RequestSheet({
         onClick={earlier ? () => setRepeating(true) : onApprove}
       />
     )
-    const no = <Button key='no' {...button} label={t('connect.decline')} onClick={onClose} secondary={!repeating} />
+    // In the second step it stands where "Pay" was, so it must not take the second half of a double tap
+    const tooSoon = repeating && !ready
+    const no = (
+      <Button
+        key='no'
+        {...button}
+        disabled={tooSoon}
+        label={t('connect.decline')}
+        onClick={onClose}
+        secondary={!repeating}
+      />
+    )
     return (
       <>
         <p className='text-center text-muted-foreground tabular-nums'>
@@ -145,7 +156,7 @@ export default function RequestSheet({
       onClose={onClose}
       title={title}
       text={text}
-      content={JSON.stringify([{ ...request, app: request.app.id }, phase, repeating])}
+      content={JSON.stringify([{ ...request, app: request.app.id }, phase, repeating, reachable])}
       footer={footer}
     >
       {!asking ? null : payment?.problem ? (

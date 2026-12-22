@@ -22,10 +22,14 @@ export default function Sheet({ open, onClose, title, text, content, children, f
   const box = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLSpanElement>(null)
   const ready = useSteady(box, open ? content : undefined)
+  // The second tap on the button that opened it lands outside, before anybody could read the sheet
+  const seen = useRef(false)
+  seen.current = open && (seen.current || ready)
 
   return (
     <Drawer
       open={open}
+      dismissible={seen.current}
       onOpenChange={(next) => {
         if (!next) onClose()
       }}

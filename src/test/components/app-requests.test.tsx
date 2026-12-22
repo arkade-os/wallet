@@ -178,13 +178,19 @@ describe('the approve button', () => {
     expect(document.activeElement).toHaveTextContent(/^Payment request$/)
   })
 
-  it('stays off while the app cannot be reached', () => {
-    show([mockPayment()], { online: new Set() })
+  it('stays off while the app cannot be reached, and starts over after that', () => {
+    const request = mockPayment()
+    const view = render(element([request], { online: new Set() }))
     review()
     wait(1000)
     expect(button('Pay 250 sats')).toBeDisabled()
     expect(sheet()).toHaveTextContent("You are offline. App requests can't reach you.")
     expect(button('Decline')).toBeEnabled()
+
+    view.rerender(element([request]))
+    expect(button('Pay 250 sats')).toBeDisabled()
+    wait(500)
+    expect(button('Pay 250 sats')).toBeEnabled()
   })
 })
 
@@ -315,14 +321,36 @@ describe('leaving the sheet', () => {
     expect(answer).toHaveBeenCalledTimes(1)
   })
 
-  it('declines on a tap outside', () => {
+  it('takes a second or held Escape for itself while it slides away', () => {
     show([mockPayment()])
     review()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.keyDown(window, { key: 'Escape', repeat: true })
+    expect(closedSheet()).toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape', repeat: true })
+    expect(answer.mock.calls).toEqual([['payment-1', false]])
+    expect(pageKey).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(pageKey).toHaveBeenCalledTimes(1)
+  })
+
+  it('declines on a tap outside, but not on the second tap on "Review"', () => {
+    show([mockPayment()])
+    review()
+    const tapOutside = () => {
+      const outside = document.querySelector('[data-slot=drawer-overlay]')!
+      fireEvent.pointerDown(outside)
+      fireEvent.mouseDown(outside)
+      fireEvent.click(outside)
+    }
+    tapOutside()
+    expect(answer).not.toHaveBeenCalled()
+
     settle()
-    const outside = document.querySelector('[data-slot=drawer-overlay]')!
-    fireEvent.pointerDown(outside)
-    fireEvent.mouseDown(outside)
-    fireEvent.click(outside)
+    expect(sheet()).toBeInTheDocument()
+    tapOutside()
     expect(answer.mock.calls).toEqual([['payment-1', false]])
     expect(closedSheet()).toBeNull()
   })
@@ -509,7 +537,11 @@ describe('a payment', () => {
     expect(safe).toHaveTextContent('Decline')
     expect(again).toHaveTextContent(final)
     expect(again).toBeDisabled()
+    // The second half of a double tap lands here
+    fireEvent.click(safe)
+    expect(answer).not.toHaveBeenCalled()
     wait(500)
+    expect(safe).toBeEnabled()
     fireEvent.click(again)
     expect(answer.mock.calls).toEqual([['payment-1', true]])
   })

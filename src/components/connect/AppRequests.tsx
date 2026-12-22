@@ -18,6 +18,7 @@ import Sheet, { SheetSection, TAP_TARGET } from './Sheet'
 
 const MINUTE = 60_000
 const MANY_DECLINES = 3
+const SLIDE_MS = 500
 
 const isOver = ({ phase }: AppRequest): boolean => phase !== 'asking' && phase !== 'working'
 
@@ -37,6 +38,7 @@ export default function AppRequests() {
   const [annoying, setAnnoying] = useState<AppConnection>()
   const declines = useRef<{ app: string; at: number }[]>([])
   const finished = useRef(new Set<string>())
+  const slidesUntil = useRef(0)
 
   const waiting = requests.filter(
     ({ expiresAt, id, phase }) => phase === 'asking' && expiresAt > Date.now() && !(id in answers),
@@ -68,6 +70,7 @@ export default function AppRequests() {
   }
 
   const shut = () => {
+    slidesUntil.current = Date.now() + SLIDE_MS
     setOpen(false)
     overlayHandler.close()
   }
@@ -114,26 +117,29 @@ export default function AppRequests() {
     navigate(Pages.Settings)
   }
 
-  const latestClose = useRef(close)
-  latestClose.current = close
+  const latest = useRef({ close, open })
+  latest.current = { close, open }
 
   useEffect(() => {
-    if (open) overlayHandler.open(() => latestClose.current())
+    if (open) overlayHandler.open(() => latest.current.close())
   }, [open, annoying])
 
   useEffect(() => overlayHandler.forget, [])
 
   useEffect(() => {
-    if (!open) return
-    // Before any other listener: Escape must reach neither the page nor the handler in App
+    let ours = false
+    // Before any other listener: Escape must reach neither the page nor the handler in App.
+    // Nor may a second press while the sheet slides away, or a key that is still held after that.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      ours = latest.current.open || Date.now() < slidesUntil.current || (ours && event.repeat)
+      if (!ours) return
       event.stopImmediatePropagation()
-      latestClose.current()
+      latest.current.close()
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open])
+  }, [])
 
   const openId = open ? opened?.id : undefined
   // The user approved it and closed the sheet before the end. The bar shows the result until they have seen it.
