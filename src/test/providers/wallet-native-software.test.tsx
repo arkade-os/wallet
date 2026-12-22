@@ -1,20 +1,25 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { useContext, useState } from 'react'
 import { webcrypto } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { MnemonicIdentity, SingleKey } from '@arkade-os/sdk'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
 import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { ForegroundWallet } from '../../lib/walletRuntime'
-import { setMnemonic } from '../../lib/mnemonic'
+import { deriveNostrKeyFromMnemonic, setMnemonic } from '../../lib/mnemonic'
 import { setPrivateKey } from '../../lib/privateKey'
 import { defaultPassword } from '../../lib/constants'
+import { encryptedSecretStorage } from '../../lib/arkadeCashStore'
+import { syncLnurlActivity } from '../../lib/lnurlActivitySync'
+import { assetSwapRepository } from '../../lib/swapRepository'
 import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   softwareSetup: vi.fn(),
+  purgeLnurl: vi.fn(),
+  clearSecrets: vi.fn(),
   secrets: new Map<string, string>(),
   updateConfig: vi.fn(),
 }))
@@ -23,6 +28,7 @@ vi.mock('../../lib/nativeBridge', () => ({
 }))
 vi.mock('../../lib/secretStore', () => ({
   hasSecret: (key: string) => mocks.secrets.has(key),
+  clearSecrets: mocks.clearSecrets,
   getSecretStore: () => ({
     getItem: async (key: string) => mocks.secrets.get(key) ?? null,
     setItem: async (key: string, value: string) => {
@@ -43,6 +49,10 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => ({
   },
   IndexedDBContractRepository: class {},
 }))
+vi.mock('../../lib/lnurlPaymentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/lnurlPaymentRepository')>()),
+  clearLnurlPaymentsForReset: mocks.purgeLnurl,
+}))
 vi.mock('../../lib/lnurlActivitySync', () => ({
   syncLnurlActivity: vi.fn(async () => ({ synced: 0, failures: [] })),
   lnurlResyncOnPayment: () => ({ cancel: vi.fn(), onPayment: vi.fn() }),
@@ -55,6 +65,7 @@ const createRuntime = () =>
   Object.assign(Object.create(ForegroundWallet.prototype) as ForegroundWallet, {
     messages: new EventTarget(),
     clear: vi.fn().mockResolvedValue(undefined),
+    clearStorage: vi.fn().mockResolvedValue(undefined),
     restore: vi.fn().mockResolvedValue(undefined),
     getStatus: vi.fn(async () => ({ walletInitialized: true })),
     activity: { use: vi.fn() },
@@ -104,6 +115,8 @@ beforeEach(() => {
   mocks.secrets.clear()
   vi.clearAllMocks()
   vi.stubGlobal('crypto', webcrypto)
+  vi.spyOn(assetSwapRepository, 'clear').mockResolvedValue(undefined)
+  mocks.clearSecrets.mockImplementation(async () => mocks.secrets.clear())
   runtime = createRuntime()
   mocks.open.mockImplementation(async ({ identity }) => Object.assign(runtime, { identity }))
   // Only the start is fake, so the wallets still take turns on their database.
@@ -183,6 +196,49 @@ describe('software credentials in the native wallet host', () => {
     expect(mocks.secrets.get('encrypted_private_key')).toBeTruthy()
     expect(localStorage.getItem('encrypted_private_key')).toBeNull()
     expect(mocks.softwareSetup).not.toHaveBeenCalled()
+  })
+})
+
+describe('resetting the native wallet', () => {
+  const voucher = { id: 'voucher', action: 'issued', amount: 700, issues: [], claims: [], createdAt: 1 }
+  beforeEach(async () => {
+    await setMnemonic(mnemonic, defaultPassword)
+    await encryptedSecretStorage(deriveNostrKeyFromMnemonic(mnemonic, false)).save([voucher as never])
+    mount()
+    await act(() => context.initWallet({ mnemonic }))
+    await waitFor(() => expect(context.authState).toBe('passwordless'))
+    expect(context.cashRecords).toMatchObject([voucher])
+  })
+
+  it('wipes the databases while the wallet record still exists', async () => {
+    const wiped: string[] = []
+    const wipe = (database: string) => async () => {
+      expect(localStorage.getItem('wallet')).not.toBeNull()
+      expect(mocks.secrets.size).toBe(1)
+      wiped.push(database)
+    }
+    runtime.clearStorage.mockImplementation(wipe('wallet'))
+    vi.mocked(assetSwapRepository.clear).mockImplementationOnce(wipe('swaps'))
+    await act(() => context.resetWallet())
+    expect(wiped).toEqual(['wallet', 'swaps'])
+    expect(localStorage.getItem('wallet')).toBeNull()
+    expect(mocks.secrets.size).toBe(0)
+    expect(context.cashRecords).toEqual([])
+  })
+
+  it.each<[string, () => Mock]>([
+    ['the Lightning payments', () => mocks.purgeLnurl],
+    ['the wallet database', () => runtime.clearStorage],
+    ['the swaps', () => vi.mocked(assetSwapRepository.clear)],
+    ['the credentials', () => mocks.clearSecrets],
+  ])('lets the wallet run on when it cannot remove %s', async (_, wipe) => {
+    wipe().mockRejectedValueOnce(new Error('reset failed'))
+    runtime = createRuntime()
+    await act(() => expect(context.resetWallet()).rejects.toThrow('reset failed'))
+    expect(context.svcWallet).toBe(runtime)
+    expect(runtime.restore).toHaveBeenCalledOnce()
+    expect(context).toMatchObject({ authState: 'passwordless', initialized: true, cashRecords: [voucher] })
+    expect(vi.mocked(syncLnurlActivity).mock.lastCall?.[2]?.signal?.aborted).toBe(false)
   })
 })
 

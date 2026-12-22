@@ -1469,7 +1469,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
    * Keeps local tx/balance state; just rebuilds the SW wallet with the current
    * executorUrl flag.
    */
-  const restartWallet = async (executorEnabled = config.executor) => {
+  const restartWallet = async (executorEnabled = config.executor, restoring = false) => {
     if (!svcWallet) return
     const identity = svcWallet.identity as Identity
     const operatorUrl = operatorInfo.url
@@ -1480,6 +1480,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         expectedNetwork: wallet.network || undefined,
         operatorUrl,
         executorUrl,
+        restoring,
       })
     } catch (error) {
       // The old native wallet is closed by now, so without this the app would wait for it on the loading screen.
@@ -1589,7 +1590,17 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const resetWallet = async () => {
-    setCashRecords([])
+    try {
+      await eraseWallet()
+    } catch (error) {
+      // The wallet record is still there, so let the wallet run on. A wiped database has lost its rotated addresses.
+      if (isNativeHost())
+        await restartWallet(undefined, true).catch((err) => consoleError(err, 'Error reopening the wallet'))
+      throw error
+    }
+  }
+
+  const eraseWallet = async () => {
     // Aborting the session stops the LNURL history sync writing, so the purge below has nothing racing it.
     abortInitSession()
     lnurlResyncRef.current?.cancel()
@@ -1602,10 +1613,16 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     stopWatchingWallet()
     forgetLnurlSends()
     await clearNativeBackground()
+    if (svcWallet instanceof ForegroundWallet) {
+      // Before the wallet record: a database that is left without one would block every later restore.
+      await svcWallet.clearStorage()
+      await assetSwapRepository.clear()
+    }
     // clearStorage() wipes every key, so contacts and recents go with it.
     await clearStorage()
     await cashStoreRef.current?.clear()
     cashStoreRef.current = undefined
+    setCashRecords([])
     cashRecordsRef.current = []
     // swap records outlive localStorage now: without this a reset leaves the
     // previous wallet's swaps in the activity list. Never fatal — a reset that
@@ -1614,8 +1631,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     await assetSwapRepository.clear().catch((err) => consoleError(err, 'failed to clear swap records'))
     setAssetSwaps([])
     await svcWallet.clear()
-    if (svcWallet instanceof ForegroundWallet) await svcWallet.clearStorage()
-    else {
+    if (!(svcWallet instanceof ForegroundWallet)) {
       await svcWallet.walletRepository.clear()
       await svcWallet.contractRepository.clear()
     }

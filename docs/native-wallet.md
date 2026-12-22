@@ -20,8 +20,9 @@ Browser wallets retain `ServiceWorkerWallet`. Tauri uses `ForegroundWallet` arou
 the same SDK wallet. Clearing the runtime disposes subscriptions without deleting
 repositories. Only one runtime is open at a time: a start, a backup export and a wipe
 wait until the running one has closed. A start that fails closes what it opened and
-returns to the unlock screen. Backgrounding pauses the payment driver; foreground
-return can resume it.
+returns to the unlock screen. A reset wipes the databases before the wallet record, so an
+interrupted one can be repeated; if it fails, the wallet opens again. Backgrounding pauses
+the payment driver; foreground return can resume it.
 
 Password-encrypted credentials receive an additional Android Keystore, Windows
 Credential Manager, macOS Keychain or Linux Secret Service layer. iOS items are
