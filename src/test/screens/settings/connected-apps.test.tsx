@@ -12,7 +12,7 @@ import { mockConfigContextValue, mockNavigationContextValue } from '../mocks'
 vi.mock('../../../components/Toast', async (original) => ({ ...(await original<object>()), toast: vi.fn() }))
 vi.mock('../../../components/Scanner', () => ({
   default: ({ onData }: { onData: (text: string) => void }) => (
-    <button type='button' onClick={() => onData('nostr+walletauth://scanned')}>
+    <button type='button' onClick={() => onData('arkade+walletauth://scanned')}>
       a code
     </button>
   ),
@@ -217,9 +217,9 @@ describe('connecting an app from here', () => {
     openLink.mockReturnValue(true)
     add()
     expect(button('Continue')).toBeDisabled()
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'nostr+walletauth://pasted' } })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'arkade+walletauth://pasted' } })
     fireEvent.click(button('Continue'))
-    expect(openLink.mock.calls).toEqual([['nostr+walletauth://pasted']])
+    expect(openLink.mock.calls).toEqual([['arkade+walletauth://pasted']])
     expect(navigate.mock.calls).toEqual([[Pages.Connect]])
   })
 
@@ -228,7 +228,7 @@ describe('connecting an app from here', () => {
     add()
     fireEvent.click(screen.getByRole('button', { name: /scan/i }))
     fireEvent.click(button('a code'))
-    expect(openLink.mock.calls).toEqual([['nostr+walletauth://scanned']])
+    expect(openLink.mock.calls).toEqual([['arkade+walletauth://scanned']])
     expect(navigate.mock.calls).toEqual([[Pages.Connect]])
   })
 

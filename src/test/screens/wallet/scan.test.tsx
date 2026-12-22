@@ -17,7 +17,7 @@ vi.mock('../../../components/Scanner', () => ({
   ),
 }))
 
-const openLink = vi.fn((text: string) => text.startsWith('nostr+walletauth://'))
+const openLink = vi.fn((text: string) => text.startsWith('arkade+walletauth://'))
 const replace = vi.fn()
 const setSendInfo = vi.fn()
 
@@ -42,7 +42,7 @@ describe('the scanner of the wallet', () => {
   beforeEach(() => void vi.clearAllMocks())
 
   it('takes a connect link to the connect page and hands it to nobody else', () => {
-    scan('nostr+walletauth://key?secret=x')
+    scan('arkade+walletauth://key?secret=x')
     expect(replace.mock.calls).toEqual([[Pages.Connect]])
     expect(setSendInfo).not.toHaveBeenCalled()
   })

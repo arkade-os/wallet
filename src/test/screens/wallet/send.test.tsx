@@ -25,7 +25,7 @@ vi.mock('../../../components/SheetModal', () => ({
 }))
 vi.mock('../../../components/Scanner', () => ({
   default: ({ onData }: { onData: (text: string) => void }) => (
-    <button type='button' onClick={() => onData('nostr+walletauth://scanned')}>
+    <button type='button' onClick={() => onData('arkade+walletauth://scanned')}>
       a code
     </button>
   ),
@@ -130,7 +130,7 @@ describe('Send screen', () => {
     )
   })
   it('takes a connect link to the connect page and keeps nothing of it', () => {
-    const openLink = vi.fn((text: string) => text.startsWith('nostr+walletauth://'))
+    const openLink = vi.fn((text: string) => text.startsWith('arkade+walletauth://'))
     const navigate = vi.fn()
     const setSendInfo = vi.fn()
     render(
@@ -143,14 +143,14 @@ describe('Send screen', () => {
     )
     const input = document.querySelector<HTMLInputElement>('input[name="send-address"]')!
     setSendInfo.mockClear()
-    fireEvent.change(input, { target: { value: 'nostr+walletauth://pasted' } })
+    fireEvent.change(input, { target: { value: 'arkade+walletauth://pasted' } })
     expect(navigate.mock.calls).toEqual([[Pages.Connect]])
     expect(input.value).toBe('')
     expect(setSendInfo).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Scan QR' }))
     fireEvent.click(screen.getByText('a code'))
-    expect(openLink).toHaveBeenLastCalledWith('nostr+walletauth://scanned')
+    expect(openLink).toHaveBeenLastCalledWith('arkade+walletauth://scanned')
     expect(navigate).toHaveBeenCalledTimes(2)
 
     const again = document.querySelector<HTMLInputElement>('input[name="send-address"]')!

@@ -16,7 +16,7 @@ const DAY = 24 * 60 * MINUTE
 
 export const mockApp = (over: Partial<AppConnection> = {}): AppConnection => ({
   id: APP_ID,
-  binding: { link: 'nostr+walletauth://mock', key: 'b2'.repeat(32), payoutAddress: ADDRESS },
+  binding: { link: 'arkade+walletauth://mock', key: 'b2'.repeat(32), payoutAddress: ADDRESS },
   name: 'Skyvault',
   site: 'https://skyvault.example',
   methods: ['get_info', 'get_balance', 'ark_pay', 'ark_sign_message'],
