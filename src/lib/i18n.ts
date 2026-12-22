@@ -833,6 +833,19 @@ export const translations = {
       errorUnsupported: 'Your hardware wallet cannot sign this.',
       errorWrongSigner: 'This hardware wallet belongs to another wallet.',
     },
+    smartcard: {
+      again: 'Lift the card, then hold it again.',
+      holdAndroid: 'Hold the card against the back of your phone.',
+      holdIphone: 'Hold the card at the top of your iPhone.',
+      insert: 'Insert your card into the reader.',
+      lost: 'The connection to the card was lost. Lift the card, then hold it again.',
+      many: '{count} signatures are needed. You may have to hold the card several times.',
+      nfcOff: 'NFC is switched off. Switch it on in the settings of your phone and try again.',
+      otherNetwork: 'Your hardware wallet does not work on this network yet.',
+      progress: 'Signing {count} of {total}. Keep the card in place.',
+      readerOff: 'No card reader is ready. Connect your card reader and try again. On Linux, install pcscd first.',
+      unavailable: 'This device cannot read cards now. Switch on NFC or connect a card reader, then try again.',
+    },
     solvers: {
       priorityTab: 'Priority',
       cardsTab: 'Cards',
@@ -1989,6 +2002,21 @@ export const translations = {
       errorRefused: 'Esto espera a tu wallet de hardware.',
       errorUnsupported: 'Tu wallet de hardware no puede firmar esto.',
       errorWrongSigner: 'Esta wallet de hardware pertenece a otra wallet.',
+    },
+    smartcard: {
+      again: 'Aparta la tarjeta y vuelve a acercarla.',
+      holdAndroid: 'Mantén la tarjeta contra la parte trasera del teléfono.',
+      holdIphone: 'Mantén la tarjeta en la parte superior del iPhone.',
+      insert: 'Inserta tu tarjeta en el lector.',
+      lost: 'Se perdió la conexión con la tarjeta. Aparta la tarjeta y vuelve a acercarla.',
+      many: 'Se necesitan {count} firmas. Quizá tengas que acercar la tarjeta varias veces.',
+      nfcOff: 'El NFC está desactivado. Actívalo en los ajustes del teléfono e inténtalo de nuevo.',
+      otherNetwork: 'Tu wallet de hardware todavía no funciona en esta red.',
+      progress: 'Firmando {count} de {total}. No muevas la tarjeta.',
+      readerOff:
+        'No hay ningún lector de tarjetas listo. Conecta tu lector e inténtalo de nuevo. En Linux, instala primero pcscd.',
+      unavailable:
+        'Este dispositivo no puede leer tarjetas ahora. Activa el NFC o conecta un lector de tarjetas e inténtalo de nuevo.',
     },
     solvers: {
       priorityTab: 'Prioridad',
@@ -3148,6 +3176,21 @@ export const translations = {
       errorRefused: 'Isto espera pela sua carteira de hardware.',
       errorUnsupported: 'Sua carteira de hardware não pode assinar isto.',
       errorWrongSigner: 'Esta carteira de hardware pertence a outra carteira.',
+    },
+    smartcard: {
+      again: 'Afaste o cartão e encoste-o de novo.',
+      holdAndroid: 'Encoste o cartão na parte de trás do celular.',
+      holdIphone: 'Encoste o cartão na parte de cima do iPhone.',
+      insert: 'Insira o cartão no leitor.',
+      lost: 'A conexão com o cartão foi perdida. Afaste o cartão e encoste-o de novo.',
+      many: 'São necessárias {count} assinaturas. Talvez você precise encostar o cartão várias vezes.',
+      nfcOff: 'O NFC está desligado. Ligue-o nas configurações do celular e tente de novo.',
+      otherNetwork: 'Sua carteira de hardware ainda não funciona nesta rede.',
+      progress: 'Assinando {count} de {total}. Não mova o cartão.',
+      readerOff:
+        'Nenhum leitor de cartões está pronto. Conecte o seu leitor e tente de novo. No Linux, instale primeiro o pcscd.',
+      unavailable:
+        'Este dispositivo não consegue ler cartões agora. Ligue o NFC ou conecte um leitor de cartões e tente de novo.',
     },
     solvers: {
       priorityTab: 'Prioridade',
