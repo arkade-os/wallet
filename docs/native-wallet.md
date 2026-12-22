@@ -106,9 +106,15 @@ separate release validation.
 
 ## CI binary downloads
 
-The **Native platforms** Actions workflow builds on pushes, pull requests and manual
-runs. Push/PR runs for the same source branch share a concurrency group, so only the
-newest build continues. Download packages from the workflow run's **Artifacts** section.
+The **Native platforms** Actions workflow builds on pushes to `master`, on pull requests
+that change native files, and on manual runs. `scripts/native-changes.mjs` lists the native
+files. Changes that touch only web code skip the native builds; the normal CI still checks
+the types and the native scripts and builds the native frontend for every pull request.
+The last job, **Native gate**, always reports. It fails when a build failed and passes when
+all builds were skipped.
+
+Download packages from the workflow run's **Artifacts** section. Packages of a pull request
+contain code that is not reviewed yet. A pull request from a fork uploads no packages.
 Artifacts are retained for 14 days and include `SOURCE.json` and `SHA256SUMS` for the
 packaged files. In `SOURCE.json`, `head` is the commit of the branch. `commit` is the tree
 that was built: for a pull request, a temporary merge with the base branch. The app shows

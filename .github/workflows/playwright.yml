@@ -2,7 +2,7 @@ name: Playwright Tests
 on:
   workflow_dispatch:
   push:
-    branches: [master, next]
+    branches: [master]
   # No branches filter — it matches the BASE, so it skips every stacked PR.
   pull_request:
 concurrency:

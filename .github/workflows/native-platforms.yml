@@ -2,24 +2,43 @@ name: Native platforms
 
 on:
   workflow_dispatch:
-  pull_request:
   push:
+    branches: [master]
+  # No paths filter: a skipped workflow leaves a required check pending. The changes job decides.
+  pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-platforms-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_INCREMENTAL: '0'
   # A pull request is built from a temporary merge commit that testers cannot look up.
   ARKADE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  # Packages on a run page of this repository look official, so a fork builds without publishing.
+  PUBLISH_PACKAGES: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.filter.outputs.native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        run: node scripts/native-changes.mjs
+
   desktop:
     name: desktop (${{ matrix.artifact }})
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -52,6 +71,8 @@ jobs:
       ARTIFACT_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -116,6 +137,7 @@ jobs:
       - name: Collect desktop binaries and checksums
         run: python scripts/native-artifacts.py ${{ matrix.platform }} --output native-artifacts/${{ matrix.artifact }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH_PACKAGES == 'true'
         with:
           name: Arkade-${{ matrix.artifact }}
           path: native-artifacts/${{ matrix.artifact }}/
@@ -130,12 +152,16 @@ jobs:
           manifest-path: src-tauri/Cargo.toml
 
   android:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: '2'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -170,6 +196,7 @@ jobs:
       - name: Verify APK architectures and collect checksums
         run: python scripts/native-artifacts.py android --output native-artifacts/android-universal-debug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH_PACKAGES == 'true'
         with:
           name: Arkade-android-universal-debug
           path: native-artifacts/android-universal-debug/
@@ -179,10 +206,14 @@ jobs:
 
   ios:
     name: iOS simulator
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -224,6 +255,7 @@ jobs:
       - name: Archive simulator app and checksums
         run: python scripts/native-artifacts.py ios-simulator --output native-artifacts/ios-simulator
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH_PACKAGES == 'true'
         with:
           name: Arkade-ios-simulator
           path: native-artifacts/ios-simulator/
@@ -233,10 +265,14 @@ jobs:
 
   ios-device:
     name: iOS unsigned device IPA
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -256,9 +292,23 @@ jobs:
       - name: Verify unsigned IPA and collect checksums
         run: python scripts/native-artifacts.py ios-device --output native-artifacts/ios-unsigned
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH_PACKAGES == 'true'
         with:
           name: Arkade-ios-unsigned
           path: native-artifacts/ios-unsigned/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  # The only native check that branch protection may require.
+  native-gate:
+    name: Native gate
+    # A skipped job counts as success, so this one must also run after a failure.
+    if: ${{ always() }}
+    needs: [changes, desktop, android, ios, ios-device]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a needed job failed or was cancelled
+        if: ${{ needs.changes.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1
