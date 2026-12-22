@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 test('native host forbids remote frames and grants platform access only to local windows', async () => {
   const root = new URL('../src-tauri/', import.meta.url)
@@ -21,4 +22,29 @@ test('native host forbids remote frames and grants platform access only to local
       assert.ok(capability.permissions.includes('wallet-sql:allow-restore'))
     }
   }
+})
+
+test('the start script marks only the bundled page and hands new windows on iOS to the host', async () => {
+  const script = await readFile(new URL('../src-tauri/src/init.js', import.meta.url), 'utf8')
+  const load = (href, platform = 'desktop', framed = false) => {
+    const { protocol, hostname, port } = new URL(href)
+    const visited = []
+    const window = { location: { protocol, hostname, port, assign: (url) => visited.push(url) }, open: () => 'window' }
+    window.top = framed ? {} : window
+    runInNewContext(script.replace('__PLATFORM__', platform), { window })
+    return { window, visited }
+  }
+  for (const href of ['tauri://localhost/', 'http://tauri.localhost/', 'https://tauri.localhost/']) {
+    const { window } = load(href)
+    assert.equal(window.__ARKADE_NATIVE__.platform, 'desktop')
+    assert.equal(window.open('https://example.com'), 'window')
+  }
+  for (const href of ['https://example.com/', 'http://tauri.localhost:8080/', 'http://localhost:3002/'])
+    assert.equal(load(href, 'ios').window.__ARKADE_NATIVE__, undefined)
+  assert.equal(load('tauri://localhost/', 'ios', true).window.__ARKADE_NATIVE__, undefined)
+
+  const { window, visited } = load('tauri://localhost/', 'ios')
+  assert.equal(window.open('https://example.com', '_blank', 'noreferrer'), null)
+  assert.equal(window.open(), null)
+  assert.deepEqual(visited, ['https://example.com'])
 })
