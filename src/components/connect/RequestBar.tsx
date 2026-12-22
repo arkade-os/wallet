@@ -37,7 +37,7 @@ export default function RequestBar({ request, waiting, onReview }: RequestBarPro
         </div>
         <button
           type='button'
-          className='min-h-11 shrink-0 rounded-full bg-white px-4 text-sm font-medium text-black focus-visible:outline-2! focus-visible:outline-offset-2! focus-visible:outline-white!'
+          className='min-h-11 shrink-0 rounded-full bg-white px-4 text-sm font-medium text-purple-700 focus-visible:outline-2! focus-visible:outline-offset-2! focus-visible:outline-white!'
           onClick={onReview}
         >
           {t('connect.review')}
