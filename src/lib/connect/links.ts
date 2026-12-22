@@ -27,7 +27,7 @@ export const connectLink = (text: string): string | undefined => {
 
 /** Moves a connect link out of the URL, where analytics, error reports and other launch links would meet it.
  * The copy lasts as long as the tab, because the wallet reloads by itself. */
-export const takeLaunchLink = (): string | undefined => {
+const takeLink = (): string | undefined => {
   const link = connectLink(window.location.href)
   if (!link) return undefined
   window.history.replaceState(window.history.state, '', '/')
@@ -35,16 +35,28 @@ export const takeLaunchLink = (): string | undefined => {
   return link
 }
 
+const lateListeners = new Set<(link: string) => void>()
+
+/** A link opened in a tab where the wallet already runs only changes the hash. */
+const onPopState = (event: PopStateEvent) => {
+  const link = takeLink()
+  if (!link) return
+  // NavigationProvider takes every popstate for a step back.
+  event.stopImmediatePropagation()
+  lateListeners.forEach((listener) => listener(link))
+}
+
+/** Must run before anything else listens to popstate: browsers call the listeners in the order they were added. */
+export const takeLaunchLink = (): void => {
+  takeLink()
+  window.addEventListener('popstate', onPopState)
+}
+
+export const onLateLink = (listener: (link: string) => void): (() => void) => {
+  lateListeners.add(listener)
+  return () => void lateListeners.delete(listener)
+}
+
 export const pendingLink = (): string | undefined => sessionStorage.getItem(STORAGE_KEY) ?? undefined
 
 export const clearPendingLink = (): void => sessionStorage.removeItem(STORAGE_KEY)
-
-/** A link opened in a tab where the wallet already runs only changes the hash. */
-export const onLateLink = (listener: (link: string) => void): (() => void) => {
-  const onHashChange = () => {
-    const link = takeLaunchLink()
-    if (link) listener(link)
-  }
-  window.addEventListener('hashchange', onHashChange)
-  return () => window.removeEventListener('hashchange', onHashChange)
-}

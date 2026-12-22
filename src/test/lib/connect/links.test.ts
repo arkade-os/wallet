@@ -89,6 +89,7 @@ describe('late link', () => {
 
   beforeEach(() => {
     listener.mockReset()
+    takeLaunchLink()
     stop = onLateLink(listener)
   })
   afterEach(() => stop())
@@ -107,6 +108,21 @@ describe('late link', () => {
     expect(pendingLink()).toBe(LINK)
   })
 
+  it('is no step back for the navigation, even if that listens earlier than the provider', async () => {
+    stop()
+    const stepBack = vi.fn()
+    window.addEventListener('popstate', stepBack)
+    stop = onLateLink(listener)
+
+    await changeHash(encodeURIComponent(WRAPPED))
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(stepBack).not.toHaveBeenCalled()
+
+    await changeHash('arkadecash1voucher')
+    expect(stepBack).toHaveBeenCalledTimes(1)
+    window.removeEventListener('popstate', stepBack)
+  })
+
   it('is not the hash that the wallet empties, nor any other link', async () => {
     await changeHash('arkadecash1voucher')
     expect(isOpen()).toBe('/#arkadecash1voucher')
@@ -115,10 +131,12 @@ describe('late link', () => {
     expect(listener).not.toHaveBeenCalled()
   })
 
-  it('is not reported after the listener is gone', async () => {
+  it('waits for the provider if nobody listens', async () => {
     stop()
     await changeHash(encodeURIComponent(WRAPPED))
 
     expect(listener).not.toHaveBeenCalled()
+    expect(isOpen()).toBe('/')
+    expect(pendingLink()).toBe(LINK)
   })
 })
