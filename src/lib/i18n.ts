@@ -835,15 +835,27 @@ export const translations = {
     },
     smartcard: {
       again: 'Lift the card, then hold it again.',
+      blocked:
+        'This card is blocked after too many wrong PINs. Unblock it with your PIN recovery code in the app of the card maker. This wallet cannot do that.',
+      empty: 'This card is empty. Set it up as a new card first.',
       holdAndroid: 'Hold the card against the back of your phone.',
       holdIphone: 'Hold the card at the top of your iPhone.',
       insert: 'Insert your card into the reader.',
       lost: 'The connection to the card was lost. Lift the card, then hold it again.',
       many: '{count} signatures are needed. You may have to hold the card several times.',
+      multiple: 'There are two cards. Take one away and try again.',
       nfcOff: 'NFC is switched off. Switch it on in the settings of your phone and try again.',
+      nfcOffOnCard:
+        'NFC is switched off on this card. Use a card reader, or switch NFC on in the app of the card maker.',
+      notEmpty: 'This card already holds keys. Connect it as an existing card, or use an empty one.',
+      oldApplet: 'The software on this card is too old. A card with a newer version is needed.',
       otherNetwork: 'Your hardware wallet does not work on this network yet.',
       progress: 'Signing {count} of {total}. Keep the card in place.',
       readerOff: 'No card reader is ready. Connect your card reader and try again. On Linux, install pcscd first.',
+      schnorrOff:
+        'Schnorr or Nostr signatures are switched off on this card. Switch both on in the app of the card maker.',
+      twoFactor:
+        'This card asks for a second factor (2FA). Switch that off in the app of the card maker and try again.',
       unavailable: 'This device cannot read cards now. Switch on NFC or connect a card reader, then try again.',
     },
     solvers: {
@@ -2005,16 +2017,28 @@ export const translations = {
     },
     smartcard: {
       again: 'Aparta la tarjeta y vuelve a acercarla.',
+      blocked:
+        'Esta tarjeta está bloqueada por demasiados PIN incorrectos. Desbloquéala con tu código de recuperación del PIN en la app del fabricante de la tarjeta. Esta wallet no puede hacerlo.',
+      empty: 'Esta tarjeta está vacía. Configúrala primero como tarjeta nueva.',
       holdAndroid: 'Mantén la tarjeta contra la parte trasera del teléfono.',
       holdIphone: 'Mantén la tarjeta en la parte superior del iPhone.',
       insert: 'Inserta tu tarjeta en el lector.',
       lost: 'Se perdió la conexión con la tarjeta. Aparta la tarjeta y vuelve a acercarla.',
       many: 'Se necesitan {count} firmas. Quizá tengas que acercar la tarjeta varias veces.',
+      multiple: 'Hay dos tarjetas. Retira una e inténtalo de nuevo.',
       nfcOff: 'El NFC está desactivado. Actívalo en los ajustes del teléfono e inténtalo de nuevo.',
+      nfcOffOnCard:
+        'El NFC está desactivado en esta tarjeta. Usa un lector de tarjetas o activa el NFC en la app del fabricante de la tarjeta.',
+      notEmpty: 'Esta tarjeta ya contiene claves. Conéctala como tarjeta existente o usa una vacía.',
+      oldApplet: 'El software de esta tarjeta es demasiado antiguo. Se necesita una tarjeta con una versión más nueva.',
       otherNetwork: 'Tu wallet de hardware todavía no funciona en esta red.',
       progress: 'Firmando {count} de {total}. No muevas la tarjeta.',
       readerOff:
         'No hay ningún lector de tarjetas listo. Conecta tu lector e inténtalo de nuevo. En Linux, instala primero pcscd.',
+      schnorrOff:
+        'Las firmas Schnorr o Nostr están desactivadas en esta tarjeta. Activa ambas en la app del fabricante de la tarjeta.',
+      twoFactor:
+        'Esta tarjeta pide un segundo factor (2FA). Desactívalo en la app del fabricante de la tarjeta e inténtalo de nuevo.',
       unavailable:
         'Este dispositivo no puede leer tarjetas ahora. Activa el NFC o conecta un lector de tarjetas e inténtalo de nuevo.',
     },
@@ -3179,16 +3203,27 @@ export const translations = {
     },
     smartcard: {
       again: 'Afaste o cartão e encoste-o de novo.',
+      blocked:
+        'Este cartão está bloqueado por excesso de PINs errados. Desbloqueie-o com o seu código de recuperação do PIN no app do fabricante do cartão. Esta carteira não consegue fazer isso.',
+      empty: 'Este cartão está vazio. Configure-o primeiro como um cartão novo.',
       holdAndroid: 'Encoste o cartão na parte de trás do celular.',
       holdIphone: 'Encoste o cartão na parte de cima do iPhone.',
       insert: 'Insira o cartão no leitor.',
       lost: 'A conexão com o cartão foi perdida. Afaste o cartão e encoste-o de novo.',
       many: 'São necessárias {count} assinaturas. Talvez você precise encostar o cartão várias vezes.',
+      multiple: 'Há dois cartões. Retire um deles e tente de novo.',
       nfcOff: 'O NFC está desligado. Ligue-o nas configurações do celular e tente de novo.',
+      nfcOffOnCard:
+        'O NFC está desligado neste cartão. Use um leitor de cartões ou ligue o NFC no app do fabricante do cartão.',
+      notEmpty: 'Este cartão já tem chaves. Conecte-o como um cartão existente ou use um vazio.',
+      oldApplet: 'O software deste cartão é antigo demais. É preciso um cartão com uma versão mais nova.',
       otherNetwork: 'Sua carteira de hardware ainda não funciona nesta rede.',
       progress: 'Assinando {count} de {total}. Não mova o cartão.',
       readerOff:
         'Nenhum leitor de cartões está pronto. Conecte o seu leitor e tente de novo. No Linux, instale primeiro o pcscd.',
+      schnorrOff:
+        'As assinaturas Schnorr ou Nostr estão desativadas neste cartão. Ative as duas no app do fabricante do cartão.',
+      twoFactor: 'Este cartão pede um segundo fator (2FA). Desative-o no app do fabricante do cartão e tente de novo.',
       unavailable:
         'Este dispositivo não consegue ler cartões agora. Ligue o NFC ou conecte um leitor de cartões e tente de novo.',
     },
