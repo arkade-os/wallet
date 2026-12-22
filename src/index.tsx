@@ -27,6 +27,10 @@ import { BackupProvider } from './providers/backup'
 import { LanguageProvider } from './providers/language'
 import { CashProvider } from './providers/cash'
 import { reloadOnWorkerTakeover } from './lib/serviceWorkerTakeover'
+import { takeLaunchLink } from './lib/connect/links'
+
+// First of all: error reports and analytics carry the URL.
+takeLaunchLink()
 
 // On takeover, not on updatefound: a page reloaded while the new worker still installs boots against the
 // old one, which skipWaiting then retires mid-init, leaving "Connecting to service worker" for the 30s timeout.

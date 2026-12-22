@@ -219,7 +219,7 @@ export const readInitialAppIntent = (): AppIntentState | undefined => {
   return toAppIntentState(parsed)
 }
 
-const protocolFragment = (hash: string): string | undefined => {
+export const protocolFragment = (hash: string): string | undefined => {
   let fragment = hash.startsWith('#') ? hash.slice(1) : hash
   if (!fragment) return undefined
   if (fragment.toLowerCase().startsWith('web+arkade:')) return fragment
