@@ -35,6 +35,7 @@ import AppDfx from '../screens/Apps/Dfx/Index'
 import InAppBrowser from '../screens/Wallet/InAppBrowser'
 import Unavailable from '../screens/Wallet/Unavailable'
 import AppIntentScreen from '../screens/AppIntent/Index'
+import ConnectScreen from '../screens/Connect/Index'
 import WalletScan from '@/screens/Wallet/Scan'
 import Cash from '../screens/Wallet/Cash/Index'
 import CashIssue from '../screens/Wallet/Cash/Issue'
@@ -61,6 +62,7 @@ export enum Pages {
   AppAssetsSettings,
   AppDfx,
   AppIntent,
+  Connect,
   Init,
   InitRestore,
   InitPassword,
@@ -166,6 +168,8 @@ export const pageComponent = (page: Pages): JSX.Element => {
       return <AppDfx />
     case Pages.AppIntent:
       return <AppIntentScreen />
+    case Pages.Connect:
+      return <ConnectScreen />
     case Pages.Init:
       return <Init />
     case Pages.InitConnect:

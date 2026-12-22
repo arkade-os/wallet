@@ -3,6 +3,7 @@ import { BrantaEnvironment, BrantaService, VerifyStatus, type Payment, type Veri
 import Button from '../../../components/Button'
 import ErrorMessage from '../../../components/Error'
 import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
+import { ConnectContext } from '../../../providers/connect'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { FlowContext } from '../../../providers/flow'
 import Padded from '../../../components/Padded'
@@ -194,6 +195,7 @@ export default function SendForm() {
   const { appIntent, sendInfo, resetFlow, setNoteInfo, setSendInfo } = useContext(FlowContext)
   const { amountIsAboveMaxLimit, amountIsBelowMinLimit, utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { navigate } = useContext(NavigationContext)
+  const { openLink } = useContext(ConnectContext)
   const { outcomeOf, sendRouter } = useContext(SwapsContext)
   const { t } = useTranslation()
   const { setVoucher } = useContext(CashContext)
@@ -936,6 +938,8 @@ export default function SendForm() {
 
   const handleRecipientChange = (recipient: string) => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
+    // At once: the link holds a secret, and any text that stays here is looked up at Branta
+    if (openLink(recipient)) return navigate(Pages.Connect)
     setRecipient(recipient)
     // A new destination pins no amount until it is parsed.
     setValueSats(undefined)
@@ -1208,6 +1212,7 @@ export default function SendForm() {
         label={t('send.recipientAddress')}
         onData={(data) => {
           setScan(false)
+          if (openLink(data)) return navigate(Pages.Connect)
           setRecipient(data)
           setRawScanData(data)
           setReadyToParse(true)
