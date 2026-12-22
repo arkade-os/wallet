@@ -193,6 +193,9 @@ jobs:
         run: pnpm native:android:init
       - name: Build universal debug APK
         run: pnpm native:android:build --debug --apk --ci --target aarch64 armv7 i686 x86_64 -- --locked
+      - name: Test the Android wallet plugin
+        working-directory: src-tauri/gen/android
+        run: ./gradlew --no-daemon :tauri-plugin-wallet:testDebugUnitTest
       - name: Verify APK architectures and collect checksums
         run: python scripts/native-artifacts.py android --output native-artifacts/android-universal-debug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -203,12 +206,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - name: Build a release APK, which shrinks the code
+        run: pnpm native:android:build --apk --ci --target aarch64 -- --locked
+      - name: Check that shrinking kept the wallet plugin
+        # The host loads the plugin by its class name.
+        run: unzip -p src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk 'classes*.dex' | grep -ac 'Lio/arkade/wallet/WalletPlugin;'
 
   ios:
     name: iOS simulator
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -252,6 +260,8 @@ jobs:
         run: |
           xcodegen generate --spec src-tauri/ios/wallet-tests/project.json --project src-tauri/ios/wallet-tests
           xcodebuild -project src-tauri/ios/wallet-tests/WalletServiceTests.xcodeproj -scheme WalletServiceTests -sdk iphonesimulator -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/wallet-service-tests" test
+      - name: Start the wallet and open payment links on simulator
+        run: node scripts/native-ios-links.mjs "$IOS_SIMULATOR" src-tauri/gen/apple/build/*/Arkade.app
       - name: Archive simulator app and checksums
         run: python scripts/native-artifacts.py ios-simulator --output native-artifacts/ios-simulator
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -267,7 +277,7 @@ jobs:
     name: iOS unsigned device IPA
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -99,10 +99,17 @@ main window, with remote frames blocked.
 
 Run `pnpm test:unit`, `pnpm exec tsc --noEmit`, `pnpm test:native` and
 `pnpm test:native:platforms`, plus web/native frontend and matching host builds.
-Native CI covers Linux/macOS builds and iOS compilation/simulator tests, including
-real Keychain calls in a signed simulator test host. Physical-device camera/lifecycle,
-installed OS associations, distribution signing and funded native payments need
-separate release validation.
+Physical-device camera/lifecycle, installed OS associations, distribution signing and
+funded native payments need separate release validation.
+
+Native CI builds the packages of every platform. It also runs:
+
+- the Rust tests on Linux, macOS and Windows
+- the JVM tests of the Android plugin
+- a release build of the Android app. Only this variant removes unused code. Its APK is
+  not signed and not uploaded.
+- on an iOS simulator, the Keychain tests in a signed test host, the start of the app and
+  payment links that open it
 
 ## CI binary downloads
 
