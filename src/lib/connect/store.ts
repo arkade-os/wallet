@@ -106,11 +106,7 @@ export const endConnection = (
   by: NonNullable<AppConnection['ended']>['by'],
   at: number,
 ): ConnectState => {
-  if (!state.apps.some((app) => app.id === id && !app.ended)) return state
-  return {
-    ...state,
-    apps: state.apps.map((app) =>
-      app.id === id && !app.ended ? { ...app, secret: undefined, ended: { at, by } } : app,
-    ),
-  }
+  const app = state.apps.find((it) => it.id === id && !it.ended)
+  if (!app) return state
+  return { ...state, apps: state.apps.map((it) => (it === app ? { ...it, secret: undefined, ended: { at, by } } : it)) }
 }
