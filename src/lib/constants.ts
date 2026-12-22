@@ -27,8 +27,10 @@ export const enableChainSwapsReceive = import.meta.env.VITE_CHAIN_SWAPS_RECEIVE_
 export const fromRuntimeEnv = (value: string | undefined): string | undefined =>
   value && !value.startsWith('__VITE_') ? value : undefined
 
-// VITE_ARK_SERVER is the deprecated name, still read so existing deployments keep working.
-// A misspelt VITE_NETWORK throws: falling back by domain could put a test deploy on mainnet.
+/**
+ * VITE_ARK_SERVER is the deprecated name, still read so existing deployments keep working.
+ * @throws if VITE_NETWORK names no hosted operator; a domain fallback could put a test deploy on mainnet.
+ */
 export const envOperatorUrl = (): string | undefined => {
   const url = fromRuntimeEnv(import.meta.env.VITE_OPERATOR_URL) ?? fromRuntimeEnv(import.meta.env.VITE_ARK_SERVER)
   if (url) return url
