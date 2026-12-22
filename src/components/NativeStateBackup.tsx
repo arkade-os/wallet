@@ -14,17 +14,13 @@ import { DrawerDescription, DrawerTitle } from './ui/drawer'
 
 type Props = {
   mode: 'export' | 'import'
-  beforeExport?: () => Promise<void>
-  onExported?: () => void
+  exportState?: (password: string) => Promise<void>
   onRestored?: () => void
-  onError?: (message: string) => void
 }
 
 export default function NativeStateBackup({
   mode,
-  beforeExport,
-  onExported,
-  onError,
+  exportState = exportNativeStateBackup,
   onRestored = () => window.location.reload(),
 }: Props) {
   const [open, setOpen] = useState(false)
@@ -67,16 +63,13 @@ export default function NativeStateBackup({
     }
     setBusy(true)
     try {
-      if (exporting) {
-        await beforeExport?.()
-        await exportNativeStateBackup(password)
-      } else await importNativeStateBackup(password)
+      if (exporting) await exportState(password)
+      else await importNativeStateBackup(password)
       setPassword('')
       setConfirmation('')
       setOpen(false)
       setSaved(exporting)
-      if (exporting) onExported?.()
-      else onRestored()
+      if (!exporting) onRestored()
     } catch (error) {
       const message = extractError(error)
       if (message === 'USER_CANCELLED') {
@@ -87,7 +80,6 @@ export default function NativeStateBackup({
         return
       }
       setError(message)
-      onError?.(message)
     } finally {
       setBusy(false)
     }
@@ -115,9 +107,9 @@ export default function NativeStateBackup({
             <DrawerDescription>
               {t(exporting ? 'nativeBackup.exportHint' : 'nativeBackup.importHint')}
             </DrawerDescription>
-            {exporting && beforeExport ? (
+            {exporting ? (
               <Text small wrap>
-                {t('nativeBackup.exportLocks')}
+                {t('nativeBackup.exportPauses')}
               </Text>
             ) : null}
             <InputPassword

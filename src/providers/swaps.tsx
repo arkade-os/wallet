@@ -45,7 +45,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { attachNativeSwapLifecycle, returnToForeground } from '../lib/nativeSwapLifecycle'
+import { attachNativeSwapLifecycle, paymentsPaused, returnToForeground } from '../lib/nativeSwapLifecycle'
 import { asset, type Asset, type IntentFeeConfig, type NetworkName, type PaymentRouter } from '@arkade-os/sdk'
 import { generateSecretKey } from 'nostr-tools'
 import { BTC_ASSET_ID, findMarket } from '@arkade-os/swap/protocol'
@@ -113,7 +113,8 @@ export interface AcceptedLnReceive {
 }
 
 interface SwapsContextProps {
-  pauseForBackup: () => Promise<void>
+  /** Native only. Resolves once every payment has stopped, with the function that lets them go on. */
+  pauseForBackup: () => Promise<() => void>
   allMarkets: DiscoveredMarket[]
   /** Spot markets — the ones this wallet builds offers on. */
   markets: DiscoveredMarket[]
@@ -166,7 +167,7 @@ const notInitialized = async (): Promise<never> => {
 }
 
 export const SwapsContext = createContext<SwapsContextProps>({
-  pauseForBackup: async () => {},
+  pauseForBackup: async () => () => {},
   allMarkets: [],
   markets: [],
   discoveryReady: false,
@@ -307,7 +308,10 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   // "another tab owns this" from "the client is not running" — see `driving`.
   const held = useRef<Promise<SwapClient>>()
   const activeClient = useRef<SwapClient>()
-  const backupDrain = useRef<{ wallet: typeof svcWallet; promise: Promise<void> }>()
+  // Resolves once every client so far has stopped, one that was replaced too.
+  const clientsStopped = useRef(Promise.resolve())
+  const backupDrain = useRef<Promise<unknown>>()
+  const [resumed, setResumed] = useState(0)
   const stopForBackup = useRef<() => void>()
   const stopMarkets = useRef<() => void>()
   // Resolves when this tab's own request is granted, so an action can wait out
@@ -402,8 +406,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
 
   const runDiscovery = (useCache = true) => {
     if (isNativeHost() && !wallet.pubkey) return
-    if (backupDrain.current && backupDrain.current.wallet === svcWallet) return
-    if (!operatorInfo.network) return
+    if (backupDrain.current || !operatorInfo.network) return
     const network = operatorInfo.network as NetworkName
     const scope = discoveryScope
     const request = ++discoveryRequest.current
@@ -419,7 +422,6 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const nativeMarketWallet = isNativeHost() ? wallet.pubkey : undefined
-  const nativeMarketRuntime = isNativeHost() ? svcWallet : undefined
   useEffect(() => {
     if (discoveryNetworkRef.current !== operatorInfo.network) {
       discoveryNetworkRef.current = operatorInfo.network
@@ -428,7 +430,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     }
     if (!operatorInfo.network) return
     if (isNativeHost() && !wallet.pubkey) return
-    if (backupDrain.current && backupDrain.current.wallet === svcWallet) return
+    if (backupDrain.current) return
     const network = operatorInfo.network as NetworkName
     const scope = discoveryScope
     let active = true
@@ -449,7 +451,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       if (stopMarkets.current === stop) stopMarkets.current = undefined
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [discoveryScope, nativeMarketWallet, nativeMarketRuntime])
+  }, [discoveryScope, nativeMarketWallet, resumed])
 
   // Reload names the assets the wallet holds or has traded; a market can offer
   // one it has never seen, and its card's own name for it is solver-written.
@@ -567,7 +569,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     if (!svcWallet || !operatorInfo.url || !operatorInfo.network) return
-    if (backupDrain.current?.wallet === svcWallet) return
+    if (backupDrain.current) return
     const network = operatorInfo.network as NetworkName
     let stopped = false
     // The lock is released by RETURNING from the callback, never by aborting:
@@ -649,11 +651,15 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       // `driving()`, so an early request waits rather than races.
       stopServing = channel.serve((op, args) => serveRef.current(op, args))
 
-      await holding
       // Terminal cleanup: drops timers, streams, listeners and loop state while
       // leaving every durable record and contract registration in place, so the
       // next mount restores and resumes from them.
-      await started.then((client) => client[Symbol.asyncDispose]()).catch(consoleError)
+      const stopping = holding
+        .then(() => started)
+        .then((client) => client[Symbol.asyncDispose]())
+        .catch(consoleError)
+      clientsStopped.current = clientsStopped.current.then(() => stopping)
+      await stopping
     }
 
     if (navigator.locks) {
@@ -701,7 +707,11 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     // and its cache writes overwrite the entry the market read above serves
     // from. Rebuilding is the same stop and restore an unlock goes through.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion, executorUrl])
+  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion, executorUrl, resumed])
+
+  const assertNotBackingUp = useCallback(() => {
+    if (backupDrain.current) throw paymentsPaused()
+  }, [])
 
   /**
    * The client, for the tab that holds it.
@@ -715,29 +725,29 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     const pending = held.current
     if (!pending) throw new Error('the swap client is not running')
     const client = await pending
-    if (held.current !== pending) throw new Error('Wallet payments are paused. Open the wallet again after backup.')
+    assertNotBackingUp()
     return client
-  }, [])
+  }, [assertNotBackingUp])
 
-  const pauseForBackup = (): Promise<void> => {
-    if (backupDrain.current && backupDrain.current.wallet === svcWallet) return backupDrain.current.promise
-    const started = held.current
-    const client = activeClient.current
-    held.current = undefined
-    granted.current = undefined
-    activeClient.current = undefined
-    stopForBackup.current?.()
-    stopMarkets.current?.()
-    stopMarkets.current = undefined
-    const disposal = client?.[Symbol.asyncDispose]()
-    const promise = Promise.all([started?.catch(() => undefined), disposal]).then(() => undefined)
-    backupDrain.current = { wallet: svcWallet, promise }
-    return promise
-  }
-
-  const assertNotBackingUp = () => {
-    if (backupDrain.current && backupDrain.current.wallet === svcWallet)
-      throw new Error('Wallet payments are paused for backup.')
+  const pauseForBackup = async (): Promise<() => void> => {
+    if (!isNativeHost()) return () => {}
+    const resume = () => {
+      backupDrain.current = undefined
+      setResumed((count) => count + 1)
+    }
+    if (!backupDrain.current) {
+      const disposal = activeClient.current?.[Symbol.asyncDispose]()
+      stopForBackup.current?.()
+      stopMarkets.current?.()
+      backupDrain.current = Promise.all([clientsStopped.current, disposal])
+    }
+    try {
+      await backupDrain.current
+    } catch (error) {
+      resume()
+      throw error
+    }
+    return resume
   }
 
   // ------------------------------------------------------- who runs an action
@@ -1131,7 +1141,6 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     assets?: Asset[]
     swapsOptional?: boolean
   } = {}): Promise<PaymentRouter> => {
-    assertNotBackingUp()
     if (!held.current && granted.current) {
       await Promise.race([granted.current, new Promise((resolve) => setTimeout(resolve, LOCK_GRACE_MS))])
     }

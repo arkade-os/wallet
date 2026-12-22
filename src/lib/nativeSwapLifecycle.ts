@@ -6,6 +6,7 @@ type Driver = { start(): Promise<void>; stop(): Promise<void> }
 
 const t = (key: string): string => translate(getActiveLanguage(), key)
 const paused = () => new Error(t('native.paymentPaused'))
+export const paymentsPaused = () => new Error(t('nativeBackup.paymentsPaused'))
 
 let inBackground = false
 window.addEventListener('arkade-native-paused', () => (inBackground = true))

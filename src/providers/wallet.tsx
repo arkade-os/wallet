@@ -146,6 +146,8 @@ export interface WalletContextProps {
   isLocked: () => Promise<boolean>
   reloadWallet: (svcWallet?: WalletRuntime) => Promise<void>
   restartWallet: (executorEnabled?: boolean) => Promise<void>
+  /** Native only: closes the wallet for as long as `action` runs, without locking the app. */
+  suspendWallet: <T>(action: () => Promise<T>) => Promise<T>
   wallet: Wallet
   walletLoaded: boolean
   svcWallet: WalletRuntime | undefined
@@ -212,6 +214,7 @@ export const WalletContext = createContext<WalletContextProps>({
   updateWallet: () => {},
   reloadWallet: () => Promise.resolve(),
   restartWallet: () => Promise.resolve(),
+  suspendWallet: (action) => action(),
   wallet: defaultWallet,
   walletLoaded: false,
   svcWallet: undefined,
@@ -448,6 +451,15 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const removeServiceWorkerMessageHandler = () => {
     stopWatchingRef.current?.()
     stopWatchingRef.current = undefined
+  }
+
+  const stopWatchingWallet = () => {
+    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
+    statusPingInterval.current = undefined
+    clearTimeout(reloadTimerRef.current)
+    reloadTimerRef.current = undefined
+    lnurlResyncRef.current?.cancel()
+    removeServiceWorkerMessageHandler()
   }
 
   // Currency identity (flags, fiat rates, fiat-style formatting) must be pinned to
@@ -1476,6 +1488,17 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
   }
 
+  const suspendWallet = async <T,>(action: () => Promise<T>): Promise<T> => {
+    const session = startInitSession()
+    stopWatchingWallet()
+    try {
+      return await ForegroundWallet.whileClosed(action)
+    } finally {
+      // A lock or a newer start has taken over. A failed start shows the unlock, so it must not hide the result.
+      if (!session.aborted) await restartWallet().catch((error) => consoleError(error, 'Error reopening the wallet'))
+    }
+  }
+
   useEffect(() => {
     if (!svcWallet) return
     if (operatorInfo.unreachable) {
@@ -1546,12 +1569,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const lockWallet = async (nextAuthState: WalletAuthState = 'locked') => {
     abortInitSession()
     if (!svcWallet && !isNativeHost()) throw new Error('Service worker not initialized')
-    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
-    statusPingInterval.current = undefined
-    clearTimeout(reloadTimerRef.current)
-    reloadTimerRef.current = undefined
-    lnurlResyncRef.current?.cancel()
-    removeServiceWorkerMessageHandler()
+    stopWatchingWallet()
     // A native wallet finishes its work in flight before it closes, so the screen locks first.
     if (isNativeHost()) setSvcWallet(undefined)
     else await svcWallet?.clear()
@@ -1581,11 +1599,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // previous one's payment history. Rejecting here leaves the wallet intact,
     // and still showing balance updates, as the listeners stop only after it.
     await clearLnurlPaymentsForReset()
-    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
-    statusPingInterval.current = undefined
-    clearTimeout(reloadTimerRef.current)
-    reloadTimerRef.current = undefined
-    removeServiceWorkerMessageHandler()
+    stopWatchingWallet()
     forgetLnurlSends()
     await clearNativeBackground()
     // clearStorage() wipes every key, so contacts and recents go with it.
@@ -1660,6 +1674,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         vtxoManager,
         lockWallet,
         restartWallet,
+        suspendWallet,
         txs,
         ungroupedTxs,
         setAssetSwaps,

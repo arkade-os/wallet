@@ -46,8 +46,8 @@ export class ForegroundWallet extends Wallet {
   private subscriptions: (() => void)[] = []
 
   /**
-   * Runs `action` while no wallet is open. Every start and wipe takes its turn here, because two wallets on one
-   * database would spend the same coins.
+   * Runs `action` while no wallet is open. Every start, export and wipe takes its turn here, because two wallets on
+   * one database would spend the same coins.
    */
   static whileClosed<T>(action: () => Promise<T>): Promise<T> {
     const turn = ForegroundWallet.queue.then(async () => {

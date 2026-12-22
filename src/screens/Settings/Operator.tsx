@@ -14,6 +14,7 @@ import InputUrl from '../../components/InputUrl'
 import FlexCol from '../../components/FlexCol'
 import Scanner from '../../components/Scanner'
 import { OperatorContext, OperatorInfo } from '../../providers/operator'
+import { SwapsContext } from '../../providers/swaps'
 import { consoleError } from '../../lib/logs'
 import LoadingLogo from '../../components/LoadingLogo'
 import { isMainnet } from '../../lib/constants'
@@ -25,6 +26,7 @@ export default function Operator() {
   const { backupConfig } = useContext(BackupContext)
   const { config, updateConfig } = useContext(ConfigContext)
   const { svcWallet, resetWallet } = useContext(WalletContext)
+  const { pauseForBackup } = useContext(SwapsContext)
   const { t } = useTranslation()
 
   const [operatorUrl, setOperatorUrl] = useState('')
@@ -70,7 +72,11 @@ export default function Operator() {
     setLoading(true)
     try {
       if (!info) return
-      await resetWallet()
+      const resumePayments = await pauseForBackup()
+      await resetWallet().catch((error) => {
+        resumePayments()
+        throw error
+      })
       updateConfig({ ...config, operatorUrl: info.url })
       await backupConfig({ ...config, operatorUrl: info.url })
       location.reload() // reload app or else weird things happen

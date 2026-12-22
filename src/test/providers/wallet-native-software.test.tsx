@@ -247,6 +247,75 @@ describe('one native wallet at a time', () => {
     expect(context).toMatchObject({ authState, initialized: false })
   })
 
+  it.each([
+    ['passwordless', undefined],
+    ['passwordless', 'USER_CANCELLED'],
+    ['authenticated', 'WRITE_FAILED'],
+  ])(
+    'closes a wallet for an export and brings it back in the same state (%s, failure: %s)',
+    async (authState, failure) => {
+      await setMnemonic(mnemonic, authState === 'passwordless' ? defaultPassword : password)
+      mount()
+      await act(() => context.initWallet({ mnemonic }))
+      if (authState === 'authenticated') {
+        await act(() => context.lockWallet())
+        runtime = createRuntime()
+        await act(() => context.unlockWallet(password))
+      }
+      await waitFor(() => expect(context).toMatchObject({ authState, initialized: true }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+      const opened = mocks.open.mock.calls.length
+      const closed = runtime
+      runtime = createRuntime()
+      const exportState = async () => {
+        expect(closed.clear).toHaveBeenCalledOnce()
+        closed.getStatus.mockClear()
+        closed.getVtxos.mockClear()
+        closed.messages.dispatchEvent(new MessageEvent('message', { data: { type: 'VTXO_UPDATE' } }))
+        vi.advanceTimersByTime(5_000)
+        expect(closed.getStatus).not.toHaveBeenCalled()
+        expect(closed.getVtxos).not.toHaveBeenCalled()
+        expect(mocks.open).toHaveBeenCalledTimes(opened)
+        if (failure) throw new Error(failure)
+        return 'saved'
+      }
+      const result = await act(() => context.suspendWallet(exportState).catch((error) => error.message))
+      vi.useRealTimers()
+      expect(result).toBe(failure ?? 'saved')
+      expect(mocks.open).toHaveBeenCalledTimes(opened + 1)
+      expect(context.svcWallet).toBe(runtime)
+      expect(context).toMatchObject({ authState, initialized: true })
+    },
+  )
+
+  it.each([
+    [password, 'locked'],
+    [defaultPassword, 'passwordless'],
+  ])('keeps the result of an export when the wallet cannot open again (%s: %s)', async (secret, authState) => {
+    await setMnemonic(mnemonic, secret)
+    mount()
+    await act(() => context.initWallet({ mnemonic }))
+    mocks.open.mockRejectedValueOnce(new Error('start failed'))
+    await act(() => expect(context.suspendWallet(async () => 'saved')).resolves.toBe('saved'))
+    expect(context.svcWallet).toBeUndefined()
+    expect(context).toMatchObject({ authState, initialized: false })
+  })
+
+  it('stays locked when the lock comes during an export', async () => {
+    mount()
+    await act(() => context.initWallet({ mnemonic }))
+    await act(async () => {
+      let locked: Promise<void> | undefined
+      await context.suspendWallet(async () => {
+        locked = context.lockWallet()
+      })
+      await locked
+    })
+    expect(mocks.open).toHaveBeenCalledOnce()
+    expect(context.svcWallet).toBeUndefined()
+    expect(context).toMatchObject({ authState: 'locked', initialized: false })
+  })
+
   it('closes the first of two overlapping starts and shows only the second', async () => {
     const first = runtime
     mocks.open.mockImplementationOnce(async ({ identity }) => {

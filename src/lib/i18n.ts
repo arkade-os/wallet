@@ -519,7 +519,7 @@ export const translations = {
       exportHint:
         'Includes wallet data and pending payment recovery details. Keep the backup password safe; the app cannot recover it.',
       exportLabel: 'Export encrypted wallet backup',
-      exportLocks: 'Saving locks your wallet and pauses active payments first. Reopen the wallet afterward to resume.',
+      exportPauses: 'Saving pauses your wallet and active payments. They continue afterwards.',
       exportTitle: 'Back up wallet',
       finishRestore: 'Finish restoring your wallet',
       finishRestoreHint: 'Select the same encrypted backup to complete the interrupted restore.',
@@ -537,9 +537,9 @@ export const translations = {
       otherKey:
         'The secure storage of this device still holds the key of another wallet. To remove that key, create a new wallet here and reset it. Then restore again.',
       password: 'Backup password',
+      paymentsPaused: 'Payments are paused while your wallet is backed up. Try again in a moment.',
       repeatPassword: 'Repeat your backup password',
       saved: 'Encrypted wallet backup saved. Keep its password somewhere safe.',
-      savedUnlock: 'Encrypted wallet backup saved. You can open your wallet again.',
       shortPassword: 'Use a backup password with at least 12 characters.',
       tooLarge: 'This wallet holds too much data for one backup file.',
       wrongPassword: 'The backup password is incorrect, or the backup file was changed.',
@@ -1662,8 +1662,7 @@ export const translations = {
       exportHint:
         'Incluye los datos de la wallet y lo necesario para recuperar pagos pendientes. Guarda bien la contraseña del respaldo; la app no puede recuperarla.',
       exportLabel: 'Exportar respaldo cifrado de la wallet',
-      exportLocks:
-        'Al guardar, primero se bloquea tu wallet y se pausan los pagos activos. Después, vuelve a abrir la wallet para reanudarlos.',
+      exportPauses: 'Al guardar se pausan tu wallet y los pagos activos. Después continúan.',
       exportTitle: 'Respaldar wallet',
       finishRestore: 'Termina de restaurar tu wallet',
       finishRestoreHint: 'Selecciona el mismo respaldo cifrado para completar la restauración interrumpida.',
@@ -1681,9 +1680,10 @@ export const translations = {
       otherKey:
         'El almacenamiento seguro de este dispositivo todavía guarda la clave de otra wallet. Para eliminar esa clave, crea aquí una wallet nueva y restablécela. Después, restaura de nuevo.',
       password: 'Contraseña del respaldo',
+      paymentsPaused:
+        'Los pagos están en pausa mientras se guarda el respaldo de tu wallet. Vuelve a intentarlo en un momento.',
       repeatPassword: 'Repite la contraseña del respaldo',
       saved: 'Respaldo cifrado guardado. Guarda su contraseña en un lugar seguro.',
-      savedUnlock: 'Respaldo cifrado guardado. Ya puedes volver a abrir tu wallet.',
       shortPassword: 'Usa una contraseña de respaldo de al menos 12 caracteres.',
       tooLarge: 'Esta wallet contiene demasiados datos para un solo archivo de respaldo.',
       wrongPassword: 'La contraseña del respaldo es incorrecta o el archivo se modificó.',
@@ -2812,8 +2812,7 @@ export const translations = {
       exportHint:
         'Inclui os dados da carteira e o necessário para recuperar pagamentos pendentes. Guarde bem a senha do backup; o app não consegue recuperá-la.',
       exportLabel: 'Exportar backup criptografado da carteira',
-      exportLocks:
-        'Ao salvar, sua carteira é bloqueada e os pagamentos ativos são pausados primeiro. Depois, abra a carteira novamente para retomá-los.',
+      exportPauses: 'Ao salvar, sua carteira e os pagamentos ativos são pausados. Depois, eles continuam.',
       exportTitle: 'Fazer backup da carteira',
       finishRestore: 'Conclua a restauração da sua carteira',
       finishRestoreHint: 'Selecione o mesmo backup criptografado para concluir a restauração interrompida.',
@@ -2831,9 +2830,10 @@ export const translations = {
       otherKey:
         'O armazenamento seguro deste dispositivo ainda guarda a chave de outra carteira. Para remover essa chave, crie uma nova carteira aqui e redefina-a. Depois, restaure novamente.',
       password: 'Senha do backup',
+      paymentsPaused:
+        'Os pagamentos estão pausados enquanto o backup da sua carteira é salvo. Tente novamente em instantes.',
       repeatPassword: 'Repita a senha do backup',
       saved: 'Backup criptografado salvo. Guarde a senha em um lugar seguro.',
-      savedUnlock: 'Backup criptografado salvo. Você já pode abrir sua carteira novamente.',
       shortPassword: 'Use uma senha de backup com pelo menos 12 caracteres.',
       tooLarge: 'Esta carteira contém dados demais para um único arquivo de backup.',
       wrongPassword: 'A senha do backup está incorreta ou o arquivo foi alterado.',

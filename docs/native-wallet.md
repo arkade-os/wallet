@@ -18,10 +18,10 @@ preserved, rather than being replaced by a new software wallet.
 
 Browser wallets retain `ServiceWorkerWallet`. Tauri uses `ForegroundWallet` around
 the same SDK wallet. Clearing the runtime disposes subscriptions without deleting
-repositories. Only one runtime is open at a time: a start and a wipe wait until the
-running one has closed. A start that fails closes what it opened and returns to the
-unlock screen. Backgrounding pauses the payment driver; foreground return can resume
-it. Backup export pauses and drains processing before taking the snapshot.
+repositories. Only one runtime is open at a time: a start, a backup export and a wipe
+wait until the running one has closed. A start that fails closes what it opened and
+returns to the unlock screen. Backgrounding pauses the payment driver; foreground
+return can resume it.
 
 Password-encrypted credentials receive an additional Android Keystore, Windows
 Credential Manager, macOS Keychain or Linux Secret Service layer. iOS items are
@@ -62,7 +62,9 @@ Linux needs a desktop notification service.
 Export an encrypted state backup from native wallet settings. Preserve its password,
 the original wallet password and recovery phrase. A phrase alone does not reconstruct
 unfinished swap records and their recovery information, contacts or Arkade Cash
-vouchers.
+vouchers. The export drains and pauses payments and closes the wallet runtime, so that
+nothing changes while it collects the data. Afterwards, also after a cancel or an error,
+the wallet opens again without an unlock. A wallet without a password can be exported too.
 
 An empty profile restores through **Restore wallet → Restore encrypted wallet
 backup**. The SQLite part records its own table definitions, so a backup of an older

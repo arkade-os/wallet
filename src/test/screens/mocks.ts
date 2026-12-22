@@ -137,6 +137,7 @@ export const mockWalletContextValue = {
   updateWallet: () => {},
   reloadWallet: () => Promise.resolve(),
   restartWallet: () => Promise.resolve(),
+  suspendWallet: <T>(action: () => Promise<T>) => action(),
   vtxoManager: {} as IVtxoManager,
   wallet: {
     nextRollover: 0,
