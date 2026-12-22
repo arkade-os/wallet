@@ -108,6 +108,28 @@ export const subNavHandler = {
   reset: () => {},
 }
 
+// Coordination point for an overlay that is not a page (e.g., the sheet for app requests).
+// It owns one history entry, so Back closes it and the page below stays.
+export const overlayHandler = {
+  onBack: undefined as (() => void) | undefined,
+  // true until the popstate of our own history.back() has arrived
+  leaving: false,
+  open: (onBack: () => void) => {
+    if (!overlayHandler.onBack && !overlayHandler.leaving) history.pushState({}, '', '')
+    overlayHandler.onBack = onBack
+  },
+  close: () => {
+    if (!overlayHandler.onBack) return
+    overlayHandler.onBack = undefined
+    overlayHandler.leaving = true
+    history.back()
+  },
+  // For a close together with a page change: going back and forward at once would mix up the history
+  forget: () => {
+    overlayHandler.onBack = undefined
+  },
+}
+
 export const pageComponent = (page: Pages): JSX.Element => {
   switch (page) {
     case Pages.Activity:
@@ -230,6 +252,20 @@ export const NavigationProvider = ({ children }: { children: ReactNode }) => {
 
     if (skipNextPopstate.current) {
       skipNextPopstate.current = false
+      return
+    }
+
+    if (overlayHandler.leaving) {
+      overlayHandler.leaving = false
+      // another overlay opened in the meantime and still needs its entry
+      if (overlayHandler.onBack) history.pushState({}, '', '')
+      return
+    }
+
+    const { onBack } = overlayHandler
+    if (onBack) {
+      overlayHandler.onBack = undefined
+      onBack()
       return
     }
 
