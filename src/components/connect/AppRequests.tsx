@@ -25,8 +25,8 @@ const isOver = ({ phase }: AppRequest): boolean => phase !== 'asking' && phase !
 /** The bar and the sheet for what connected apps ask. Lives next to the page, so no page change can close it. */
 export default function AppRequests() {
   const { answer, dismiss, mute, requests } = useContext(ConnectContext)
-  const { navigate } = useContext(NavigationContext)
-  const { setOption } = useContext(OptionsContext)
+  const { navigate, screen } = useContext(NavigationContext)
+  const { option, setOption } = useContext(OptionsContext)
   const { t } = useTranslation()
   const disconnect = useDisconnect()
 
@@ -113,8 +113,8 @@ export default function AppRequests() {
     finish(live)
     setOpen(false)
     overlayHandler.forget()
-    setOption(SettingsOptions.ConnectedApps)
-    navigate(Pages.Settings)
+    if (option !== SettingsOptions.ConnectedApps) setOption(SettingsOptions.ConnectedApps)
+    if (screen !== Pages.Settings) navigate(Pages.Settings)
   }
 
   const latest = useRef({ close, open })

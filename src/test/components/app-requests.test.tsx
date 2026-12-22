@@ -694,6 +694,27 @@ describe('results', () => {
     expect(dismiss.mock.calls).toEqual([['payment-1']])
   })
 
+  it('open the payments without another entry for Back if the user is there already', () => {
+    render(
+      <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate, screen: Pages.Settings }}>
+        <OptionsContext.Provider
+          value={{ ...mockOptionsContextValue, option: SettingsOptions.ConnectedApps, setOption }}
+        >
+          <ConnectContext.Provider
+            value={{ ...mockConnectContextValue, requests: [mockPayment({ phase: 'unknown' })] }}
+          >
+            <AppRequests />
+          </ConnectContext.Provider>
+        </OptionsContext.Provider>
+      </NavigationContext.Provider>,
+    )
+    review()
+    fireEvent.click(button('See payments'))
+    expect(closedSheet()).toBeNull()
+    expect(setOption).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
   it('treat an approved payment that vanished as unknown', () => {
     const update = show([mockPayment()])
     review()
