@@ -111,6 +111,32 @@ Native CI builds the packages of every platform. It also runs:
 - on an iOS simulator, the Keychain tests in a signed test host, the start of the app and
   payment links that open it
 
+## Deployment values
+
+A build contains its deployment values, and nothing can change them later. The names are
+the `VITE_` names from the main [`README.md`](../README.md). `pnpm native:frontend` prints
+the names that have no value.
+
+| Name | Without a value |
+| --- | --- |
+| `VITE_OPERATOR_URL` | A release build stops. A debug build uses Mutinynet. |
+| `VITE_LNURL_SERVER` | The wallet has no Lightning address. |
+| `VITE_LNURL_DOMAIN` | The host of `VITE_LNURL_SERVER` is the domain. |
+| `VITE_VERIFIED_ASSETS_URL` | No asset is marked as verified. |
+| `VITE_SENTRY_DSN` | The app sends no crash reports. |
+| `VITE_NOSTR_RELAY_URL` | The default relays are used. |
+| `VITE_EXECUTOR_URL` | The Executor of the network is used. |
+| `VITE_EXECUTOR_ENABLED` | The Executor is on. |
+
+For local builds, put the values into `.env.production.local`, which git ignores. CI reads
+repository variables with the same names. A pull request from a fork cannot read them, so
+CI uses Mutinynet when there is no operator. Everybody can read the values in the app, so
+never put a secret there.
+
+With a DSN, only Windows and Android send crash reports. The other platforms load the page
+from `localhost`, which the wallet treats as a development machine. The support chat does
+not work in the native app: the content policy blocks its script.
+
 ## CI binary downloads
 
 The **Native platforms** Actions workflow builds on pushes to `master`, on pull requests

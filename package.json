@@ -72,7 +72,7 @@
     "regtest:clean": "node regtest/regtest.mjs clean --env .env.regtest",
     "regtest:setup": "node src/test/setup.mjs",
     "native:dev": "node scripts/native-cross-platform.mjs auto dev",
-    "native:frontend": "cross-env ARKADE_NATIVE_BUILD=1 pnpm build",
+    "native:frontend": "node scripts/native-env.mjs && cross-env ARKADE_NATIVE_BUILD=1 pnpm build",
     "native:build": "node scripts/native-cross-platform.mjs auto build",
     "native:macos": "node scripts/native-cross-platform.mjs macos dev",
     "native:macos:build": "node scripts/native-cross-platform.mjs macos build",

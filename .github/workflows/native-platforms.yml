@@ -20,6 +20,15 @@ env:
   ARKADE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   # Packages on a run page of this repository look official, so a fork builds without publishing.
   PUBLISH_PACKAGES: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+  # Forks cannot read repository variables. Test packages then use Mutinynet.
+  VITE_OPERATOR_URL: ${{ vars.VITE_OPERATOR_URL || 'https://mutinynet.arkade.sh' }}
+  VITE_LNURL_SERVER: ${{ vars.VITE_LNURL_SERVER }}
+  VITE_LNURL_DOMAIN: ${{ vars.VITE_LNURL_DOMAIN }}
+  VITE_VERIFIED_ASSETS_URL: ${{ vars.VITE_VERIFIED_ASSETS_URL }}
+  VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN }}
+  VITE_NOSTR_RELAY_URL: ${{ vars.VITE_NOSTR_RELAY_URL }}
+  VITE_EXECUTOR_URL: ${{ vars.VITE_EXECUTOR_URL }}
+  VITE_EXECUTOR_ENABLED: ${{ vars.VITE_EXECUTOR_ENABLED }}
 
 jobs:
   changes:

@@ -16,6 +16,8 @@ pnpm native:dev
 ```
 
 `pnpm native:build` builds the shared wallet frontend and packages an NSIS installer.
+On every platform, a build without `--debug` needs the operator URL. See
+[Deployment values](../docs/native-wallet.md#deployment-values).
 
 ## Android
 
