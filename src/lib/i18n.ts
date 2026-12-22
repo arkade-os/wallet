@@ -254,6 +254,7 @@ export const translations = {
       toggleCurrency: 'Toggle currency',
       toggleVisibility: 'Toggle visibility',
       unexpectedError: 'The app ran into an unexpected error',
+      unverified: 'Unverified',
     },
     contacts: {
       addNew: 'New contact',
@@ -1328,6 +1329,7 @@ export const translations = {
       toggleCurrency: 'Cambiar moneda',
       toggleVisibility: 'Cambiar visibilidad',
       unexpectedError: 'La app encontró un error inesperado',
+      unverified: 'Sin verificar',
     },
     contacts: {
       addNew: 'Nuevo contacto',
@@ -2413,6 +2415,7 @@ export const translations = {
       toggleCurrency: 'Trocar moeda',
       toggleVisibility: 'Alternar visibilidade',
       unexpectedError: 'O app encontrou um erro inesperado',
+      unverified: 'Não verificado',
     },
     contacts: {
       addNew: 'Novo contacto',
