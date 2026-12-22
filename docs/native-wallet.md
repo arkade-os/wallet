@@ -24,6 +24,11 @@ returns to the unlock screen. A reset wipes the databases before the wallet reco
 interrupted one can be repeated; if it fails, the wallet opens again. Backgrounding pauses
 the payment driver; foreground return can resume it.
 
+Both runtimes and the swap client read the chain through the SDK's Electrum servers. The
+native app uses one connection for everything, tries it again after a start without a
+network, and shares one watch per address, because Electrum lets a second watch replace
+the first.
+
 Password-encrypted credentials receive an additional Android Keystore, Windows
 Credential Manager, macOS Keychain or Linux Secret Service layer. iOS items are
 non-synchronizing, device-only and accessible while unlocked. Startup fails closed

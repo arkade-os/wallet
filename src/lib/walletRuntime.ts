@@ -22,6 +22,7 @@ import {
   type VtxoManager,
   type WalletConfig,
 } from '@arkade-os/sdk'
+import { electrumProvider } from './electrum'
 import { consoleError } from './logs'
 
 const PENDING_SEND_RETRY_MS = 10_000
@@ -77,11 +78,15 @@ export class ForegroundWallet extends Wallet {
       operatorProvider: new RestOperatorProvider(operatorUrl),
       indexerProvider: new RestIndexerProvider(operatorUrl),
       executorProvider: executorUrl ? new RestExecutorProvider(executorUrl) : undefined,
+      // The SDK asks for it before it writes anything, and a database belongs to one network.
+      onchainProvider: (operatorNetwork) => {
+        if (operatorNetwork !== network) throw new Error('Operator network differs from the wallet network')
+        return electrumProvider(network)
+      },
       lazyInitialization: true,
     })
     wallet.clearStorage = () => ForegroundWallet.whileClosed(() => clearNativeRepositories(database))
     try {
-      if (wallet.network.name !== network) throw new Error('Operator network differs from the wallet network')
       // Blocks new sends until an interrupted one is settled; without one there is nothing to block.
       await wallet.deferPendingTxRecovery()
     } catch (error) {

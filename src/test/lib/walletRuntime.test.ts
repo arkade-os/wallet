@@ -16,12 +16,23 @@ import {
 import { hex } from '@scure/base'
 import { ForegroundWallet, watchWalletPayments } from '../../lib/walletRuntime'
 
-const mocks = vi.hoisted(() => ({ open: vi.fn(), wipe: vi.fn(async () => {}), consoleError: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  open: vi.fn(),
+  wipe: vi.fn(async () => {}),
+  consoleError: vi.fn(),
+  chain: {
+    getCoins: async () => [],
+    getTransactions: async () => [],
+    getChainTip: async () => ({ height: 1, time: 1, hash: '' }),
+    watchAddresses: async () => () => {},
+  },
+}))
 vi.mock('../../lib/nativeRepositories', () => ({
   openNativeRepositories: mocks.open,
   clearNativeRepositories: mocks.wipe,
 }))
 vi.mock('../../lib/logs', () => ({ consoleError: mocks.consoleError }))
+vi.mock('../../lib/electrum', () => ({ electrumProvider: () => mocks.chain }))
 
 const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
 const operatorUrl = 'http://localhost:7070'
@@ -137,10 +148,14 @@ describe('opening and closing', () => {
     expect(mocks.wipe.mock.calls).toEqual(mocks.open.mock.calls)
   })
 
-  it('closes again when the operator serves another network', async () => {
-    const dispose = vi.spyOn(ForegroundWallet.prototype, 'dispose')
+  it('refuses an operator of another network before it writes to the database', async () => {
+    const save = vi.spyOn(walletRepository, 'saveWalletState')
     await expect(open({ network: 'bitcoin' })).rejects.toThrow('network differs')
-    expect(dispose).toHaveBeenCalledTimes(1)
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('reads the chain where the service worker does', async () => {
+    expect((await open()).onchainProvider).toBe(mocks.chain)
   })
 
   it.each(['getVtxoManager', 'deferPendingTxRecovery'] as const)('closes again when %s fails', async (step) => {
