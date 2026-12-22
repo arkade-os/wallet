@@ -1,0 +1,11 @@
+use tauri::{plugin::TauriPlugin, Runtime};
+
+#[cfg(test)]
+mod fake;
+pub mod satochip;
+pub mod session;
+pub mod transport;
+
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    tauri::plugin::Builder::new("smartcard").build()
+}

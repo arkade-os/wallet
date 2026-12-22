@@ -32,4 +32,4 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri = { version = "2", features = ["test"] }
 
 [workspace]
-members = ["plugins/wallet", "plugins/wallet-sql"]
+members = ["plugins/smartcard", "plugins/wallet", "plugins/wallet-sql"]
