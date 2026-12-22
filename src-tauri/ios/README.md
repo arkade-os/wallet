@@ -27,4 +27,4 @@ xcodegen generate --spec src-tauri/ios/wallet-tests/project.json --project src-t
 xcodebuild -project src-tauri/ios/wallet-tests/WalletServiceTests.xcodeproj -scheme WalletServiceTests -sdk iphonesimulator -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" -derivedDataPath "$TMPDIR/arkade-wallet-tests" test
 ```
 
-Configuration fields are checked against the installed Tauri CLI 2.12.4 schema. The CLI's iOS build/init behavior was inspected at official revision `993038c49185307dfc895ab7657d77ca0d5ed7c7`. [Tauri configuration reference](https://v2.tauri.app/reference/config/) and [iOS setup](https://v2.tauri.app/start/prerequisites/#ios) describe the native tooling requirements.
+[Tauri configuration reference](https://v2.tauri.app/reference/config/) and [iOS setup](https://v2.tauri.app/start/prerequisites/#ios) describe the native tooling requirements.
