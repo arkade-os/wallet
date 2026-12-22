@@ -110,6 +110,9 @@ function mount() {
   return render(<Harness />)
 }
 
+/** Ends after the start of a new wallet, and sets the state once more. */
+const passwordCheck = () => waitFor(() => expect(context.authState).not.toBe('unknown'))
+
 beforeEach(() => {
   localStorage.clear()
   mocks.secrets.clear()
@@ -263,6 +266,7 @@ describe('one native wallet at a time', () => {
       await setMnemonic(mnemonic, password)
       mount()
       await act(() => context.initWallet({ mnemonic }))
+      await passwordCheck()
       await act(() => context.lockWallet())
       expect(runtime.clear).toHaveBeenCalledOnce()
 
@@ -313,6 +317,7 @@ describe('one native wallet at a time', () => {
       await setMnemonic(mnemonic, authState === 'passwordless' ? defaultPassword : password)
       mount()
       await act(() => context.initWallet({ mnemonic }))
+      await passwordCheck()
       if (authState === 'authenticated') {
         await act(() => context.lockWallet())
         runtime = createRuntime()
