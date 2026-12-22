@@ -141,13 +141,14 @@ describe('Connect store', () => {
   })
 
   it.each([
-    ['told', () => tellOtherTab(null)],
-    ['not told yet', () => {}],
-  ])('writes nothing after a reset in another tab: %s', (_when, tell) => {
+    ['told', () => tellOtherTab(null), []],
+    ['not told yet', () => {}, [app()]],
+  ])('writes nothing after a reset in another tab: %s', (_when, tell, apps) => {
     const store = openConnectStore(SECRET)
     store.update(addApp())
     localStorage.clear()
     tell()
+    expect(store.read().apps).toEqual(apps)
 
     expect(() => store.update(addApp())).toThrow('closed')
 
