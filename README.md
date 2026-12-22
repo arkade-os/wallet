@@ -36,7 +36,8 @@ Recovery records are stored in this browser, not in the Nostr backup; use the sa
 
 | Variable                      | Description                                                         | Example Value                                                                        |
 | ----------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `VITE_OPERATOR_URL`           | Override the default operator URL (`VITE_ARK_SERVER` still works)   | `VITE_OPERATOR_URL=http://localhost:7070`                                            |
+| `VITE_NETWORK`                | Use Arkade's hosted operator on `bitcoin`, `mutinynet` or `signet`  | `VITE_NETWORK=mutinynet`                                                             |
+| `VITE_OPERATOR_URL`           | Operator URL, overriding `VITE_NETWORK` (`VITE_ARK_SERVER` works)   | `VITE_OPERATOR_URL=http://localhost:7070`                                            |
 | `VITE_APP_VERSION`            | App version string shown in support diagnostics                     | `VITE_APP_VERSION=1.2.3`                                                             |
 | `VITE_CHATWOOT_WEBSITE_TOKEN` | ChatWoot website token for customer support integration             | `VITE_CHATWOOT_WEBSITE_TOKEN=your-token`                                             |
 | `VITE_CHATWOOT_BASE_URL`      | ChatWoot server base URL for customer support integration           | `VITE_CHATWOOT_BASE_URL=https://app.chatwoot.com`                                    |
@@ -73,7 +74,7 @@ Environment variables can be passed at runtime to configure the wallet without r
 
 ```bash
 docker run -p 8080:80 \
-  -e VITE_OPERATOR_URL=https://arkade.computer \
+  -e VITE_NETWORK=bitcoin \
   ghcr.io/arkade-os/wallet:latest
 ```
 
@@ -86,7 +87,7 @@ docker build -t arkade-wallet .
 
 # With build-time configuration
 docker build \
-  --build-arg VITE_OPERATOR_URL=https://arkade.computer \
+  --build-arg VITE_NETWORK=bitcoin \
   -t arkade-wallet .
 ```
 
