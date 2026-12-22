@@ -146,5 +146,10 @@ describe('defaultOperatorUrl', () => {
       vi.stubEnv('VITE_NETWORK', '__VITE_NETWORK__')
       expect(defaultOperatorUrl()).toBe(unset)
     })
+
+    it('refuses any other __VITE_ value instead of reading it as unset', () => {
+      vi.stubEnv('VITE_NETWORK', '__VITE_OTHER__')
+      expect(() => defaultOperatorUrl()).toThrow("VITE_NETWORK '__VITE_OTHER__'")
+    })
   })
 })

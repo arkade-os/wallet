@@ -32,8 +32,8 @@ export const fromRuntimeEnv = (value: string | undefined): string | undefined =>
 export const envOperatorUrl = (): string | undefined => {
   const url = fromRuntimeEnv(import.meta.env.VITE_OPERATOR_URL) ?? fromRuntimeEnv(import.meta.env.VITE_ARK_SERVER)
   if (url) return url
-  const network = fromRuntimeEnv(import.meta.env.VITE_NETWORK)
-  if (!network) return undefined
+  const network = import.meta.env.VITE_NETWORK
+  if (!network || network === '__VITE_NETWORK__') return undefined
   if (!isHostedOperatorNetwork(network)) {
     const hosted = Object.keys(hostedOperatorUrls).join(', ')
     throw new Error(`VITE_NETWORK '${network}' has no hosted operator: use one of ${hosted}, or set VITE_OPERATOR_URL`)
