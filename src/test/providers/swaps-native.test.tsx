@@ -87,6 +87,19 @@ it('builds the shared swap client for a software wallet', async () => {
   expect(mocks.create.mock.calls[0].slice(0, 2)).toEqual([{ identity: {} }, 'regtest'])
 })
 
+it('builds the client only when the app returns from the background', async () => {
+  window.dispatchEvent(new Event('arkade-native-paused'))
+  const left = mount()
+  const view = mount()
+  left.unmount()
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+  expect(mocks.create).not.toHaveBeenCalled()
+  window.dispatchEvent(new Event('arkade-native-resumed'))
+  await waitFor(() => expect(mocks.reload).toHaveBeenCalled())
+  expect(mocks.create).toHaveBeenCalledOnce()
+  view.unmount()
+})
+
 it('blocks new payment actions synchronously and waits for disposal before backup can continue', async () => {
   const view = mount()
   await waitFor(() => expect(mocks.reload).toHaveBeenCalled())

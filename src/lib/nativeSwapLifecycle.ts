@@ -7,6 +7,16 @@ type Driver = { start(): Promise<void>; stop(): Promise<void> }
 const t = (key: string): string => translate(getActiveLanguage(), key)
 const paused = () => new Error(t('native.paymentPaused'))
 
+let inBackground = false
+window.addEventListener('arkade-native-paused', () => (inBackground = true))
+window.addEventListener('arkade-native-resumed', () => (inBackground = false))
+
+/** Settles when the app returns from the background; undefined while it is in the foreground. */
+export const returnToForeground = (): Promise<unknown> | undefined =>
+  inBackground
+    ? new Promise((resolve) => window.addEventListener('arkade-native-resumed', resolve, { once: true }))
+    : undefined
+
 export function attachNativeSwapLifecycle(client: Driver): () => void {
   if (!isNativeHost()) return () => {}
   let suspended = false

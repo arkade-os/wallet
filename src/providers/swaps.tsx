@@ -45,7 +45,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { attachNativeSwapLifecycle } from '../lib/nativeSwapLifecycle'
+import { attachNativeSwapLifecycle, returnToForeground } from '../lib/nativeSwapLifecycle'
 import { asset, type Asset, type IntentFeeConfig, type NetworkName, type PaymentRouter } from '@arkade-os/sdk'
 import { generateSecretKey } from 'nostr-tools'
 import { BTC_ASSET_ID, findMarket } from '@arkade-os/swap/protocol'
@@ -596,6 +596,9 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     }, FIRST_LOAD_GRACE_MS)
 
     const drive = async () => {
+      // A new client starts its open swaps itself, and the system may cut that off in the background.
+      const foreground = returnToForeground()
+      if (foreground) await Promise.race([foreground, holding])
       if (stopped) return
       // Per CLIENT, not per tab: a network switch builds a new one that replays.
       restoredRef.current = false
