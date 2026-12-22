@@ -48,7 +48,11 @@ export default function Sheet({ open, onClose, title, text, content, children, f
             <DrawerDescription>{text}</DrawerDescription>
           </DrawerHeader>
           {children ? (
-            <div data-sheet-body className='flex min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain px-4 pb-4'>
+            // A shadow at the lower edge says that there is more. Its cover comes with the end of the content.
+            <div
+              data-sheet-body
+              className='flex min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain bg-[linear-gradient(var(--popover),var(--popover)),linear-gradient(transparent,color-mix(in_oklab,var(--foreground)_14%,transparent))] bg-size-[100%_1.5rem,100%_0.75rem] bg-bottom bg-no-repeat px-4 pb-4 [background-attachment:local,scroll]'
+            >
               {children}
             </div>
           ) : null}

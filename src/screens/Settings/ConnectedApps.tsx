@@ -88,12 +88,13 @@ function Notices() {
   const active = apps.filter(({ ended }) => !ended)
   const offline = host === 'this-tab' && active.length > 0 && active.every(({ id }) => !online.has(id))
   return (
-    <>
+    // The orange text of the box is hard to read on its light background
+    <div className='flex w-full flex-col gap-3 empty:hidden [&_p]:text-foreground!'>
       {host === 'none' ? <WarningBox text={t('connect.noHost')} /> : null}
       {host === 'other-tab' ? <WarningBox text={t('connect.otherTab')} /> : null}
       {clockWrong ? <WarningBox text={t('connect.clockWrong')} /> : null}
       {offline ? <WarningBox text={t('connect.offlineNotice')} /> : null}
-    </>
+    </div>
   )
 }
 

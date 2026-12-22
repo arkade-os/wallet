@@ -20,8 +20,9 @@ export function AppText({ children, className, whole }: { children: string; clas
 /** The name an app gave itself, never without the mark that nobody checked it. */
 export function AppName({ name, whole }: { name: string; whole?: boolean }) {
   return (
-    <span className='flex flex-wrap items-center gap-y-0.5'>
-      <AppText whole={whole} className='font-medium text-foreground'>
+    // Both have the left margin of the badge, so they line up when it wraps
+    <span className='-ml-1.5 flex flex-wrap items-center gap-y-0.5'>
+      <AppText whole={whole} className='ml-1.5 font-medium text-foreground'>
         {name}
       </AppText>
       <UnverifiedBadge />
