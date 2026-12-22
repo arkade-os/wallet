@@ -8,7 +8,7 @@ mod backup;
 #[cfg(desktop)]
 mod desktop_intents;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(desktop)]
 mod desktop_services;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix_vault;
@@ -65,6 +65,15 @@ fn mobile<R: Runtime>(_app: &AppHandle<R>, method: &str, args: Value) -> Result<
             }
             _ => "Native wallet operation unavailable".into(),
         })
+}
+
+#[cfg(desktop)]
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| "UNAVAILABLE".to_owned())?
 }
 
 #[tauri::command]
@@ -166,68 +175,47 @@ async fn secret_remove<R: Runtime>(
     Err("Secure storage is unavailable on this platform".into())
 }
 
+fn clipboard_text(text: String) -> Result<String, String> {
+    if text.len() > 1_000_000 || text.contains('\0') {
+        return Err("UNAVAILABLE: invalid clipboard text".into());
+    }
+    Ok(text)
+}
+
 #[tauri::command]
 async fn clipboard_read<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     window: WebviewWindow<R>,
 ) -> Result<String, String> {
     require_window(&window)?;
-    #[cfg(windows)]
-    return windows::clipboard_read();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    return tauri::async_runtime::spawn_blocking(move || desktop_services::clipboard_read(&_app))
-        .await
-        .map_err(|_| "Clipboard unavailable".to_owned())?;
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    return mobile(&_app, "clipboardRead", json!({}))?
-        .get("text")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| "Clipboard unavailable".into());
-    #[cfg(not(any(
-        windows,
-        target_os = "android",
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "linux"
-    )))]
-    Err("Native clipboard unavailable".into())
+    #[cfg(desktop)]
+    let text = blocking(move || desktop_services::clipboard_read(&app)).await?;
+    #[cfg(mobile)]
+    let text = mobile(&app, "clipboardRead", json!({}))?["text"]
+        .as_str()
+        .ok_or("UNAVAILABLE")?
+        .to_owned();
+    clipboard_text(text)
 }
 
 #[tauri::command]
 async fn clipboard_write<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     window: WebviewWindow<R>,
     text: String,
+    sensitive: Option<bool>,
 ) -> Result<(), String> {
     require_window(&window)?;
-    if text.len() > 1_000_000 || text.contains('\0') {
-        return Err("Invalid clipboard text".into());
-    }
-    #[cfg(windows)]
-    return windows::clipboard_write(
-        window.hwnd().map_err(|_| "Wallet window unavailable")?.0,
-        &text,
-    );
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    return tauri::async_runtime::spawn_blocking(move || {
-        desktop_services::clipboard_write(&_app, &text)
-    })
-    .await
-    .map_err(|_| "Clipboard unavailable".to_owned())?;
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let text = clipboard_text(text)?;
+    let sensitive = sensitive.unwrap_or(false);
+    #[cfg(desktop)]
+    return blocking(move || desktop_services::clipboard_write(app, text, sensitive)).await;
+    #[cfg(mobile)]
     {
-        mobile(&_app, "clipboardWrite", json!({ "text": text }))?;
+        let args = json!({ "text": text, "sensitive": sensitive });
+        mobile(&app, "clipboardWrite", args)?;
         Ok(())
     }
-    #[cfg(not(any(
-        windows,
-        target_os = "android",
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "linux"
-    )))]
-    Err("Native clipboard unavailable".into())
 }
 
 #[tauri::command]
@@ -352,19 +340,9 @@ async fn export_backup<R: Runtime>(
     require_window(&window)?;
     backup::validate(&contents)?;
     backup::validate_name(&file_name)?;
-    #[cfg(windows)]
-    return tauri::async_runtime::spawn_blocking(move || {
-        windows::export_backup(&window, &contents, &file_name)
-    })
-    .await
-    .map_err(|_| "Backup export interrupted".to_owned())?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    return tauri::async_runtime::spawn_blocking(move || {
-        desktop_services::export_backup(&window, &contents, &file_name)
-    })
-    .await
-    .map_err(|_| "Backup export interrupted".to_owned())?;
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(desktop)]
+    return blocking(move || desktop_services::export_backup(&window, &contents, &file_name)).await;
+    #[cfg(mobile)]
     {
         mobile(
             &_app,
@@ -373,14 +351,6 @@ async fn export_backup<R: Runtime>(
         )?;
         Ok(())
     }
-    #[cfg(not(any(
-        windows,
-        target_os = "android",
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "linux"
-    )))]
-    Err("Native backup export is unavailable on this platform".into())
 }
 
 #[tauri::command]
@@ -389,40 +359,16 @@ async fn import_backup<R: Runtime>(
     window: WebviewWindow<R>,
 ) -> Result<String, String> {
     require_window(&window)?;
-    #[cfg(windows)]
-    let contents = tauri::async_runtime::spawn_blocking(move || windows::import_backup(&window))
-        .await
-        .map_err(|_| "Backup import interrupted".to_owned())??;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let contents =
-        tauri::async_runtime::spawn_blocking(move || desktop_services::import_backup(&window))
-            .await
-            .map_err(|_| "Backup import interrupted".to_owned())??;
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(desktop)]
+    let contents = blocking(move || desktop_services::import_backup(&window)).await?;
+    #[cfg(mobile)]
     let contents = mobile(&_app, "importBackup", json!({}))?
         .get("contents")
         .and_then(Value::as_str)
         .ok_or("Backup import unavailable")?
         .to_owned();
-    #[cfg(not(any(
-        windows,
-        target_os = "android",
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "linux"
-    )))]
-    return Err("Native backup import is unavailable on this platform".into());
-    #[cfg(any(
-        windows,
-        target_os = "android",
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "linux"
-    ))]
-    {
-        backup::validate(&contents)?;
-        Ok(contents)
-    }
+    backup::validate(&contents)?;
+    Ok(contents)
 }
 
 #[cfg(target_os = "ios")]
@@ -533,6 +479,16 @@ mod tests {
                 cfg!(debug_assertions),
                 "{raw}"
             );
+        }
+    }
+
+    #[test]
+    fn clipboard_text_is_bounded_in_bytes_and_has_no_nul() {
+        for text in ["", "bitcoin:public-request", &"a".repeat(1_000_000)] {
+            assert_eq!(clipboard_text(text.into()).as_deref(), Ok(text));
+        }
+        for text in ["unsafe\0text", &"é".repeat(500_001)] {
+            assert!(clipboard_text(text.into()).is_err());
         }
     }
 

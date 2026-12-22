@@ -22,7 +22,8 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        .plugin(tauri_plugin_deep_link::init());
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_clipboard_manager::init());
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -44,8 +45,6 @@ pub fn run() {
                     );
                 }
             }
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
-            app.handle().plugin(tauri_plugin_clipboard_manager::init())?;
             #[cfg(any(target_os = "android", target_os = "ios"))]
             {
                 app.handle().plugin(tauri_plugin_barcode_scanner::init())?;

@@ -41,6 +41,9 @@ cancel and retry. Desktop/browser scanning keeps the existing implementation. Ca
 and Android Back discard late scan results, including delayed permission callbacks.
 Back follows wallet navigation and payment-request handoff.
 
+A copied recovery phrase or private key is marked as sensitive, so clipboard history
+and cloud sync skip it. The app removes it after a minute if it is still there.
+
 Cold/warm bitcoin, lightning, arkade and web+arkade links enter the existing
 confirmation flow. Desktop uses Tauri deep-link/single-instance support. OS handler
 association requires installation/desktop integration; raw binaries do not register

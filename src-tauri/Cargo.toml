@@ -23,11 +23,9 @@ tauri-plugin-wallet-sql = { path = "plugins/wallet-sql" }
 tauri-plugin-barcode-scanner = "2.5.3"
 
 [target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+tauri-plugin-clipboard-manager = "=2.5.0"
 tauri-plugin-deep-link = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
-
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
-tauri-plugin-clipboard-manager = "=2.5.0"
 
 [workspace]
 members = ["plugins/wallet", "plugins/wallet-sql"]
