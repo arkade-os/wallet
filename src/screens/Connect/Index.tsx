@@ -61,9 +61,11 @@ export default function ConnectScreen() {
     if (pairing.step === 'asking') toast(t('connect.notConnected'), { duration: 5000 })
     leavePairing()
   }
+  // The second half of a double tap must not take another page away
+  const left = useRef<Pairing | null | undefined>(null)
   const leave = () => {
-    // The second half of a double tap must not take another page away
-    if (last.current && !pairing) return
+    if (left.current === last.current) return
+    left.current = last.current
     drop()
     goBack()
   }
@@ -130,6 +132,7 @@ function Steps({ gone, pairing, onLeave }: { gone: boolean; pairing: Pairing; on
           <Button
             key='disconnect'
             className={TAP_TARGET}
+            disabled={gone}
             label={t('connect.disconnect')}
             onClick={() => {
               void disconnect(connection.id)
