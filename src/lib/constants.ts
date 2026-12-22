@@ -19,6 +19,22 @@ const hostedOperatorUrls = {
 const isHostedOperatorNetwork = (network: string): network is keyof typeof hostedOperatorUrls =>
   Object.keys(hostedOperatorUrls).includes(network)
 
+// Prefix/suffix + length instead of the whole token: docker-entrypoint.sh rewrites every
+// __VITE_NETWORK__ in the bundle at container start, and Rollup cannot fold the method calls.
+const NETWORK_PLACEHOLDER_LENGTH = '__VITE_'.length + 'NETWORK__'.length
+
+const isNetworkPlaceholder = (network: string): boolean =>
+  network.length === NETWORK_PLACEHOLDER_LENGTH && network.startsWith('__VITE_') && network.endsWith('NETWORK__')
+
+const hostedOperatorUrlFor = (network: string | undefined): string | undefined => {
+  if (!network || isNetworkPlaceholder(network)) return undefined
+  if (!isHostedOperatorNetwork(network)) {
+    const hosted = Object.keys(hostedOperatorUrls).join(', ')
+    throw new Error(`VITE_NETWORK '${network}' has no hosted operator: use one of ${hosted}, or set VITE_OPERATOR_URL`)
+  }
+  return hostedOperatorUrls[network]
+}
+
 export const defaultPassword = 'noah'
 export const minSatsToNudge = 100_000
 export const maxPercentage = import.meta.env.VITE_MAX_PERCENTAGE ?? 10
@@ -34,13 +50,7 @@ export const fromRuntimeEnv = (value: string | undefined): string | undefined =>
 export const envOperatorUrl = (): string | undefined => {
   const url = fromRuntimeEnv(import.meta.env.VITE_OPERATOR_URL) ?? fromRuntimeEnv(import.meta.env.VITE_ARK_SERVER)
   if (url) return url
-  const network = import.meta.env.VITE_NETWORK
-  if (!network || network === '__VITE_NETWORK__') return undefined
-  if (!isHostedOperatorNetwork(network)) {
-    const hosted = Object.keys(hostedOperatorUrls).join(', ')
-    throw new Error(`VITE_NETWORK '${network}' has no hosted operator: use one of ${hosted}, or set VITE_OPERATOR_URL`)
-  }
-  return hostedOperatorUrls[network]
+  return hostedOperatorUrlFor(import.meta.env.VITE_NETWORK)
 }
 
 export const defaultOperatorUrl = () => {
