@@ -78,7 +78,7 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun trusted(): Boolean = ::webView.isInitialized && WalletPolicy.trustedOrigin(webView.url, BuildConfig.DEBUG)
+    private fun trusted(): Boolean = ::webView.isInitialized && WalletPolicy.trustedOrigin(webView.url)
 
     private fun ui(invoke: Invoke, operation: () -> Unit) {
         main.post {

@@ -19,17 +19,14 @@ public final class WalletPolicy {
         }
     }
 
-    public static boolean trustedOrigin(String raw, boolean debug) {
+    public static boolean trustedOrigin(String raw) {
         try {
             URI url = new URI(raw);
-            if (url.getRawUserInfo() != null) return false;
+            if (url.getRawUserInfo() != null || url.getPort() != -1) return false;
             String scheme = url.getScheme();
             String host = url.getHost();
-            boolean local = url.getPort() == -1
-                && (("tauri".equals(scheme) && "localhost".equals(host))
-                    || (("http".equals(scheme) || "https".equals(scheme)) && "tauri.localhost".equals(host)));
-            return local || (debug && "http".equals(scheme) && url.getPort() == 3002
-                && ("localhost".equals(host) || "127.0.0.1".equals(host)));
+            return ("tauri".equals(scheme) && "localhost".equals(host))
+                || (("http".equals(scheme) || "https".equals(scheme)) && "tauri.localhost".equals(host));
         } catch (Exception ignored) {
             return false;
         }

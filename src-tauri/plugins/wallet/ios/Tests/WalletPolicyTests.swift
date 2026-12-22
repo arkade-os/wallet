@@ -65,15 +65,13 @@ final class WalletPolicyTests: XCTestCase {
 
     func testNativeAuthorityOnlyAvailableToBundledOrigin() {
         for raw in ["tauri://localhost/", "https://tauri.localhost/", "http://tauri.localhost/"] {
-            XCTAssertTrue(WalletPolicy.trustedOrigin(URL(string: raw), debug: false), raw)
+            XCTAssertTrue(WalletPolicy.trustedOrigin(URL(string: raw)), raw)
         }
         for raw in ["https://arkade.money/", "tauri://localhost:3002/", "tauri://user@localhost/",
                     "https://tauri.localhost.evil/", "http://127.0.0.1:3002/", "http://localhost:3002/"] {
-            XCTAssertFalse(WalletPolicy.trustedOrigin(URL(string: raw), debug: false), raw)
+            XCTAssertFalse(WalletPolicy.trustedOrigin(URL(string: raw)), raw)
         }
-        XCTAssertTrue(WalletPolicy.trustedOrigin(URL(string: "http://127.0.0.1:3002/"), debug: true))
-        XCTAssertFalse(WalletPolicy.trustedOrigin(URL(string: "http://127.0.0.1:3003/"), debug: true))
-        XCTAssertFalse(WalletPolicy.trustedOrigin(nil, debug: true))
+        XCTAssertFalse(WalletPolicy.trustedOrigin(nil))
     }
 
     func testOnlyWalletPaymentOrConnectionLinksAreAccepted() {

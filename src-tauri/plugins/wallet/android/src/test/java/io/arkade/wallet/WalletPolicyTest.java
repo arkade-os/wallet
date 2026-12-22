@@ -6,13 +6,11 @@ import static org.junit.Assert.*;
 public class WalletPolicyTest {
     @Test
     public void onlyBundledOriginsHaveNativeAuthority() {
-        assertTrue(WalletPolicy.trustedOrigin("http://tauri.localhost/", false));
-        assertTrue(WalletPolicy.trustedOrigin("tauri://localhost/", false));
-        assertTrue(WalletPolicy.trustedOrigin("http://127.0.0.1:3002/", true));
-        for (String url : new String[] {"https://arkade.money/", "https://wallet.arkade.money", "http://tauri.localhost:8080/", "http://user@tauri.localhost/", "https://tauri.localhost.evil.test/", "file:///wallet.html"}) {
-            assertFalse(WalletPolicy.trustedOrigin(url, true));
+        assertTrue(WalletPolicy.trustedOrigin("http://tauri.localhost/"));
+        assertTrue(WalletPolicy.trustedOrigin("tauri://localhost/"));
+        for (String url : new String[] {"https://arkade.money/", "https://wallet.arkade.money", "http://tauri.localhost:8080/", "http://user@tauri.localhost/", "https://tauri.localhost.evil.test/", "file:///wallet.html", "http://127.0.0.1:3002/"}) {
+            assertFalse(url, WalletPolicy.trustedOrigin(url));
         }
-        assertFalse(WalletPolicy.trustedOrigin("http://127.0.0.1:3002/", false));
     }
 
     @Test

@@ -22,12 +22,21 @@ test('native platform selection requires the matching desktop or Xcode host', ()
 
 test('Windows command arguments stay intact and each other platform receives its override', () => {
   assert.deepEqual(tauriArguments('windows', 'build', ['--debug']), ['build', '--debug'])
-  assert.deepEqual(tauriArguments('linux', 'dev'), ['dev', '--config', 'src-tauri/tauri.linux.conf.json'])
   assert.deepEqual(tauriArguments('macos', 'build'), ['build', '--config', 'src-tauri/tauri.macos.conf.json'])
   assert.deepEqual(tauriArguments('ios', 'init', ['--ci']), ['ios', 'init', '--config', 'src-tauri/tauri.ios.conf.json', '--ci'])
   assert.equal(tauriArguments('ios', 'prepare'), null)
   assert.throws(() => tauriArguments('linux', 'init'))
   assert.throws(() => tauriArguments('ios', 'publish'))
+})
+
+test('development runs embed a finished frontend build instead of a page from another origin', () => {
+  assert.deepEqual(tauriArguments('windows', 'dev', ['--release']), ['dev', '--no-dev-server', '--release'])
+  assert.deepEqual(tauriArguments('linux', 'dev'), ['dev', '--no-dev-server', '--config', 'src-tauri/tauri.linux.conf.json'])
+  assert.deepEqual(tauriArguments('ios', 'dev'), ['ios', 'dev', '--no-dev-server', '--config', 'src-tauri/tauri.ios.conf.json'])
+  assert.match(json('../package.json').scripts['native:android'], /tauri android dev --no-dev-server /)
+  const { build } = json('../src-tauri/tauri.conf.json')
+  assert.equal(build.devUrl, undefined)
+  assert.equal(build.beforeDevCommand.wait, true)
 })
 
 test('platform overrides retain software-wallet services without external helpers', () => {

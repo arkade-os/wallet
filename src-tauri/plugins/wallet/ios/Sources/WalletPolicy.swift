@@ -48,16 +48,13 @@ enum WalletPolicy {
         return contents
     }
 
-    static func trustedOrigin(_ url: URL?, debug: Bool) -> Bool {
+    static func trustedOrigin(_ url: URL?) -> Bool {
         guard let url = url, let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.user == nil, components.password == nil else { return false }
+              components.user == nil, components.password == nil, components.port == nil else { return false }
         let scheme = components.scheme?.lowercased()
         let host = components.host?.lowercased()
-        if components.port == nil,
-           (scheme == "tauri" && host == "localhost")
-            || (["http", "https"].contains(scheme ?? "") && host == "tauri.localhost") { return true }
-        return debug && scheme == "http" && components.port == 3002
-            && ["localhost", "127.0.0.1"].contains(host ?? "")
+        return (scheme == "tauri" && host == "localhost")
+            || (["http", "https"].contains(scheme ?? "") && host == "tauri.localhost")
     }
 
     static func allowedIntent(_ raw: String) -> Bool {

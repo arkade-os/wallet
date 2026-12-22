@@ -50,14 +50,7 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
         observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
-    private func trusted() -> Bool {
-        #if DEBUG
-        let debug = true
-        #else
-        let debug = false
-        #endif
-        return WalletPolicy.trustedOrigin(webview?.url, debug: debug)
-    }
+    private func trusted() -> Bool { WalletPolicy.trustedOrigin(webview?.url) }
 
     private func ui(_ invoke: Invoke, operation: @escaping () throws -> Void) {
         DispatchQueue.main.async {

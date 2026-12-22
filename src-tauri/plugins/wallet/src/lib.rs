@@ -31,17 +31,13 @@ fn allowed_key(key: &str) -> Result<(), String> {
 }
 
 pub fn is_local_url(url: &tauri::Url) -> bool {
-    if !url.username().is_empty() || url.password().is_some() {
-        return false;
-    }
-    let app = url.port().is_none()
-        && ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-            || (matches!(url.scheme(), "http" | "https")
-                && url.host_str() == Some("tauri.localhost")));
-    app || (cfg!(debug_assertions)
-        && url.scheme() == "http"
-        && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
-        && url.port() == Some(3002))
+    url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && matches!(
+            (url.scheme(), url.host_str()),
+            ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+        )
 }
 
 fn require_window<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
@@ -452,9 +448,8 @@ mod tests {
             "http://user@tauri.localhost",
             "http://:password@tauri.localhost",
             "file:///tmp/index.html",
-            "http://localhost:3003",
-            "https://localhost:3002",
-            "http://[::1]:3002",
+            "http://localhost:3002",
+            "http://127.0.0.1:3002",
         ] {
             assert!(!is_local_url(&tauri::Url::parse(raw).unwrap()), "{raw}");
         }
@@ -468,17 +463,6 @@ mod tests {
             "https://tauri.localhost/index.html",
         ] {
             assert!(is_local_url(&tauri::Url::parse(raw).unwrap()), "{raw}");
-        }
-    }
-
-    #[test]
-    fn debug_origin_is_narrow_and_build_scoped() {
-        for raw in ["http://localhost:3002", "http://127.0.0.1:3002"] {
-            assert_eq!(
-                is_local_url(&tauri::Url::parse(raw).unwrap()),
-                cfg!(debug_assertions),
-                "{raw}"
-            );
         }
     }
 
