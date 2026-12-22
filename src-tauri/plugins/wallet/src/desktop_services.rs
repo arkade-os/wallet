@@ -1,33 +1,46 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use tauri::{AppHandle, Runtime, WebviewWindow};
-use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_clipboard_manager::{ClipboardExt, Error};
+use zeroize::Zeroizing;
 
-const CLIPBOARD_LIMIT: usize = 1_000_000;
+static CLIPBOARD_WRITES: AtomicUsize = AtomicUsize::new(0);
 
-fn validate_clipboard_text(text: &str) -> Result<(), String> {
-    if text.len() > CLIPBOARD_LIMIT || text.contains('\0') {
-        return Err("Invalid clipboard text".into());
-    }
-    Ok(())
+fn clipboard_failed(error: Error) -> String {
+    format!("UNAVAILABLE: {error}")
 }
 
 // Linux clipboard reads must run off the UI thread to avoid a WebView ownership deadlock.
 pub fn clipboard_read<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
-    let text = app
-        .clipboard()
-        .read_text()
-        .map_err(|_| "Clipboard unavailable".to_owned())?;
-    validate_clipboard_text(&text)?;
-    Ok(text)
+    app.clipboard().read_text().map_err(clipboard_failed)
 }
 
-pub fn clipboard_write<R: Runtime>(app: &AppHandle<R>, text: &str) -> Result<(), String> {
-    validate_clipboard_text(text)?;
+/// Sensitive text stays out of clipboard histories and leaves the clipboard after a minute.
+pub fn clipboard_write<R: Runtime>(
+    app: AppHandle<R>,
+    text: String,
+    sensitive: bool,
+) -> Result<(), String> {
+    let write = CLIPBOARD_WRITES.fetch_add(1, Ordering::Relaxed) + 1;
+    if !sensitive {
+        return app.clipboard().write_text(text).map_err(clipboard_failed);
+    }
+    let text = Zeroizing::new(text);
     app.clipboard()
-        .write_secret(text)
-        .map_err(|_| "Clipboard unavailable".into())
+        .write_secret(text.as_str())
+        .map_err(clipboard_failed)?;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        let newest = CLIPBOARD_WRITES.load(Ordering::Relaxed) == write;
+        // Another app may have copied something since.
+        if newest && clipboard_read(&app).is_ok_and(|current| current == *text) {
+            let _ = app.clipboard().clear();
+        }
+    });
+    Ok(())
 }
 
 pub fn export_backup<R: Runtime>(
@@ -169,14 +182,5 @@ mod tests {
             read_backup_file(&source).unwrap_err(),
             "Backup file is too large"
         );
-    }
-
-    #[test]
-    fn clipboard_validation_is_bounded_without_accessing_the_system_clipboard() {
-        assert!(validate_clipboard_text("").is_ok());
-        assert!(validate_clipboard_text("bitcoin:public-request").is_ok());
-        assert!(validate_clipboard_text("unsafe\0text").is_err());
-        assert!(validate_clipboard_text(&"a".repeat(CLIPBOARD_LIMIT)).is_ok());
-        assert!(validate_clipboard_text(&"é".repeat(CLIPBOARD_LIMIT / 2 + 1)).is_err());
     }
 }

@@ -71,8 +71,8 @@ export default function Backup() {
 
   const handleCopy = async () => {
     if (!secret) return
-    await copyToClipboard(secret)
-    toast(t('common.copiedToClipboard'))
+    const copied = await copyToClipboard(secret, true)
+    toast(copied ? t('common.copiedToClipboard') : t('common.failedToCopy'))
   }
 
   const onChangePassword = (e: any) => {

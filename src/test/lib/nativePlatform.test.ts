@@ -27,7 +27,9 @@ afterEach(() => {
 describe('native wallet adapters', () => {
   it('uses native clipboard and reports failures without false success', async () => {
     expect(await copyToClipboard('payment request')).toBe(true)
-    expect(invoke).toHaveBeenCalledWith('plugin:wallet|clipboard_write', { text: 'payment request' })
+    expect(invoke).toHaveBeenCalledWith('plugin:wallet|clipboard_write', { text: 'payment request', sensitive: false })
+    expect(await copyToClipboard('recovery phrase', true)).toBe(true)
+    expect(invoke).toHaveBeenCalledWith('plugin:wallet|clipboard_write', { text: 'recovery phrase', sensitive: true })
     invoke.mockResolvedValueOnce('pasted request')
     expect(await pasteFromClipboard()).toBe('pasted request')
     invoke.mockRejectedValueOnce(new Error('permission denied'))
