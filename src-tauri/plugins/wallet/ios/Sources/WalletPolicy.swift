@@ -1,10 +1,8 @@
-import CoreFoundation
 import Foundation
 
 enum WalletPolicyError: Error {
     case invalidSecret
     case invalidBackup
-    case invalidName
 }
 
 enum WalletPolicy {
@@ -24,26 +22,9 @@ enum WalletPolicy {
         return data
     }
 
-    static func validateBackupName(_ name: String) throws {
-        guard !name.isEmpty, name.utf8.count <= 128, !name.hasPrefix("."), name.hasSuffix(".json"),
-              name.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
-                  || (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 46 }) else {
-            throw WalletPolicyError.invalidName
-        }
-    }
-
-    static func validateBackup(_ data: Data) throws -> String {
-        guard data.count <= backupLimit, let contents = String(data: data, encoding: .utf8),
-              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object.count == 7, object["format"] as? String == "arkade-native-state",
-              integer(object["version"]) == 1, object["kdf"] as? String == "PBKDF2-SHA256",
-              integer(object["iterations"]) == 600_000 else { throw WalletPolicyError.invalidBackup }
-        for (name, size) in [("salt", 16), ("iv", 12), ("ciphertext", 0)] {
-            guard let encoded = object[name] as? String, let decoded = Data(base64Encoded: encoded),
-                  decoded.base64EncodedString() == encoded,
-                  (size == 0 ? decoded.count >= 17 : decoded.count == size) else {
-                throw WalletPolicyError.invalidBackup
-            }
+    static func backupText(_ data: Data) throws -> String {
+        guard data.count <= backupLimit, let contents = String(data: data, encoding: .utf8) else {
+            throw WalletPolicyError.invalidBackup
         }
         return contents
     }
@@ -75,11 +56,5 @@ enum WalletPolicy {
         return scheme == "https" && components.host?.lowercased() == "arkade.money"
             && (components.port == nil || components.port == 443)
             && (components.percentEncodedPath.isEmpty || components.percentEncodedPath == "/")
-    }
-
-    private static func integer(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              !["f", "d"].contains(String(cString: number.objCType)) else { return nil }
-        return number.intValue
     }
 }

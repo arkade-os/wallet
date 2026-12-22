@@ -174,7 +174,6 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
     @objc public func exportBackup(_ invoke: Invoke) {
         ui(invoke) {
             let args = try invoke.parseArgs(BackupArgs.self)
-            try WalletPolicy.validateBackupName(args.fileName)
             _ = try self.presenter()
             self.presentationInvoke = invoke
             self.exporting = true
@@ -182,7 +181,6 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
                 var temporary: URL?
                 do {
                     let data = Data(args.contents.utf8)
-                    _ = try WalletPolicy.validateBackup(data)
                     let directory = try self.createExportDirectory()
                     temporary = directory
                     let file = directory.appendingPathComponent(args.fileName, isDirectory: false)
@@ -315,7 +313,7 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
                     }
                     data.append(chunk)
                 }
-                return try WalletPolicy.validateBackup(data)
+                return try WalletPolicy.backupText(data)
             }
         }
         guard coordinationError == nil, let result = result else { throw WalletPolicyError.invalidBackup }

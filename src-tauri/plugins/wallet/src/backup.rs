@@ -59,19 +59,29 @@ mod tests {
         assert!(validate(&envelope().to_string()).is_ok());
         assert!(validate(r#"{"mnemonic":"plaintext must not be exported"}"#).is_err());
         for (field, value) in [
+            ("format", json!("other")),
             ("version", json!(2)),
+            ("version", json!(1.0)),
+            ("version", json!("1")),
+            ("version", json!(true)),
+            ("kdf", json!("PBKDF2-SHA1")),
             ("iterations", json!(1)),
             ("salt", json!("abcd")),
+            ("salt", json!("not-base64")),
+            // Sixteen bytes, but the last character carries bits that no encoder writes.
+            ("salt", json!("AAAAAAAAAAAAAAAAAAAAAB==")),
             ("iv", json!(STANDARD.encode([0; 16]))),
             ("ciphertext", json!(STANDARD.encode([0; 16]))),
         ] {
             let mut envelope = envelope();
             envelope[field] = value;
-            assert!(validate(&envelope.to_string()).is_err());
+            assert!(validate(&envelope.to_string()).is_err(), "{envelope}");
         }
         let mut extra = envelope();
         extra["mnemonic"] = json!("plaintext");
         assert!(validate(&extra.to_string()).is_err());
+        let padding = " ".repeat(MAX_BYTES);
+        assert!(validate(&format!("{}{padding}", envelope())).is_err());
     }
 
     #[test]
@@ -79,12 +89,15 @@ mod tests {
         assert!(validate_name("arkade-state-2026-10-30.json").is_ok());
         for name in [
             "../state.json",
+            "/state.json",
             "C:\\state.json",
             ".hidden.json",
             "state.txt",
+            "récovery.json",
             "wallet\0.json",
+            &format!("{}.json", "a".repeat(124)),
         ] {
-            assert!(validate_name(name).is_err());
+            assert!(validate_name(name).is_err(), "{name}");
         }
     }
 }
