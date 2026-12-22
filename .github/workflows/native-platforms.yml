@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  CARGO_INCREMENTAL: '0'
   # A pull request is built from a temporary merge commit that testers cannot look up.
   ARKADE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
@@ -24,7 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          # Built on the oldest supported system. GitHub removes this image on 2027-04-17.
+          - os: ubuntu-22.04
             platform: linux
             arch: x64
             bundle: deb,appimage
@@ -49,15 +51,15 @@ jobs:
       APPIMAGE_EXTRACT_AND_RUN: '1'
       ARTIFACT_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - run: rustup toolchain install --no-self-update
       - name: Install Linux native prerequisites
         if: runner.os == 'Linux'
         run: |
@@ -69,6 +71,9 @@ jobs:
         run: python scripts/native-artifacts.check.py
       - name: Verify native architecture
         run: node -e "if (process.arch !== process.env.ARTIFACT_ARCH) throw new Error('Runner architecture does not match the artifact')"
+      - name: Check Rust formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
       - name: Enable Windows MSI build prerequisite
         if: runner.os == 'Windows'
         shell: pwsh
@@ -78,7 +83,12 @@ jobs:
             Add-WindowsCapability -Online -Name $feature.Name
           }
       - name: Build native wallet
-        run: pnpm native:build --bundles "${{ matrix.bundle }}" --no-sign --ci
+        # PowerShell drops the bare -- before the Cargo arguments.
+        shell: bash
+        run: pnpm native:build --bundles "${{ matrix.bundle }}" --no-sign --ci -- --locked
+      - name: Lint Rust native workspace
+        if: runner.os == 'Linux'
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --locked -- -D warnings
       - name: Test Rust native workspace on macOS and Windows
         if: runner.os != 'Linux'
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
@@ -105,13 +115,19 @@ jobs:
           '
       - name: Collect desktop binaries and checksums
         run: python scripts/native-artifacts.py ${{ matrix.platform }} --output native-artifacts/${{ matrix.artifact }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Arkade-${{ matrix.artifact }}
           path: native-artifacts/${{ matrix.artifact }}/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - name: Check Rust dependencies for known vulnerabilities
+        if: runner.os == 'Linux'
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories
+          manifest-path: src-tauri/Cargo.toml
 
   android:
     runs-on: ubuntu-24.04
@@ -119,19 +135,19 @@ jobs:
     env:
       CARGO_BUILD_JOBS: '2'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '21'
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - run: rustup toolchain install --no-self-update
       - name: Install Android SDK and Rust targets
         shell: bash
         run: |
@@ -150,10 +166,10 @@ jobs:
       - name: Initialize and prepare Android host
         run: pnpm native:android:init
       - name: Build universal debug APK
-        run: pnpm native:android:build --debug --apk --ci --target aarch64 armv7 i686 x86_64
+        run: pnpm native:android:build --debug --apk --ci --target aarch64 armv7 i686 x86_64 -- --locked
       - name: Verify APK architectures and collect checksums
         run: python scripts/native-artifacts.py android --output native-artifacts/android-universal-debug
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Arkade-android-universal-debug
           path: native-artifacts/android-universal-debug/
@@ -166,15 +182,15 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - run: rustup toolchain install --no-self-update
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:native:platforms
       - name: Install Xcode project generator
@@ -194,7 +210,7 @@ jobs:
       - name: Initialize iOS host without replacing an existing project
         run: pnpm native:ios:init --ci --skip-targets-install
       - name: Build simulator wallet without signing
-        run: pnpm native:ios:build --debug --target "$IOS_TARGET" --no-sign --ci
+        run: pnpm native:ios:build --debug --target "$IOS_TARGET" --no-sign --ci -- --locked
       - name: Verify generated iOS metadata
         run: pnpm native:ios:prepare --check
       - name: Boot iPhone simulator
@@ -207,7 +223,7 @@ jobs:
           xcodebuild -project src-tauri/ios/wallet-tests/WalletServiceTests.xcodeproj -scheme WalletServiceTests -sdk iphonesimulator -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/wallet-service-tests" test
       - name: Archive simulator app and checksums
         run: python scripts/native-artifacts.py ios-simulator --output native-artifacts/ios-simulator
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Arkade-ios-simulator
           path: native-artifacts/ios-simulator/
@@ -220,26 +236,26 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - run: rustup toolchain install --no-self-update
       - run: rustup target add aarch64-apple-ios
       - run: pnpm install --frozen-lockfile
       - name: Install Xcode project generator
         run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: pnpm native:ios:init --ci --skip-targets-install
       - name: Build unsigned device IPA
-        run: pnpm native:ios:build --target aarch64 --no-sign --ci
+        run: pnpm native:ios:build --target aarch64 --no-sign --ci -- --locked
       - run: pnpm native:ios:prepare --check
       - name: Verify unsigned IPA and collect checksums
         run: python scripts/native-artifacts.py ios-device --output native-artifacts/ios-unsigned
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Arkade-ios-unsigned
           path: native-artifacts/ios-unsigned/

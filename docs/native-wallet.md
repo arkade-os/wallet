@@ -86,6 +86,12 @@ Use the matching OS/architecture. See [`src-tauri/README.md`](../src-tauri/READM
 | Android | Keystore | `pnpm native:android:init`, then `pnpm native:android:build` |
 | iOS 14+ | Keychain | `pnpm native:ios:init`, then `pnpm native:ios:build` |
 
+`rust-toolchain.toml` pins the Rust compiler, and rustup installs it on the first use.
+CI refuses a `Cargo.lock` that does not match, Rust code that is not formatted or has
+Clippy warnings, and crates with a known vulnerability. The Linux packages are built on
+Ubuntu 22.04. They need glibc 2.35 or newer and the 4.1 API of WebKitGTK, which Debian 12
+also has.
+
 Shared Android preparation/build scripts live in `src-tauri/android/`. Linux needs
 an unlocked Secret Service/default collection and a desktop file portal for backup
 dialogs. Apple builds need macOS/Xcode. Native access remains restricted to the local
