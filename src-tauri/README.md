@@ -51,10 +51,11 @@ simulator host used by real Keychain tests and the separate distribution-signing
 
 ## Boundaries
 
-Native APIs require the bundled `main` window and a permitted local origin. Remote
-frames are blocked, and external HTTPS links and the DFX purchase flow open the system
-browser. The host marker is restricted to the main local frame. SQL access retains its
-stricter bundled-origin policy.
+Only the `main` window may call native commands, and only while it shows the bundled
+page. The files in `capabilities/` name every command that a platform grants, and the
+host cancels a navigation to any other origin. Remote frames are blocked, and external
+HTTPS links and the DFX purchase flow open the system browser. The host marker is
+restricted to the main local frame.
 
 Software credentials use the platform credential vault, with no plaintext fallback.
 Android OS backups exclude wallet data; recovery uses the explicit encrypted export

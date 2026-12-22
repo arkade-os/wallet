@@ -17,6 +17,8 @@ test('native host forbids remote frames and grants platform access only to local
     const capability = JSON.parse(await readFile(new URL(filename, directory), 'utf8'))
     assert.equal(capability.remote, undefined, `${filename} must not grant native access to remote content`)
     assert.deepEqual(capability.windows, ['main'])
+    for (const permission of capability.permissions)
+      assert.match(permission, /:allow-/, `${filename} must name every command, not a default set`)
     if (capability.identifier === 'native-wallet') {
       assert.ok(capability.permissions.includes('wallet:allow-secret-get'))
       assert.ok(capability.permissions.includes('wallet-sql:allow-restore'))

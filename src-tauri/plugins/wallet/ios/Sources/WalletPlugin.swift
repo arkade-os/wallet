@@ -6,8 +6,6 @@ import WebKit
 
 private struct SecretArgs: Decodable { let key: String; let value: String? }
 private struct TextArgs: Decodable { let text: String; let title: String? }
-private struct BackArgs: Decodable { let enabled: Bool }
-private struct BackgroundArgs: Decodable { let enabled: Bool; let nextExpiryMs: Int64? }
 private struct BackupArgs: Decodable { let contents: String; let fileName: String }
 private struct IntentArgs: Decodable { let url: String }
 
@@ -171,31 +169,6 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
                 invoke.resolve()
             } catch { invoke.reject("Invalid wallet link.") }
         }
-    }
-
-    @objc public func setBackHandler(_ invoke: Invoke) {
-        ui(invoke) {
-            _ = try invoke.parseArgs(BackArgs.self)
-            invoke.resolve()
-        }
-    }
-
-    @objc public func backgroundStatus(_ invoke: Invoke) {
-        ui(invoke) { invoke.resolve(["supported": false, "enabled": false] as JsonObject) }
-    }
-
-    @objc public func configureBackground(_ invoke: Invoke) {
-        ui(invoke) {
-            let args = try invoke.parseArgs(BackgroundArgs.self)
-            guard args.nextExpiryMs == nil || args.nextExpiryMs! >= 0 else {
-                throw WalletServiceError.invalidArguments
-            }
-            invoke.resolve(["supported": false, "enabled": false] as JsonObject)
-        }
-    }
-
-    @objc public func clearBackground(_ invoke: Invoke) {
-        ui(invoke) { invoke.resolve() }
     }
 
     @objc public func exportBackup(_ invoke: Invoke) {

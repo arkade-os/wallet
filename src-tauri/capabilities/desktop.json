@@ -1,14 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "desktop-notifications",
-  "description": "Activity notifications and incoming links for the bundled desktop wallet",
+  "identifier": "desktop-wallet",
+  "description": "Incoming payment links on desktops",
   "windows": ["main"],
   "local": true,
   "platforms": ["windows", "linux", "macOS"],
   "permissions": [
-    "wallet:allow-pending-intents",
-    "notification:allow-is-permission-granted",
-    "notification:allow-request-permission",
-    "notification:allow-notify"
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "wallet:allow-pending-intents"
   ]
 }

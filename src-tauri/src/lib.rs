@@ -1,4 +1,6 @@
-use tauri::{webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+#[cfg(desktop)]
+use tauri::Manager;
+use tauri::{webview::NewWindowResponse, Url, WebviewUrl, WebviewWindowBuilder};
 #[cfg(desktop)]
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
@@ -17,6 +19,10 @@ fn open_external<R: tauri::Runtime>(app: &tauri::AppHandle<R>, url: &Url) {
     tauri::async_runtime::spawn_blocking(move || {
         let _ = app.opener().open_url(url, None::<&str>);
     });
+}
+
+fn context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -92,7 +98,7 @@ pub fn run() {
                 .build()?;
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("Unable to start Arkade native host")
         .run(|_app, _event| {
             #[cfg(target_os = "ios")]
@@ -129,6 +135,42 @@ mod tests {
             "javascript:alert(1)",
         ] {
             assert!(!web(raw), "{raw}");
+        }
+    }
+
+    #[test]
+    fn only_the_bundled_page_in_the_main_window_may_call_commands() {
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_wallet::init())
+            .build(context())
+            .unwrap();
+        let window = |label| {
+            WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
+                .build()
+                .unwrap()
+        };
+        let call = |window: &tauri::WebviewWindow<_>, url: &str| {
+            let request = tauri::webview::InvokeRequest {
+                cmd: "plugin:wallet|pending_intents".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: url.parse().unwrap(),
+                body: Default::default(),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.into(),
+            };
+            tauri::test::get_ipc_response(window, request)
+        };
+        let bundled = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        let (main, other) = (window("main"), window("other"));
+        assert!(call(&main, bundled).is_ok());
+        for refused in [call(&main, "https://example.com"), call(&other, bundled)] {
+            let error = refused.unwrap_err().to_string();
+            assert!(error.contains("not allowed"), "{error}");
         }
     }
 }

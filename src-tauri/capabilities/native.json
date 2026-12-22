@@ -1,30 +1,24 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "native-wallet",
-  "description": "Platform services for the bundled wallet window",
+  "description": "Commands that the bundled wallet calls on every platform",
   "windows": ["main"],
   "local": true,
   "permissions": [
-    "core:default",
     "wallet:allow-secret-get",
     "wallet:allow-secret-set",
     "wallet:allow-secret-remove",
     "wallet:allow-clipboard-read",
     "wallet:allow-clipboard-write",
-    "wallet:allow-share-text",
-    "wallet:allow-initial-intent",
-    "wallet:allow-set-back-handler",
-    "wallet:allow-register-listener",
-    "wallet:allow-remove-listener",
-    "wallet:allow-background-status",
-    "wallet:allow-configure-background",
-    "wallet:allow-clear-background",
     "wallet:allow-export-backup",
     "wallet:allow-import-backup",
     "wallet-sql:allow-run",
     "wallet-sql:allow-all",
     "wallet-sql:allow-snapshot",
     "wallet-sql:allow-validate-snapshot",
-    "wallet-sql:allow-restore"
+    "wallet-sql:allow-restore",
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission",
+    "notification:allow-notify"
   ]
 }
