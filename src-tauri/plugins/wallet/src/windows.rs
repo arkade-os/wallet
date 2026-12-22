@@ -1,4 +1,4 @@
-use super::allowed_key;
+use super::{allowed_key, UNAVAILABLE};
 use std::{ptr, slice};
 use windows_sys::Win32::{
     Foundation::{GetLastError, ERROR_NOT_FOUND},
@@ -8,8 +8,6 @@ use windows_sys::Win32::{
     },
 };
 use zeroize::Zeroizing;
-
-const UNAVAILABLE: &str = "Secure storage unavailable";
 
 fn target(namespace: &str, key: &str) -> Vec<u16> {
     format!("ArkadeWallet:{namespace}:{key}\0")
@@ -53,7 +51,7 @@ pub fn secret_get(namespace: &str, key: &str) -> Result<Option<String>, String> 
 pub fn secret_set(namespace: &str, key: &str, value: &[u8]) -> Result<(), String> {
     allowed_key(key)?;
     if value.is_empty() || value.len() > super::SECRET_LIMIT {
-        return Err("Invalid wallet secret size".into());
+        return Err("UNAVAILABLE: invalid wallet secret size".into());
     }
     let mut target = target(namespace, key);
     let mut value = Zeroizing::new(value.to_vec());
@@ -126,15 +124,15 @@ mod tests {
         for key in ["", "password", "ENCRYPTED_MNEMONIC", "encrypted_mnemonic\0"] {
             assert_eq!(
                 secret_get(&namespace, key),
-                Err("Unsupported wallet secret".into())
+                Err("UNAVAILABLE: unsupported wallet secret".into())
             );
             assert_eq!(
                 secret_set(&namespace, key, b"not-seen"),
-                Err("Unsupported wallet secret".into())
+                Err("UNAVAILABLE: unsupported wallet secret".into())
             );
             assert_eq!(
                 secret_remove(&namespace, key),
-                Err("Unsupported wallet secret".into())
+                Err("UNAVAILABLE: unsupported wallet secret".into())
             );
         }
     }

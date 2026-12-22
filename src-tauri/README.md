@@ -57,6 +57,12 @@ host cancels a navigation to any other origin. Remote frames are blocked, and ex
 HTTPS links and the DFX purchase flow open the system browser. The host marker is
 restricted to the main local frame.
 
+Commands of the `wallet` plugin reject with `CODE` or `CODE: detail`. The detail is for
+the log and must not repeat arguments; the frontend shows its own translated text. The
+codes are `USER_CANCELLED`, `BUSY`, `INVALID_FILE`, `WRITE_FAILED`, `KEY_LOST`,
+`VAULT_LOCKED` and `UNAVAILABLE`. `wallet-sql` uses `NOT_EMPTY` and `INVALID_BACKUP` in
+the same way.
+
 Software credentials use the platform credential vault, with no plaintext fallback.
 Android OS backups exclude wallet data; recovery uses the explicit encrypted export
 flow. Background reminders store public expiry deadlines and do not sign transactions.

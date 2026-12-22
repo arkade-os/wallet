@@ -4,7 +4,7 @@ use serde_json::Value;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 pub fn validate(contents: &str) -> Result<(), String> {
-    let invalid = || "Invalid encrypted Arkade backup".to_owned();
+    let invalid = || "INVALID_FILE".to_owned();
     if contents.len() > MAX_BYTES {
         return Err(invalid());
     }
@@ -39,7 +39,7 @@ pub fn validate_name(name: &str) -> Result<(), String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
     {
-        return Err("Invalid backup file name".into());
+        return Err("INVALID_FILE: file name".into());
     }
     Ok(())
 }

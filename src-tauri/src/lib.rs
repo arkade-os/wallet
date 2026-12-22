@@ -113,6 +113,38 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    const BUNDLED: &str = if cfg!(windows) {
+        "http://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    };
+
+    fn call(
+        label: &str,
+        url: &str,
+        command: &str,
+        body: serde_json::Value,
+    ) -> Result<(), serde_json::Value> {
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_wallet::init())
+            .build(context())
+            .unwrap();
+        let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
+            .build()
+            .unwrap();
+        let request = tauri::webview::InvokeRequest {
+            cmd: format!("plugin:wallet|{command}"),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: url.parse().unwrap(),
+            body: body.into(),
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.into(),
+        };
+        tauri::test::get_ipc_response(&window, request).map(drop)
+    }
 
     #[test]
     fn only_web_pages_leave_the_app() {
@@ -140,37 +172,20 @@ mod tests {
 
     #[test]
     fn only_the_bundled_page_in_the_main_window_may_call_commands() {
-        let app = tauri::test::mock_builder()
-            .plugin(tauri_plugin_wallet::init())
-            .build(context())
-            .unwrap();
-        let window = |label| {
-            WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
-                .build()
-                .unwrap()
-        };
-        let call = |window: &tauri::WebviewWindow<_>, url: &str| {
-            let request = tauri::webview::InvokeRequest {
-                cmd: "plugin:wallet|pending_intents".into(),
-                callback: tauri::ipc::CallbackFn(0),
-                error: tauri::ipc::CallbackFn(1),
-                url: url.parse().unwrap(),
-                body: Default::default(),
-                headers: Default::default(),
-                invoke_key: tauri::test::INVOKE_KEY.into(),
-            };
-            tauri::test::get_ipc_response(window, request)
-        };
-        let bundled = if cfg!(windows) {
-            "http://tauri.localhost"
-        } else {
-            "tauri://localhost"
-        };
-        let (main, other) = (window("main"), window("other"));
-        assert!(call(&main, bundled).is_ok());
-        for refused in [call(&main, "https://example.com"), call(&other, bundled)] {
-            let error = refused.unwrap_err().to_string();
+        let call = |label, url| call(label, url, "pending_intents", json!({}));
+        assert!(call("main", BUNDLED).is_ok());
+        for (label, url) in [("main", "https://example.com"), ("other", BUNDLED)] {
+            let error = call(label, url).unwrap_err().to_string();
             assert!(error.contains("not allowed"), "{error}");
         }
+    }
+
+    #[test]
+    fn a_plaintext_backup_is_refused_before_the_file_dialog() {
+        let body = json!({ "contents": r#"{"mnemonic":"plaintext"}"#, "fileName": "wallet.json" });
+        assert_eq!(
+            call("main", BUNDLED, "export_backup", body),
+            Err(json!("INVALID_FILE"))
+        );
     }
 }

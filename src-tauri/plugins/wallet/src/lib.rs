@@ -19,6 +19,7 @@ mod vault;
 tauri::ios_plugin_binding!(init_plugin_wallet);
 
 pub const SECRET_LIMIT: usize = 2560;
+const UNAVAILABLE: &str = "UNAVAILABLE";
 
 #[cfg(mobile)]
 struct Mobile<R: Runtime>(tauri::plugin::PluginHandle<R>);
@@ -26,7 +27,7 @@ struct Mobile<R: Runtime>(tauri::plugin::PluginHandle<R>);
 fn allowed_key(key: &str) -> Result<(), String> {
     match key {
         "encrypted_mnemonic" | "encrypted_private_key" => Ok(()),
-        _ => Err("Unsupported wallet secret".into()),
+        _ => Err("UNAVAILABLE: unsupported wallet secret".into()),
     }
 }
 
@@ -42,18 +43,33 @@ pub fn is_local_url(url: &tauri::Url) -> bool {
         )
 }
 
+/// A rejection without a stable code can come from any library and may repeat the arguments.
+#[cfg(any(mobile, test))]
+fn rejection(code: Option<String>, detail: Option<String>) -> String {
+    let stable = |code: &String| {
+        !code.is_empty() && code.bytes().all(|byte| matches!(byte, b'A'..=b'Z' | b'_'))
+    };
+    match (code.filter(stable), detail) {
+        (Some(code), Some(detail)) if detail != code => format!("{code}: {detail}"),
+        (Some(code), _) => code,
+        (None, _) => UNAVAILABLE.into(),
+    }
+}
+
 #[cfg(mobile)]
-fn mobile<R: Runtime>(app: &AppHandle<R>, method: &str, args: Value) -> Result<Value, String> {
+async fn mobile<R: Runtime>(
+    app: &AppHandle<R>,
+    method: &str,
+    args: Value,
+) -> Result<Value, String> {
+    use tauri::plugin::mobile::PluginInvokeError::InvokeRejected;
     app.state::<Mobile<R>>()
         .0
-        .run_mobile_plugin(method, args)
+        .run_mobile_plugin_async(method, args)
+        .await
         .map_err(|error| match error {
-            tauri::plugin::mobile::PluginInvokeError::InvokeRejected(response)
-                if response.code.as_deref() == Some("USER_CANCELLED") =>
-            {
-                "USER_CANCELLED".into()
-            }
-            _ => "Native wallet operation unavailable".into(),
+            InvokeRejected(response) => rejection(response.code, response.message),
+            _ => UNAVAILABLE.into(),
         })
 }
 
@@ -63,7 +79,7 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|_| "UNAVAILABLE".to_owned())?
+        .map_err(|_| UNAVAILABLE.to_owned())?
 }
 
 #[tauri::command]
@@ -72,10 +88,13 @@ async fn secret_get<R: Runtime>(app: AppHandle<R>, key: String) -> Result<Option
     #[cfg(desktop)]
     return blocking(move || vault::secret_get(&app.config().identifier, &key)).await;
     #[cfg(mobile)]
-    match mobile(&app, "secretGet", json!({ "key": key }))?.get("value") {
+    match mobile(&app, "secretGet", json!({ "key": key }))
+        .await?
+        .get("value")
+    {
         Some(Value::String(value)) => Ok(Some(value.clone())),
         Some(Value::Null) => Ok(None),
-        _ => Err("Secure storage unavailable".into()),
+        _ => Err(UNAVAILABLE.into()),
     }
 }
 
@@ -88,13 +107,15 @@ async fn secret_set<R: Runtime>(
     let value = Zeroizing::new(value);
     allowed_key(&key)?;
     if value.is_empty() || value.len() > SECRET_LIMIT {
-        return Err("Invalid wallet secret size".into());
+        return Err("UNAVAILABLE: invalid wallet secret size".into());
     }
     #[cfg(desktop)]
     return blocking(move || vault::secret_set(&app.config().identifier, &key, value.as_bytes()))
         .await;
     #[cfg(mobile)]
-    mobile(&app, "secretSet", json!({ "key": key, "value": &*value })).map(drop)
+    mobile(&app, "secretSet", json!({ "key": key, "value": &*value }))
+        .await
+        .map(drop)
 }
 
 #[tauri::command]
@@ -103,7 +124,9 @@ async fn secret_remove<R: Runtime>(app: AppHandle<R>, key: String) -> Result<(),
     #[cfg(desktop)]
     return blocking(move || vault::secret_remove(&app.config().identifier, &key)).await;
     #[cfg(mobile)]
-    mobile(&app, "secretRemove", json!({ "key": key })).map(drop)
+    mobile(&app, "secretRemove", json!({ "key": key }))
+        .await
+        .map(drop)
 }
 
 fn clipboard_text(text: String) -> Result<String, String> {
@@ -118,9 +141,9 @@ async fn clipboard_read<R: Runtime>(app: AppHandle<R>) -> Result<String, String>
     #[cfg(desktop)]
     let text = blocking(move || desktop_services::clipboard_read(&app)).await?;
     #[cfg(mobile)]
-    let text = mobile(&app, "clipboardRead", json!({}))?["text"]
+    let text = mobile(&app, "clipboardRead", json!({})).await?["text"]
         .as_str()
-        .ok_or("UNAVAILABLE")?
+        .ok_or(UNAVAILABLE)?
         .to_owned();
     clipboard_text(text)
 }
@@ -138,7 +161,7 @@ async fn clipboard_write<R: Runtime>(
     #[cfg(mobile)]
     {
         let args = json!({ "text": text, "sensitive": sensitive });
-        mobile(&app, "clipboardWrite", args).map(drop)
+        mobile(&app, "clipboardWrite", args).await.map(drop)
     }
 }
 
@@ -155,7 +178,9 @@ async fn export_backup<R: Runtime>(
     #[cfg(mobile)]
     {
         let args = json!({ "contents": contents, "fileName": file_name });
-        mobile(window.app_handle(), "exportBackup", args).map(drop)
+        mobile(window.app_handle(), "exportBackup", args)
+            .await
+            .map(drop)
     }
 }
 
@@ -164,9 +189,9 @@ async fn import_backup<R: Runtime>(window: WebviewWindow<R>) -> Result<String, S
     #[cfg(desktop)]
     let contents = blocking(move || desktop_services::import_backup(&window)).await?;
     #[cfg(mobile)]
-    let contents = mobile(window.app_handle(), "importBackup", json!({}))?["contents"]
+    let contents = mobile(window.app_handle(), "importBackup", json!({})).await?["contents"]
         .as_str()
-        .ok_or("Backup import unavailable")?
+        .ok_or(UNAVAILABLE)?
         .to_owned();
     backup::validate(&contents)?;
     Ok(contents)
@@ -178,16 +203,16 @@ async fn pending_intents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, S
     app.state::<std::sync::Mutex<desktop_intents::DesktopIntents>>()
         .lock()
         .map(|mut mailbox| mailbox.take())
-        .map_err(|_| "Native links unavailable".into())
+        .map_err(|_| UNAVAILABLE.into())
 }
 
 #[cfg(mobile)]
 #[tauri::command]
 async fn initial_intent<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
-    match mobile(&app, "initialIntent", json!({}))?.get("url") {
+    match mobile(&app, "initialIntent", json!({})).await?.get("url") {
         Some(Value::String(url)) => Ok(Some(url.clone())),
         Some(Value::Null) => Ok(None),
-        _ => Err("Native link unavailable".into()),
+        _ => Err(UNAVAILABLE.into()),
     }
 }
 
@@ -199,21 +224,25 @@ async fn share_text<R: Runtime>(
     title: Option<String>,
 ) -> Result<(), String> {
     if text.len() > 64_000 || title.as_ref().is_some_and(|title| title.len() > 200) {
-        return Err("Invalid share content".into());
+        return Err("UNAVAILABLE: invalid share content".into());
     }
-    mobile(&app, "shareText", json!({ "text": text, "title": title })).map(drop)
+    mobile(&app, "shareText", json!({ "text": text, "title": title }))
+        .await
+        .map(drop)
 }
 
 #[cfg(target_os = "android")]
 #[tauri::command]
 async fn set_back_handler<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
-    mobile(&app, "setBackHandler", json!({ "enabled": enabled })).map(drop)
+    mobile(&app, "setBackHandler", json!({ "enabled": enabled }))
+        .await
+        .map(drop)
 }
 
 #[cfg(target_os = "android")]
 #[tauri::command]
 async fn background_status<R: Runtime>(app: AppHandle<R>) -> Result<Value, String> {
-    mobile(&app, "backgroundStatus", json!({}))
+    mobile(&app, "backgroundStatus", json!({})).await
 }
 
 #[cfg(target_os = "android")]
@@ -224,16 +253,16 @@ async fn configure_background<R: Runtime>(
     next_expiry_ms: Option<i64>,
 ) -> Result<Value, String> {
     if next_expiry_ms.is_some_and(|value| value < 0) {
-        return Err("Invalid expiry timestamp".into());
+        return Err("UNAVAILABLE: invalid expiry".into());
     }
     let args = json!({ "enabled": enabled, "nextExpiryMs": next_expiry_ms });
-    mobile(&app, "configureBackground", args)
+    mobile(&app, "configureBackground", args).await
 }
 
 #[cfg(target_os = "android")]
 #[tauri::command]
 async fn clear_background<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    mobile(&app, "clearBackground", json!({})).map(drop)
+    mobile(&app, "clearBackground", json!({})).await.map(drop)
 }
 
 #[cfg(target_os = "ios")]
@@ -349,6 +378,21 @@ mod tests {
         }
         for text in ["unsafe\0text", &"é".repeat(500_001)] {
             assert!(clipboard_text(text.into()).is_err());
+        }
+    }
+
+    #[test]
+    fn phone_errors_keep_their_code_and_hide_unknown_text() {
+        let text = |value: &str| Some(value.to_owned());
+        for (code, detail, expected) in [
+            (text("BUSY"), text("picker open"), "BUSY: picker open"),
+            (text("BUSY"), text("BUSY"), "BUSY"),
+            (text("KEY_LOST"), None, "KEY_LOST"),
+            (None, text("cannot parse arkade:..."), "UNAVAILABLE"),
+            (text(""), text("detail"), "UNAVAILABLE"),
+            (text("Not a code"), text("detail"), "UNAVAILABLE"),
+        ] {
+            assert_eq!(rejection(code, detail), expected);
         }
     }
 
