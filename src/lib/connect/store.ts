@@ -17,7 +17,8 @@ export interface ConnectStore {
   /** The same object until something changed. */
   read: () => ConnectState
   subscribe: (listener: () => void) => () => void
-  /** On disk when it returns. If the browser refuses the write it throws, and nothing has changed. */
+  /** On disk when it returns. If the browser refuses the write it throws, and nothing has changed. Only one tab at a
+   * time may call this: when two tabs write at the same moment, the browser loses some of the writes. */
   update: (change: (state: ConnectState) => ConnectState) => void
   close: () => void
 }
