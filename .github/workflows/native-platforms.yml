@@ -144,9 +144,7 @@ jobs:
       - run: pnpm test:native
       - run: python scripts/native-artifacts.check.py
       - name: Initialize and prepare Android host
-        run: |
-          pnpm exec tauri android init --ci --skip-targets-install
-          node src-tauri/android/prepare-host.mjs
+        run: pnpm native:android:init
       - name: Build universal debug APK
         run: pnpm native:android:build --debug --apk --ci --target aarch64 armv7 i686 x86_64
       - name: Verify APK architectures and collect checksums
