@@ -78,7 +78,7 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun trusted(): Boolean = ::webView.isInitialized && WalletPolicy.trustedOrigin(webView.url, BuildConfig.DEBUG)
+    private fun trusted(): Boolean = ::webView.isInitialized && WalletPolicy.trustedOrigin(webView.url)
 
     private fun ui(invoke: Invoke, operation: () -> Unit) {
         main.post {
@@ -189,8 +189,6 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun exportBackup(invoke: Invoke) = ui(invoke) {
         val args = invoke.parseArgs(BackupArgs::class.java)
-        BackupPolicy.validate(args.contents)
-        BackupPolicy.requireName(args.fileName)
         if (!pickerBusy.compareAndSet(false, true)) {
             invoke.reject("Finish the open file picker first.")
             return@ui
@@ -238,7 +236,6 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 check(uri.scheme == "content")
                 val args = invoke.parseArgs(BackupArgs::class.java)
-                BackupPolicy.validate(args.contents)
                 activity.contentResolver.openOutputStream(uri, "wt").use { output ->
                     check(output != null)
                     output.write(args.contents.toByteArray(Charsets.UTF_8))

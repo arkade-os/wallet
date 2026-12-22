@@ -1,6 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "android-wallet",
+  "description": "Camera, share sheet, app events and reminders on Android",
   "windows": ["main"],
   "local": true,
   "platforms": ["android"],
@@ -10,6 +11,14 @@
     "barcode-scanner:allow-check-permissions",
     "barcode-scanner:allow-request-permissions",
     "barcode-scanner:allow-open-app-settings",
-    "notification:default"
+    "wallet:allow-initial-intent",
+    "wallet:allow-share-text",
+    "wallet:allow-register-listener",
+    "wallet:allow-remove-listener",
+    "wallet:allow-set-back-handler",
+    "wallet:allow-background-status",
+    "wallet:allow-configure-background",
+    "wallet:allow-clear-background",
+    "notification:allow-create-channel"
   ]
 }

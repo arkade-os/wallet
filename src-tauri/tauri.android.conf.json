@@ -1,7 +1,5 @@
 {
   "bundle": {
-    "externalBin": [],
-    "resources": [],
     "targets": "all"
   }
 }

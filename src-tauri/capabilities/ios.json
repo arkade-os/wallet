@@ -1,6 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "ios-wallet",
+  "description": "Camera, share sheet and app events on iOS",
   "windows": ["main"],
   "local": true,
   "platforms": ["iOS"],
@@ -10,6 +11,9 @@
     "barcode-scanner:allow-check-permissions",
     "barcode-scanner:allow-request-permissions",
     "barcode-scanner:allow-open-app-settings",
-    "notification:default"
+    "wallet:allow-initial-intent",
+    "wallet:allow-share-text",
+    "wallet:allow-register-listener",
+    "wallet:allow-remove-listener"
   ]
 }

@@ -6,8 +6,6 @@ import WebKit
 
 private struct SecretArgs: Decodable { let key: String; let value: String? }
 private struct TextArgs: Decodable { let text: String; let title: String? }
-private struct BackArgs: Decodable { let enabled: Bool }
-private struct BackgroundArgs: Decodable { let enabled: Bool; let nextExpiryMs: Int64? }
 private struct BackupArgs: Decodable { let contents: String; let fileName: String }
 private struct IntentArgs: Decodable { let url: String }
 
@@ -50,14 +48,7 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
         observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
-    private func trusted() -> Bool {
-        #if DEBUG
-        let debug = true
-        #else
-        let debug = false
-        #endif
-        return WalletPolicy.trustedOrigin(webview?.url, debug: debug)
-    }
+    private func trusted() -> Bool { WalletPolicy.trustedOrigin(webview?.url) }
 
     private func ui(_ invoke: Invoke, operation: @escaping () throws -> Void) {
         DispatchQueue.main.async {
@@ -180,35 +171,9 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
         }
     }
 
-    @objc public func setBackHandler(_ invoke: Invoke) {
-        ui(invoke) {
-            _ = try invoke.parseArgs(BackArgs.self)
-            invoke.resolve()
-        }
-    }
-
-    @objc public func backgroundStatus(_ invoke: Invoke) {
-        ui(invoke) { invoke.resolve(["supported": false, "enabled": false] as JsonObject) }
-    }
-
-    @objc public func configureBackground(_ invoke: Invoke) {
-        ui(invoke) {
-            let args = try invoke.parseArgs(BackgroundArgs.self)
-            guard args.nextExpiryMs == nil || args.nextExpiryMs! >= 0 else {
-                throw WalletServiceError.invalidArguments
-            }
-            invoke.resolve(["supported": false, "enabled": false] as JsonObject)
-        }
-    }
-
-    @objc public func clearBackground(_ invoke: Invoke) {
-        ui(invoke) { invoke.resolve() }
-    }
-
     @objc public func exportBackup(_ invoke: Invoke) {
         ui(invoke) {
             let args = try invoke.parseArgs(BackupArgs.self)
-            try WalletPolicy.validateBackupName(args.fileName)
             _ = try self.presenter()
             self.presentationInvoke = invoke
             self.exporting = true
@@ -216,7 +181,6 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
                 var temporary: URL?
                 do {
                     let data = Data(args.contents.utf8)
-                    _ = try WalletPolicy.validateBackup(data)
                     let directory = try self.createExportDirectory()
                     temporary = directory
                     let file = directory.appendingPathComponent(args.fileName, isDirectory: false)
@@ -349,7 +313,7 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
                     }
                     data.append(chunk)
                 }
-                return try WalletPolicy.validateBackup(data)
+                return try WalletPolicy.backupText(data)
             }
         }
         guard coordinationError == nil, let result = result else { throw WalletPolicyError.invalidBackup }
