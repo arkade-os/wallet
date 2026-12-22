@@ -138,6 +138,11 @@ It correctly bundles React in production mode and optimizes the build for the be
 The build is minified and the filenames include the hashes.\
 Your app is ready to be deployed!
 
+### Native app
+
+The same wallet also builds as an app for Windows, macOS, Linux, Android and iOS. See
+[docs/native-wallet.md](docs/native-wallet.md).
+
 ### `pnpm run regtest:start`
 
 Starts the regtest environment and sets up the arkd instance.\

@@ -12,9 +12,10 @@ wallet capabilities.
 ## Software wallets and storage
 
 Create or import a static or HD wallet through the existing onboarding screens.
-A fresh native profile defaults to Mutinynet; existing profiles keep their server
-and mode. An unsupported saved signer profile blocks onboarding with its data
-preserved, rather than being replaced by a new software wallet.
+A fresh native profile uses the operator of the build, or Mutinynet if the build names
+none; existing profiles keep their operator and mode. An unsupported saved signer profile
+blocks onboarding with its data preserved, rather than being replaced by a new software
+wallet.
 
 Browser wallets retain `ServiceWorkerWallet`. Tauri uses `ForegroundWallet` around
 the same SDK wallet. Clearing the runtime disposes subscriptions without deleting
@@ -48,6 +49,8 @@ themselves as defaults. HTTPS App Links/Universal Links need a domain associatio
 Requests wait behind an active request/sheet and require **Open request**. Handoffs
 are held in memory and are not durable across process/document loss. External pages
 open outside the privileged WebView; a link never authorizes payment.
+
+From `arkade` and `web+arkade` links the app accepts only `send` and `connect`.
 
 Android WorkManager schedules opt-in expiry reminders from public deadlines only;
 it never signs, renews or claims swaps. Doze/OS scheduling may delay reminders.
@@ -83,8 +86,11 @@ Use the matching OS/architecture. See [`src-tauri/README.md`](../src-tauri/READM
 | Windows | Credential Manager | `pnpm native:build` |
 | Linux | Secret Service | `pnpm native:linux:build` |
 | macOS | Keychain | `pnpm native:macos:build` |
-| Android | Keystore | `pnpm native:android:init`, then `pnpm native:android:build` |
-| iOS 14+ | Keychain | `pnpm native:ios:init`, then `pnpm native:ios:build` |
+| Android | Keystore | `pnpm native:android:init`, then `pnpm native:android:build --debug --apk --target aarch64` |
+| iOS | Keychain | `pnpm native:ios:init`, then `pnpm native:ios:build` |
+
+The minimum versions are Android 10, iOS 15 and macOS 11. A build without `--debug` needs
+the operator URL. See [Deployment values](#deployment-values).
 
 `rust-toolchain.toml` pins the Rust compiler, and rustup installs it on the first use.
 CI refuses a `Cargo.lock` that does not match, Rust code that is not formatted or has
@@ -99,8 +105,6 @@ main window, with remote frames blocked.
 
 Run `pnpm test:unit`, `pnpm exec tsc --noEmit`, `pnpm test:native` and
 `pnpm test:native:platforms`, plus web/native frontend and matching host builds.
-Physical-device camera/lifecycle, installed OS associations, distribution signing and
-funded native payments need separate release validation.
 
 Native CI builds the packages of every platform. It also runs:
 
@@ -110,6 +114,21 @@ Native CI builds the packages of every platform. It also runs:
   not signed and not uploaded.
 - on an iOS simulator, the Keychain tests in a signed test host, the start of the app and
   payment links that open it
+
+### Not verified on real devices
+
+Nobody has tested the current version on a physical phone. Check on real devices:
+
+- the camera and its permission prompt
+- the Keystore and the Keychain while the phone is locked, and after a restart
+- Android reminders while the phone saves power
+- payment links from other apps, with the wallet closed and open
+- pause and resume, the share sheet and the file pickers
+- an update of an installed app
+- payments with real money
+
+CI does not run the Android tests that need a device (`androidTest`). Its iOS simulator has
+the newest iOS version, so no job runs the app on Android 10 or iOS 15.
 
 ## Deployment values
 
@@ -165,6 +184,32 @@ the branch commit in its About screen. All packages take their version from `pac
 App bundles and AppImages are archived before upload to preserve executable modes
 and symlinks. Every requested package format must exist for upload to succeed.
 Desktop packages are unsigned; the IPA needs signing/provisioning before installation.
-Android APKs use the runner's debug key, so updates over earlier installations are
-not guaranteed. These jobs upload CI artifacts without publishing a release or
-configuring distribution credentials.
+These jobs upload CI artifacts without publishing a release or configuring distribution
+credentials.
+
+The Android package is a debug build of more than 500 MB. Over USB debugging, a computer can
+read the data of a debug app. Every CI run signs with a new debug key, and Android refuses
+an update with another key. Before you install a newer package, export an encrypted backup
+and write down the recovery phrase. Then uninstall the old app, which deletes the wallet.
+
+## Before the first public release
+
+The owners of the project must decide these points:
+
+- **App identifier.** `io.arkade.wallet.test` is a test name. The data folder and the vault
+  entries use it, so an app with another identifier starts empty.
+- **Page origin.** Web storage belongs to the page address. Windows and Android use
+  `http://tauri.localhost`. The Tauri option `useHttpsScheme` changes it to `https`, and the
+  app then no longer finds its old data.
+- **Signing keys.** Windows, macOS, iOS and Android each need their own key. Android accepts
+  an update only with the key of the installed app. A stable key for the Android test
+  packages would make updates possible. Never commit a key: with it, anybody can build an
+  update that reads the wallet data.
+- **Update channel.** The app has no updater. Without a store, a user gets a fix only by
+  installing a new package.
+- **Required checks.** Require only **Native gate**, never a single build job: the names of
+  the build jobs change with the list of platforms. A pull request that has no run of this
+  workflow yet reports the gate after its next push.
+- **Operator and network.** Set the repository variables from
+  [Deployment values](#deployment-values). `VITE_OPERATOR_URL` also decides the network of a
+  new wallet. Without it, CI builds a Mutinynet app.

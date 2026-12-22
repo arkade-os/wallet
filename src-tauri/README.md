@@ -65,5 +65,6 @@ flow. Background reminders store public expiry deadlines and do not sign transac
 
 Run `pnpm test:native`, `pnpm test:native:platforms` and
 `cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked` for host checks.
+The Rust build embeds `dist`, so run `pnpm native:frontend` before `cargo test`.
 Build and simulator results do not establish installed-app, camera, OS association or
 distribution-signing behavior on a physical device.
