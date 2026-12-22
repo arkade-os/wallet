@@ -16,8 +16,10 @@ import {
   type ArkadeCashRecord,
   type ArkadeCashRequest,
   type ArkadeCashResponse,
+  type ContractManager,
   type NetworkName,
   type ProviderConnectionState,
+  type VtxoManager,
   type WalletConfig,
 } from '@arkade-os/sdk'
 import { consoleError } from './logs'
@@ -32,15 +34,41 @@ type OpenOptions = Pick<WalletConfig, 'identity' | 'settlementConfig' | 'walletM
 
 /** The native host's wallet: it runs in the page and does there what the service worker does on the web. */
 export class ForegroundWallet extends Wallet {
+  private static running?: ForegroundWallet
+  private static queue: Promise<unknown> = Promise.resolve()
   /** Emits the `message` events a service worker posts to its pages. */
   readonly messages = new EventTarget()
   /** Wipes the stored data, which `clear()` keeps. */
   clearStorage: () => Promise<void> = async () => {}
+  private contracts?: Promise<ContractManager>
   private closing?: Promise<void>
   private pendingSendTimer?: ReturnType<typeof setTimeout>
   private subscriptions: (() => void)[] = []
 
-  static async open({ network, operatorUrl, executorUrl, ...config }: OpenOptions): Promise<ForegroundWallet> {
+  /**
+   * Runs `action` while no wallet is open. Every start and wipe takes its turn here, because two wallets on one
+   * database would spend the same coins.
+   */
+  static whileClosed<T>(action: () => Promise<T>): Promise<T> {
+    const turn = ForegroundWallet.queue.then(async () => {
+      await ForegroundWallet.running?.clear()
+      ForegroundWallet.running = undefined
+      return action()
+    })
+    ForegroundWallet.queue = turn.catch(() => undefined)
+    return turn
+  }
+
+  static open(options: OpenOptions): Promise<ForegroundWallet> {
+    return ForegroundWallet.whileClosed(async () => (ForegroundWallet.running = await ForegroundWallet.start(options)))
+  }
+
+  /** Also closes a wallet that is still opening. */
+  static close(): Promise<void> {
+    return ForegroundWallet.whileClosed(async () => {})
+  }
+
+  private static async start({ network, operatorUrl, executorUrl, ...config }: OpenOptions): Promise<ForegroundWallet> {
     const { clearNativeRepositories, openNativeRepositories } = await import('./nativeRepositories')
     const database = { network, publicKey: hex.encode(await config.identity.compressedPublicKey()) }
     const wallet = await ForegroundWallet.create({
@@ -51,14 +79,13 @@ export class ForegroundWallet extends Wallet {
       executorProvider: executorUrl ? new RestExecutorProvider(executorUrl) : undefined,
       lazyInitialization: true,
     })
-    wallet.clearStorage = () => clearNativeRepositories(database)
+    wallet.clearStorage = () => ForegroundWallet.whileClosed(() => clearNativeRepositories(database))
     try {
       if (wallet.network.name !== network) throw new Error('Operator network differs from the wallet network')
-      await wallet.getVtxoManager()
       // Blocks new sends until an interrupted one is settled; without one there is nothing to block.
       await wallet.deferPendingTxRecovery()
     } catch (error) {
-      await wallet.clear().catch(consoleError)
+      await wallet.clear()
       throw error
     }
     void wallet.finishPendingSends()
@@ -71,8 +98,24 @@ export class ForegroundWallet extends Wallet {
   }
 
   async reload(): Promise<void> {
-    if (this.closing) throw new Error('Wallet is locked')
     await Promise.all([this.getSpendableVtxos({ maxSyncAgeMs: 0, requireSynced: true }), this.getBoardingUtxos()])
+  }
+
+  // The SDK would start a new manager for a closed wallet. The work in flight keeps the old one until it has ended.
+  override getContractManager(): Promise<ContractManager> {
+    if (!this.closing) this.contracts = super.getContractManager()
+    return this.contracts ?? Promise.reject(new Error('Wallet is locked'))
+  }
+
+  override async getVtxoManager(): Promise<VtxoManager> {
+    if (this.closing) throw new Error('Wallet is locked')
+    try {
+      return await super.getVtxoManager()
+    } catch (error) {
+      // `create()` ends with this call and hands out no wallet that could be closed when it fails.
+      await this.clear()
+      throw error
+    }
   }
 
   /** Answers the voucher requests a `ServiceWorkerWallet` passes to its worker. */
@@ -106,15 +149,16 @@ export class ForegroundWallet extends Wallet {
     return activities.filter(({ intent }) => intent?.kind === 'arkade-cash')
   }
 
-  /** Locks the wallet and keeps its data, as `ServiceWorkerWallet.clear()` does. */
+  /** Locks the wallet and keeps its data, which the SDK's own `clear()` would delete. */
   override clear(): Promise<void> {
-    return (this.closing ??= this.close())
+    return (this.closing ??= this.stop())
   }
 
-  private async close(): Promise<void> {
+  private async stop(): Promise<void> {
     clearTimeout(this.pendingSendTimer)
     for (const unsubscribe of this.subscriptions.splice(0)) unsubscribe()
-    await this.dispose()
+    await this.dispose().catch((error) => consoleError(error, 'Error closing the wallet'))
+    this.contracts = undefined
   }
 
   private async finishPendingSends(): Promise<void> {

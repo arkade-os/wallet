@@ -437,8 +437,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const clearIfLockReset = async (svcWallet: WalletRuntime, signal: AbortSignal) => {
-    // The next init takes over an abandoned service worker, but nothing else would close a foreground wallet.
-    if (!signal.aborted || (signal.reason !== 'lock-reset' && !(svcWallet instanceof ForegroundWallet))) return
+    if (!signal.aborted || signal.reason !== 'lock-reset') return
     try {
       await svcWallet.clear()
     } catch (err) {
@@ -975,8 +974,6 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
   const initSvcWorkerWallet = async (params: InitSvcWorkerWalletParams): Promise<boolean> => {
     const signal = startInitSession()
-    // Two open foreground wallets would spend from the same coins.
-    if (svcWallet instanceof ForegroundWallet) await svcWallet.clear()
     return runInitAttempt(signal, params.identity, params)
   }
 
@@ -1336,7 +1333,17 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
   }
 
-  const initWallet = async (credentials: {
+  const initWallet = async (credentials: Parameters<typeof startWallet>[0]) => {
+    try {
+      await startWallet(credentials)
+    } catch (error) {
+      // A native wallet that is already open must not run on behind the error. The caller sets the state to return to.
+      if (isNativeHost()) await lockWallet('authenticated')
+      throw error
+    }
+  }
+
+  const startWallet = async (credentials: {
     mnemonic?: string
     privateKey?: Uint8Array
     walletMode?: ServiceWorkerWalletMode
@@ -1455,12 +1462,18 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     const identity = svcWallet.identity as Identity
     const operatorUrl = operatorInfo.url
     const executorUrl = executorEnabled ? getExecutorUrlForNetwork(operatorInfo.network as NetworkName) : undefined
-    await initSvcWorkerWallet({
-      identity,
-      expectedNetwork: wallet.network || undefined,
-      operatorUrl,
-      executorUrl,
-    })
+    try {
+      await initSvcWorkerWallet({
+        identity,
+        expectedNetwork: wallet.network || undefined,
+        operatorUrl,
+        executorUrl,
+      })
+    } catch (error) {
+      // The old native wallet is closed by now, so without this the app would wait for it on the loading screen.
+      if (isNativeHost()) await lockWallet((await noUserDefinedPassword()) ? 'passwordless' : 'locked')
+      throw error
+    }
   }
 
   useEffect(() => {
@@ -1530,24 +1543,23 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     reinitSvcWalletRef.current = reinitSvcWallet
   })
 
-  const lockWallet = async () => {
+  const lockWallet = async (nextAuthState: WalletAuthState = 'locked') => {
     abortInitSession()
-    if (!svcWallet) throw new Error('Service worker not initialized')
+    if (!svcWallet && !isNativeHost()) throw new Error('Service worker not initialized')
     if (statusPingInterval.current) clearInterval(statusPingInterval.current)
     statusPingInterval.current = undefined
     clearTimeout(reloadTimerRef.current)
     reloadTimerRef.current = undefined
     lnurlResyncRef.current?.cancel()
     removeServiceWorkerMessageHandler()
-    // A foreground wallet finishes its work in flight before it closes, so the screen locks first.
-    const foreground = svcWallet instanceof ForegroundWallet ? svcWallet : undefined
-    if (foreground) setSvcWallet(undefined)
-    else await svcWallet.clear()
+    // A native wallet finishes its work in flight before it closes, so the screen locks first.
+    if (isNativeHost()) setSvcWallet(undefined)
+    else await svcWallet?.clear()
     setCashRecords([])
     cashRecordsRef.current = []
     cashStoreRef.current = undefined
     openedThisSession.current = false
-    setAuthState('locked')
+    setAuthState(nextAuthState)
     setInitialized(false)
     setDataReady(false)
     setBooting(true)
@@ -1555,7 +1567,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     assetMetadataFailures.current = new Map()
     assetMetadataFetches.current = new Set()
     assetMetadataPrefetchRunning.current = null
-    await foreground?.clear()
+    if (isNativeHost()) await ForegroundWallet.close()
   }
 
   const resetWallet = async () => {

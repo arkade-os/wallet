@@ -9,6 +9,7 @@ import { ConfigContext } from '../../providers/config'
 import { ForegroundWallet } from '../../lib/walletRuntime'
 import { setMnemonic } from '../../lib/mnemonic'
 import { setPrivateKey } from '../../lib/privateKey'
+import { defaultPassword } from '../../lib/constants'
 import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
 
 const mocks = vi.hoisted(() => ({
@@ -32,12 +33,6 @@ vi.mock('../../lib/secretStore', () => ({
     },
   }),
 }))
-vi.mock('../../lib/walletRuntime', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../lib/walletRuntime')>()
-  class ForegroundWallet extends original.ForegroundWallet {}
-  Object.defineProperty(ForegroundWallet, 'open', { value: mocks.open })
-  return { ...original, ForegroundWallet }
-})
 vi.mock('@arkade-os/sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@arkade-os/sdk')>()),
   ServiceWorkerWallet: { setup: mocks.softwareSetup },
@@ -55,7 +50,24 @@ vi.mock('../../lib/lnurlActivitySync', () => ({
 
 const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
 let context: React.ContextType<typeof WalletContext>
-let runtime: ForegroundWallet & { restore: ReturnType<typeof vi.fn> }
+let runtime: ReturnType<typeof createRuntime>
+const createRuntime = () =>
+  Object.assign(Object.create(ForegroundWallet.prototype) as ForegroundWallet, {
+    messages: new EventTarget(),
+    clear: vi.fn().mockResolvedValue(undefined),
+    restore: vi.fn().mockResolvedValue(undefined),
+    getStatus: vi.fn(async () => ({ walletInitialized: true })),
+    activity: { use: vi.fn() },
+    getVtxoManager: vi.fn(async () => ({ renewVtxos: async () => undefined })),
+    getContractManager: vi.fn(async () => ({
+      getSyncState: () => ({ lastSyncedAt: Date.now() }),
+      onContractEvent: () => vi.fn(),
+    })),
+    getVtxos: vi.fn(async () => []),
+    getBoardingUtxos: vi.fn(async () => []),
+    getAddress: vi.fn(async () => 'tark1software'),
+    getBoardingAddress: vi.fn(async () => 'bcrt1software'),
+  })
 function Capture() {
   context = useContext(WalletContext)
   return null
@@ -92,26 +104,14 @@ beforeEach(() => {
   mocks.secrets.clear()
   vi.clearAllMocks()
   vi.stubGlobal('crypto', webcrypto)
-  runtime = Object.assign(Object.create(ForegroundWallet.prototype), {
-    messages: new EventTarget(),
-    clear: vi.fn().mockResolvedValue(undefined),
-    restore: vi.fn().mockResolvedValue(undefined),
-    getStatus: vi.fn(async () => ({ walletInitialized: true })),
-    activity: { use: vi.fn() },
-    getVtxoManager: vi.fn(async () => ({ renewVtxos: async () => undefined })),
-    getContractManager: vi.fn(async () => ({
-      getSyncState: () => ({ lastSyncedAt: Date.now() }),
-      onContractEvent: () => vi.fn(),
-    })),
-    getVtxos: vi.fn(async () => []),
-    getBoardingUtxos: vi.fn(async () => []),
-    getAddress: vi.fn(async () => 'tark1software'),
-    getBoardingAddress: vi.fn(async () => 'bcrt1software'),
-  })
+  runtime = createRuntime()
   mocks.open.mockImplementation(async ({ identity }) => Object.assign(runtime, { identity }))
+  // Only the start is fake, so the wallets still take turns on their database.
+  vi.spyOn(ForegroundWallet as unknown as { start: () => void }, 'start').mockImplementation(mocks.open)
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -183,5 +183,97 @@ describe('software credentials in the native wallet host', () => {
     expect(mocks.secrets.get('encrypted_private_key')).toBeTruthy()
     expect(localStorage.getItem('encrypted_private_key')).toBeNull()
     expect(mocks.softwareSetup).not.toHaveBeenCalled()
+  })
+})
+
+describe('one native wallet at a time', () => {
+  const password = 'fixture password'
+  const failStart = {
+    'the coin manager': () => runtime.getVtxoManager.mockRejectedValueOnce(new Error('start failed')),
+    'the status': () => runtime.getStatus.mockRejectedValueOnce(new Error('start failed')),
+    'the voucher store': () => {
+      const { setItem } = Storage.prototype
+      const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+        if (key !== 'arkade-cash') return setItem.call(this, key, value)
+        spy.mockRestore()
+        throw new Error('start failed')
+      })
+    },
+  }
+
+  it.each(Object.keys(failStart) as (keyof typeof failStart)[])(
+    'closes the wallet when %s fails at the start, and can unlock again',
+    async (step) => {
+      await setMnemonic(mnemonic, password)
+      mount()
+      await act(() => context.initWallet({ mnemonic }))
+      await act(() => context.lockWallet())
+      expect(runtime.clear).toHaveBeenCalledOnce()
+
+      const failing = (runtime = createRuntime())
+      failStart[step]()
+      await act(() => expect(context.unlockWallet(password)).rejects.toThrow('start failed'))
+      expect(failing.clear).toHaveBeenCalledOnce()
+      expect(context.svcWallet).toBeUndefined()
+      expect(context).toMatchObject({ authState: 'locked', initialized: false })
+
+      runtime = createRuntime()
+      await act(() => context.unlockWallet(password))
+      expect(context.svcWallet).toBe(runtime)
+      expect(context).toMatchObject({ authState: 'authenticated', initialized: true })
+    },
+  )
+
+  it('leaves a new user in the setup when the first start fails', async () => {
+    mount()
+    failStart['the status']()
+    await act(() => expect(context.initWallet({ mnemonic })).rejects.toThrow('start failed'))
+    expect(runtime.clear).toHaveBeenCalledOnce()
+    expect(context).toMatchObject({ authState: 'authenticated', initialized: false })
+    expect(context.wallet.pubkey).toBeUndefined()
+  })
+
+  it.each([
+    [password, 'locked'],
+    [defaultPassword, 'passwordless'],
+  ])('offers the unlock again after a failed restart (%s: %s)', async (secret, authState) => {
+    await setMnemonic(mnemonic, secret)
+    mount()
+    await act(() => context.initWallet({ mnemonic }))
+    mocks.open.mockRejectedValueOnce(new Error('start failed'))
+    await act(() => expect(context.restartWallet()).rejects.toThrow('start failed'))
+    expect(runtime.clear).toHaveBeenCalledOnce()
+    expect(context.svcWallet).toBeUndefined()
+    expect(context).toMatchObject({ authState, initialized: false })
+  })
+
+  it('closes the first of two overlapping starts and shows only the second', async () => {
+    const first = runtime
+    mocks.open.mockImplementationOnce(async ({ identity }) => {
+      runtime = createRuntime()
+      return Object.assign(first, { identity })
+    })
+    mount()
+    await act(() => Promise.all([context.initWallet({ mnemonic }), context.initWallet({ mnemonic })]))
+    expect(first.clear).toHaveBeenCalledOnce()
+    expect(runtime.clear).not.toHaveBeenCalled()
+    expect(context.svcWallet).toBe(runtime)
+    expect(context.initialized).toBe(true)
+  })
+
+  it('stays locked when the lock comes while the wallet is still opening', async () => {
+    let locked: Promise<void> | undefined
+    mocks.open.mockImplementationOnce(async ({ identity }) => {
+      locked = context.lockWallet()
+      return Object.assign(runtime, { identity })
+    })
+    mount()
+    await act(async () => {
+      await context.initWallet({ mnemonic })
+      await locked
+    })
+    expect(runtime.clear).toHaveBeenCalled()
+    expect(context.svcWallet).toBeUndefined()
+    expect(context).toMatchObject({ authState: 'locked', initialized: false })
   })
 })

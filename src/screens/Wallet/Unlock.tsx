@@ -2,6 +2,8 @@ import { useContext, useState } from 'react'
 import { PasskeyCancelled } from '@arkade-os/sdk'
 import { WalletContext } from '../../providers/wallet'
 import { consoleError } from '../../lib/logs'
+import { defaultPassword } from '../../lib/constants'
+import { isNativeHost } from '../../lib/nativeBridge'
 import NeedsPassword from '../../components/NeedsPassword'
 import Header from '../../components/Header'
 import { NavigationContext, Pages } from '../../providers/navigation'
@@ -19,7 +21,8 @@ export default function Unlock() {
     setError('')
     setUnlocking(true)
     try {
-      await unlockWallet(password)
+      // A native wallet that could not start ends up here, also one whose owner never set a password.
+      await unlockWallet(isNativeHost() ? password || defaultPassword : password)
       navigate(Pages.Wallet)
     } catch (err) {
       setUnlocking(false)

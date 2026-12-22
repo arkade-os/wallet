@@ -9,6 +9,7 @@ import {
   RestOperatorProvider,
   SingleKey,
   TxType,
+  Wallet,
   type ArkadeCashRecord,
   type OperatorInfo,
 } from '@arkade-os/sdk'
@@ -84,8 +85,9 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers()
+  await ForegroundWallet.close()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   mocks.open.mockReset()
@@ -139,6 +141,69 @@ describe('opening and closing', () => {
     const dispose = vi.spyOn(ForegroundWallet.prototype, 'dispose')
     await expect(open({ network: 'bitcoin' })).rejects.toThrow('network differs')
     expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['getVtxoManager', 'deferPendingTxRecovery'] as const)('closes again when %s fails', async (step) => {
+    const dispose = vi.spyOn(Wallet.prototype, 'dispose')
+    vi.spyOn(Wallet.prototype, step).mockRejectedValueOnce(new Error('start failed'))
+    await expect(open()).rejects.toThrow('start failed')
+    expect(dispose).toHaveBeenCalledTimes(1)
+    expect(await (await open()).getStatus()).toMatchObject({ walletInitialized: true })
+  })
+
+  it('starts no contract manager again after it closed, but keeps it for the work in flight', async () => {
+    const wallet = await open()
+    const contracts = await wallet.getContractManager()
+    let finishWork!: () => void
+    const { dispose } = Wallet.prototype
+    vi.spyOn(Wallet.prototype, 'dispose').mockImplementation(async function (this: Wallet) {
+      await new Promise<void>((resolve) => (finishWork = resolve))
+      await dispose.call(this)
+    })
+    const closed = wallet.clear()
+    expect(await wallet.getContractManager()).toBe(contracts)
+    finishWork()
+    await closed
+    await expect(wallet.getContractManager()).rejects.toThrow('locked')
+    await expect(wallet.getVtxoManager()).rejects.toThrow('locked')
+  })
+})
+
+describe('one database', () => {
+  let events: string[]
+  beforeEach(() => {
+    events = []
+    const { dispose } = Wallet.prototype
+    vi.spyOn(Wallet.prototype, 'dispose').mockImplementation(async function (this: Wallet) {
+      await dispose.call(this)
+      events.push('closed')
+    })
+    const openRepositories = mocks.open.getMockImplementation()!
+    mocks.open.mockImplementation(async () => {
+      events.push('opening')
+      return openRepositories()
+    })
+    mocks.wipe.mockImplementationOnce(async () => void events.push('wiped'))
+  })
+
+  it('never serves two wallets, not even when a second start begins while the first is opening', async () => {
+    const [first, second] = await Promise.all([open(), open()])
+    expect(events).toEqual(['opening', 'closed', 'opening'])
+    expect(await first.getStatus()).toMatchObject({ walletInitialized: false })
+    expect(await second.getStatus()).toMatchObject({ walletInitialized: true })
+  })
+
+  it('closes a wallet that is still opening', async () => {
+    const opening = open()
+    await ForegroundWallet.close()
+    expect(events).toEqual(['opening', 'closed'])
+    expect(await (await opening).getStatus()).toMatchObject({ walletInitialized: false })
+  })
+
+  it('is wiped only after the wallet closed', async () => {
+    const wallet = await open()
+    await wallet.clearStorage()
+    expect(events).toEqual(['opening', 'closed', 'wiped'])
   })
 })
 
