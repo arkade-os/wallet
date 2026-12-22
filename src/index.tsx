@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import './tokens.css'
 import './app.css'
@@ -45,6 +46,19 @@ if (shouldInitializeSentry(sentryDsn)) {
   })
 }
 
+/** Plausible reports the whole URL, and the hash of a launch link can be money: Arkade Cash or a note. The last
+ * sibling runs its effect after all the providers before it, and WalletProvider's effect empties the hash. */
+const Analytics = () => {
+  useEffect(() => {
+    if (window.location.hash) return
+    const script = document.createElement('script')
+    script.src = 'https://plausible.io/js/script.js'
+    script.dataset.domain = 'arkade.money'
+    document.head.append(script)
+  }, [])
+  return null
+}
+
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement)
 
 root.render(
@@ -89,6 +103,7 @@ root.render(
         </LanguageProvider>
       </ConfigProvider>
     </NavigationProvider>
+    <Analytics />
   </DevModeProvider>,
   // </React.StrictMode>,
 )
