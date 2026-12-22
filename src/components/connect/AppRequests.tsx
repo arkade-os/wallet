@@ -10,7 +10,7 @@ import { NavigationContext, overlayHandler, Pages } from '../../providers/naviga
 import { OptionsContext } from '../../providers/options'
 import Button from '../Button'
 import { toast } from '../Toast'
-import { AppRow } from './AppName'
+import { AppCard } from './AppName'
 import { exactSats } from './PaymentView'
 import RequestBar from './RequestBar'
 import RequestSheet from './RequestSheet'
@@ -194,7 +194,7 @@ export default function AppRequests() {
           )}
         >
           <SheetSection title={t('connect.askedBy')}>
-            <AppRow name={annoying.name} />
+            <AppCard app={annoying} />
           </SheetSection>
         </Sheet>
       ) : shown.current.request ? (

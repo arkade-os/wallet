@@ -8,7 +8,7 @@ import Scanner from '../../components/Scanner'
 import WarningBox from '../../components/Warning'
 import Abilities from '../../components/connect/Abilities'
 import { AppFacts, AppRow, AppText } from '../../components/connect/AppName'
-import Disclosure from '../../components/connect/Disclosure'
+import Disclosure, { Fact } from '../../components/connect/Disclosure'
 import { exactSats } from '../../components/connect/PaymentView'
 import { TAP_TARGET } from '../../components/connect/Sheet'
 import WholeAddress from '../../components/connect/WholeAddress'
@@ -222,6 +222,16 @@ function AppDetail({ app }: { app: AppConnection }) {
                 {payment.state === 'unknown' ? <span>{t('connect.unknownText')}</span> : null}
                 {payment.label ? <AppText>{payment.label}</AppText> : null}
                 <span className='text-xs text-muted-foreground'>{date(payment.createdAt)}</span>
+                <Disclosure title={t('connect.details')}>
+                  {payment.label ? (
+                    <Fact label={t('connect.appSays')}>
+                      <AppText whole>{payment.label}</AppText>
+                    </Fact>
+                  ) : null}
+                  <Fact label={t('connect.to')}>
+                    <WholeAddress address={payment.address} />
+                  </Fact>
+                </Disclosure>
               </li>
             ))}
           </ul>

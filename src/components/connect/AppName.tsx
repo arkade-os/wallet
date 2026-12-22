@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils'
 import type { AppConnection } from '../../lib/connect/types'
 import { useTranslation } from '../../providers/language'
 import UnverifiedBadge from '../UnverifiedBadge'
-import { Fact } from './Disclosure'
+import Disclosure, { Fact } from './Disclosure'
 
 const SHOWN = 30
 
@@ -37,7 +37,7 @@ export function AppRow({ name, site, children }: { name: string; site?: string; 
         aria-hidden='true'
         className='flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-base font-semibold text-foreground uppercase'
       >
-        {name.trim().charAt(0)}
+        {Array.from(name.trim())[0]}
       </span>
       <span className='min-w-0 flex-1'>
         <AppName name={name} />
@@ -53,8 +53,23 @@ export function AppRow({ name, site, children }: { name: string; site?: string; 
   )
 }
 
+type AppClaims = Pick<AppConnection, 'id' | 'name' | 'site' | 'signingName'>
+
+/** For screens that show nothing else of the app: its short name, and the rest behind a toggle. */
+export function AppCard({ app, children }: { app: AppClaims; children?: ReactNode }) {
+  const { t } = useTranslation()
+  return (
+    <div>
+      <AppRow name={app.name}>{children}</AppRow>
+      <Disclosure title={t('connect.details')}>
+        <AppFacts app={app} />
+      </Disclosure>
+    </div>
+  )
+}
+
 /** Everything an app says about itself, in full length. */
-export function AppFacts({ app }: { app: Pick<AppConnection, 'id' | 'name' | 'site' | 'signingName'> }) {
+export function AppFacts({ app }: { app: AppClaims }) {
   const { t } = useTranslation()
   return (
     <>

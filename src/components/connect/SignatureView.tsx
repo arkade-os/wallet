@@ -109,6 +109,13 @@ export default function SignatureView({ request, onBelow }: SignatureViewProps) 
             <dd className='font-mono text-xs [overflow-wrap:anywhere]'>{field.value}</dd>
           </div>
         ))}
+        {request.sharedWith.length ? (
+          <Fact label={t('connect.alsoUsedBy')}>
+            {Array.from(request.sharedWith.entries(), ([place, name]) => (
+              <AppName key={place} name={name} whole />
+            ))}
+          </Fact>
+        ) : null}
         <Fact label={t('connect.exactMessage')}>
           <span className='font-mono text-xs'>{request.preimage}</span>
         </Fact>

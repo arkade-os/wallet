@@ -6,7 +6,7 @@ import { ConfigContext } from '../../providers/config'
 import { ConnectContext } from '../../providers/connect'
 import { useTranslation } from '../../providers/language'
 import Button from '../Button'
-import { AppRow } from './AppName'
+import { AppCard } from './AppName'
 import PaymentView, { exactSats } from './PaymentView'
 import Sheet, { SheetSection, TAP_TARGET } from './Sheet'
 import SignatureView from './SignatureView'
@@ -161,7 +161,7 @@ export default function RequestSheet({
     >
       {!asking ? null : payment?.problem ? (
         <SheetSection title={t('connect.askedBy')}>
-          <AppRow name={request.app.name} />
+          <AppCard app={request.app} />
         </SheetSection>
       ) : payment ? (
         <PaymentView request={payment} />

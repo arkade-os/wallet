@@ -7,7 +7,7 @@ import Header from '../../components/Header'
 import Padded from '../../components/Padded'
 import { toast } from '../../components/Toast'
 import Abilities from '../../components/connect/Abilities'
-import { AppFacts, AppRow, AppText } from '../../components/connect/AppName'
+import { AppCard, AppFacts, AppRow, AppText } from '../../components/connect/AppName'
 import Disclosure, { Fact } from '../../components/connect/Disclosure'
 import { TAP_TARGET } from '../../components/connect/Sheet'
 import WholeAddress from '../../components/connect/WholeAddress'
@@ -95,14 +95,14 @@ function Steps({ gone, pairing, onLeave }: { gone: boolean; pairing: Pairing; on
   }
 
   const date = (ms: number) => prettyDate(Math.floor(ms / 1000), language)
-  const row = (app: AppConnection) => (
-    <AppRow key={app.id} name={app.name}>
+  const card = (app: AppConnection) => (
+    <AppCard key={app.id} app={app}>
       <span className='block text-xs text-muted-foreground'>
         {app.ended
           ? t('connect.endedOn', { date: date(app.ended.at) })
           : t('connect.connectedOn', { date: date(app.createdAt) })}
       </span>
-    </AppRow>
+    </AppCard>
   )
 
   const dontConnect = (main?: boolean) => (
@@ -120,7 +120,7 @@ function Steps({ gone, pairing, onLeave }: { gone: boolean; pairing: Pairing; on
       return [
         t('connect.checkTitle'),
         <>
-          <AppRow name={connection.name} />
+          <AppCard app={connection} />
           <p>{t('connect.checkText')}</p>
           <WholeAddress address={connection.binding.payoutAddress} />
           <p>{t('connect.checkOther')}</p>
@@ -146,7 +146,7 @@ function Steps({ gone, pairing, onLeave }: { gone: boolean; pairing: Pairing; on
       return [
         t('connect.connecting'),
         <>
-          <AppRow name={app.name} />
+          <AppCard app={app} />
           <Slow />
         </>,
         <Button key='cancel' className={TAP_TARGET} label={t('common.cancel')} onClick={onLeave} secondary />,
@@ -157,7 +157,7 @@ function Steps({ gone, pairing, onLeave }: { gone: boolean; pairing: Pairing; on
       return [
         t('connect.failedTitle'),
         <>
-          <AppRow name={app.name} />
+          <AppCard app={app} />
           <p>{t('connect.failedText')}</p>
         </>,
         <>
@@ -186,7 +186,7 @@ function Steps({ gone, pairing, onLeave }: { gone: boolean; pairing: Pairing; on
           <Section title={t('connect.signingName')}>
             <AppText className='font-medium'>{app.signingName ?? ''}</AppText>
           </Section>
-          <Section title={t('connect.usedBy')}>{sameSigningName.map(row)}</Section>
+          <Section title={t('connect.usedBy')}>{sameSigningName.map(card)}</Section>
           <p>{t('connect.nameTakenText')}</p>
         </>,
         <>
@@ -208,7 +208,7 @@ function Steps({ gone, pairing, onLeave }: { gone: boolean; pairing: Pairing; on
       return [
         sameName.some(({ ended }) => !ended) ? t('connect.sameNameTitle') : t('connect.replaceTitle'),
         <>
-          {old.map(row)}
+          {old.map(card)}
           <p>{many ? t('connect.replaceAllText') : t('connect.replaceText')}</p>
         </>,
         <>

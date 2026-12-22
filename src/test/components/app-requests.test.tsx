@@ -563,6 +563,21 @@ describe('the words of an app', () => {
     expect(within(details).getByText('“Two tickets for the show on Friday night”')).toBeInTheDocument()
   })
 
+  it('can be read in full where the sheet shows nothing but the name', () => {
+    const app = mockApp({ name })
+    show([1, 2, 3].map((id) => mockPayment({ id: String(id), app, problem: 'limit' })))
+    const whole = () => within(sheet()).getByText(`“${name}”`).closest('details')
+    for (let i = 0; i < 3; i++) {
+      review()
+      expect(sheet()).toHaveTextContent('This amount is not possible')
+      expect(whole()).toBeInTheDocument()
+      fireEvent.click(button('Close'))
+      wait(1000)
+    }
+    expect(sheet()).toHaveTextContent('This app keeps asking')
+    expect(whole()).toBeInTheDocument()
+  })
+
   it('are plain text', () => {
     show([mockPayment({ label: '<b>x</b> https://a.example' })])
     review()
@@ -595,10 +610,12 @@ describe('a message signature', () => {
   })
 
   it('names the other apps that use the same signing name', () => {
-    show([mockSignature({ sharedWith: ['Other app'] })])
+    const name = 'Another app with a name that is much too long'
+    show([mockSignature({ sharedWith: [name] })])
     review()
-    expect(sheet()).toHaveTextContent('Also used by“Other app”Unverified')
+    expect(sheet()).toHaveTextContent('Also used by“Another app with a name that i…”Unverified')
     expect(sheet()).not.toHaveTextContent('Only this app uses this name')
+    expect(within(screen.getByText('Exact data').closest('details')!).getByText(`“${name}”`)).toBeInTheDocument()
   })
 
   it('has the exact data behind a toggle', () => {
