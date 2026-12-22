@@ -24,6 +24,7 @@ import app.tauri.plugin.Plugin
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.io.ByteArrayOutputStream
+import org.json.JSONArray
 import org.json.JSONObject
 
 @InvokeArg
@@ -157,10 +158,10 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
-    fun initialIntent(invoke: Invoke) = ui(invoke) {
-        val url = pendingIntent
+    fun pendingIntents(invoke: Invoke) = ui(invoke) {
+        val urls = JSONArray(listOfNotNull(pendingIntent))
         pendingIntent = null
-        invoke.resolve(JSObject().put("url", url ?: JSONObject.NULL) as JSObject)
+        invoke.resolve(JSObject().put("urls", urls) as JSObject)
     }
 
     @Command
@@ -282,9 +283,8 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun onNewIntent(intent: Intent) {
-        val url = intentUrl(intent) ?: return
-        pendingIntent = url
-        trigger("intent", JSObject().put("url", url) as JSObject)
+        pendingIntent = intentUrl(intent) ?: return
+        trigger("intent", JSObject())
     }
 
     override fun onPause(activity: AppCompatActivity) {

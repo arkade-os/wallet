@@ -7,7 +7,6 @@ import WebKit
 private struct SecretArgs: Decodable { let key: String; let value: String? }
 private struct TextArgs: Decodable { let text: String; let title: String? }
 private struct BackupArgs: Decodable { let contents: String; let fileName: String }
-private struct IntentArgs: Decodable { let url: String }
 
 private enum WalletServiceError: Error { case unavailable, busy, invalidArguments }
 
@@ -19,7 +18,6 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
     private var observers: [NSObjectProtocol] = []
     private var privacyCover: UIView?
     private var backgrounded = false
-    private var pendingIntent: String?
     private var activePresentation: UIViewController?
     private var presentationInvoke: Invoke?
     private var exportDirectory: URL?
@@ -148,26 +146,6 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
             UIUtils.centerPopover(rootViewController: presenter, popoverController: sheet)
             presenter.present(sheet, animated: true)
             sheet.presentationController?.delegate = self
-        }
-    }
-
-    @objc public func initialIntent(_ invoke: Invoke) {
-        ui(invoke) {
-            let url = self.pendingIntent
-            self.pendingIntent = nil
-            invoke.resolve(["url": url as Any? ?? NSNull()] as JsonObject)
-        }
-    }
-
-    @objc public func receiveIntent(_ invoke: Invoke) {
-        DispatchQueue.main.async {
-            do {
-                let url = try invoke.parseArgs(IntentArgs.self).url
-                guard WalletPolicy.allowedIntent(url) else { throw WalletServiceError.invalidArguments }
-                self.pendingIntent = url
-                if self.trusted() { self.trigger("intent", data: ["url": url]) }
-                invoke.resolve()
-            } catch { invoke.reject("Invalid wallet link.") }
         }
     }
 

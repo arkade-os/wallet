@@ -12,6 +12,7 @@
     "wallet:allow-clipboard-write",
     "wallet:allow-export-backup",
     "wallet:allow-import-backup",
+    "wallet:allow-pending-intents",
     "wallet-sql:allow-run",
     "wallet-sql:allow-all",
     "wallet-sql:allow-snapshot",

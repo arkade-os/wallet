@@ -30,17 +30,4 @@ final class WalletPolicyTests: XCTestCase {
         }
         XCTAssertFalse(WalletPolicy.trustedOrigin(nil))
     }
-
-    func testOnlyWalletPaymentOrConnectionLinksAreAccepted() {
-        for raw in ["bitcoin:bc1qexample?amount=0.001", "lightning:lnbcexample", "arkade://send?to=test",
-                    "web+arkade://connect?uri=test", "https://arkade.money/?lightning=lnbcexample"] {
-            XCTAssertTrue(WalletPolicy.allowedIntent(raw), raw)
-        }
-        for raw in ["bitcoin:", "bitcoin://example", "lightning:/example", "javascript:alert(1)",
-                    "arkade://user@send", "arkade://send:1234", "arkade://settings", "https://evil.example/",
-                    "https://arkade.money/login", "https://arkade.money:444/", "bitcoin:abc%0Adef",
-                    "bitcoin:abc\ndef", "bitcoin:abc%GG", "bitcoin:" + String(repeating: "a", count: 6_000)] {
-            XCTAssertFalse(WalletPolicy.allowedIntent(raw), raw)
-        }
-    }
 }

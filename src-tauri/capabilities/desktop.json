@@ -7,7 +7,6 @@
   "platforms": ["windows", "linux", "macOS"],
   "permissions": [
     "core:event:allow-listen",
-    "core:event:allow-unlisten",
-    "wallet:allow-pending-intents"
+    "core:event:allow-unlisten"
   ]
 }

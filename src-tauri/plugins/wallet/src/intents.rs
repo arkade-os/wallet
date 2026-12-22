@@ -1,9 +1,9 @@
 #[derive(Default)]
-pub(super) struct DesktopIntents {
+pub(super) struct Intents {
     pending: Vec<String>,
 }
 
-impl DesktopIntents {
+impl Intents {
     pub(super) fn push(&mut self, raw: String) -> bool {
         if raw.len() > 6000
             || raw
@@ -35,6 +35,7 @@ impl DesktopIntents {
         std::mem::take(&mut self.pending)
     }
 
+    #[cfg(any(desktop, test))]
     pub(super) fn seed_initial(&mut self, snapshot: Vec<String>) {
         if self.pending.is_empty() {
             for url in snapshot {
@@ -46,11 +47,11 @@ impl DesktopIntents {
 
 #[cfg(test)]
 mod tests {
-    use super::DesktopIntents;
+    use super::Intents;
 
     #[test]
     fn accepts_wallet_schemes_and_preserves_encoded_content() {
-        let mut mailbox = DesktopIntents::default();
+        let mut mailbox = Intents::default();
         for uri in [
             "bitcoin:bc1ptest?amount=0.001&label=Alice%20Smith",
             "lightning:lnbcrt1test",
@@ -64,7 +65,7 @@ mod tests {
 
     #[test]
     fn rejects_unsafe_or_malformed_urls_without_displacing_pending_links() {
-        let mut mailbox = DesktopIntents::default();
+        let mut mailbox = Intents::default();
         assert!(mailbox.push("bitcoin:first".into()));
         for uri in [
             "https://example.com",
@@ -87,7 +88,7 @@ mod tests {
 
     #[test]
     fn enforces_the_limit_in_utf8_bytes() {
-        let mut mailbox = DesktopIntents::default();
+        let mut mailbox = Intents::default();
         let uri = format!("bitcoin:{}", "x".repeat(5992));
         assert_eq!(uri.len(), 6000);
         assert!(mailbox.push(uri.clone()));
@@ -98,7 +99,7 @@ mod tests {
 
     #[test]
     fn keeps_first_and_latest_during_a_burst() {
-        let mut mailbox = DesktopIntents::default();
+        let mut mailbox = Intents::default();
         for number in 0..100 {
             assert!(mailbox.push(format!("bitcoin:{number}")));
         }
@@ -107,7 +108,7 @@ mod tests {
 
     #[test]
     fn drains_once_but_accepts_a_later_intent_with_the_same_url() {
-        let mut mailbox = DesktopIntents::default();
+        let mut mailbox = Intents::default();
         assert!(mailbox.push("bitcoin:test".into()));
         assert_eq!(mailbox.take(), vec!["bitcoin:test"]);
         assert!(mailbox.take().is_empty());
@@ -117,7 +118,7 @@ mod tests {
 
     #[test]
     fn preserves_observed_events_when_the_cold_snapshot_is_stale() {
-        let mut mailbox = DesktopIntents::default();
+        let mut mailbox = Intents::default();
         for uri in ["bitcoin:first-arrival", "bitcoin:middle", "bitcoin:latest"] {
             assert!(mailbox.push(uri.into()));
         }
@@ -131,7 +132,7 @@ mod tests {
 
     #[test]
     fn does_not_replay_snapshot_links_already_received_by_the_listener() {
-        let mut mailbox = DesktopIntents::default();
+        let mut mailbox = Intents::default();
         assert!(mailbox.push("bitcoin:first".into()));
         assert!(mailbox.push("bitcoin:latest".into()));
         mailbox.seed_initial(vec!["bitcoin:latest".into()]);
@@ -140,7 +141,7 @@ mod tests {
 
     #[test]
     fn does_not_prepend_a_snapshot_displaced_by_a_newer_burst() {
-        let mut mailbox = DesktopIntents::default();
+        let mut mailbox = Intents::default();
         assert!(mailbox.push("bitcoin:first".into()));
         assert!(mailbox.push("bitcoin:snapshot".into()));
         let snapshot = vec!["bitcoin:snapshot".into()];
@@ -152,7 +153,7 @@ mod tests {
 
     #[test]
     fn seeds_a_cold_snapshot_without_an_event_and_validates_its_urls() {
-        let mut mailbox = DesktopIntents::default();
+        let mut mailbox = Intents::default();
         mailbox.seed_initial(vec!["bitcoin:cold".into(), "https://example.com".into()]);
         assert_eq!(mailbox.take(), vec!["bitcoin:cold"]);
     }

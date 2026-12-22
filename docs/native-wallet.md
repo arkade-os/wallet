@@ -49,8 +49,9 @@ confirmation flow. Desktop uses Tauri deep-link/single-instance support. OS hand
 association requires installation/desktop integration; raw binaries do not register
 themselves as defaults. HTTPS App Links/Universal Links need a domain association.
 Requests wait behind an active request/sheet and require **Open request**. Handoffs
-are held in memory and are not durable across process/document loss. External pages
-open outside the privileged WebView; a link never authorizes payment.
+are held in memory and are not durable across process/document loss. The app takes each
+link once, so a page reload does not open it again. External pages open outside the
+privileged WebView; a link never authorizes payment.
 
 Android WorkManager schedules opt-in expiry reminders from public deadlines only;
 it never signs, renews or claims swaps. Doze/OS scheduling may delay reminders.

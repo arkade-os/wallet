@@ -10,7 +10,7 @@ Clipboard writes stay on the local device instead of Universal Clipboard. iOS ma
 
 - In the Rust plugin build script, use `.ios_path("ios")`.
 - Declare `tauri::ios_plugin_binding!(init_plugin_wallet)` and register it through `api.register_ios_plugin(init_plugin_wallet)`.
-- Forward validated `tauri::RunEvent::Opened` URLs to the mobile plugin command `receiveIntent` with `{ "url": "..." }`. The command validates links again, emits the existing `intent` event, and retains the pending link for `initialIntent`. Tauri's Swift `Plugin` does not expose an iOS `onNewIntent` override.
+- Payment links need no Swift. The host passes `tauri::RunEvent::Opened` URLs to the mailbox in `src/intents.rs`, as on desktops.
 - The capability files of the host decide which window and origin may call a command. Swift checks the current WKWebView origin again before commands and before returning asynchronous secrets or file contents.
 - The package imports the Tauri API supplied by the pinned Rust Tauri dependency at `../.tauri/tauri-api`; it adds no remote Swift package dependencies.
 

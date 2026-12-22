@@ -1,15 +1,16 @@
 #[cfg(mobile)]
 use serde_json::{json, Value};
-#[cfg(desktop)]
+#[cfg(not(target_os = "android"))]
+use std::sync::Mutex;
+#[cfg(not(target_os = "android"))]
 use tauri::Emitter;
 use tauri::{plugin::TauriPlugin, AppHandle, Manager, Runtime, WebviewWindow};
 use zeroize::Zeroizing;
 mod backup;
 #[cfg(desktop)]
-mod desktop_intents;
-
-#[cfg(desktop)]
 mod desktop_services;
+#[cfg(not(target_os = "android"))]
+mod intents;
 #[cfg(desktop)]
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(unix, path = "unix_vault.rs")]
@@ -197,23 +198,19 @@ async fn import_backup<R: Runtime>(window: WebviewWindow<R>) -> Result<String, S
     Ok(contents)
 }
 
-#[cfg(desktop)]
+/// Kotlin keeps the links on Android, because only it can see that the system repeats one.
 #[tauri::command]
 async fn pending_intents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, String> {
-    app.state::<std::sync::Mutex<desktop_intents::DesktopIntents>>()
+    #[cfg(target_os = "android")]
+    {
+        let waiting = mobile(&app, "pendingIntents", json!({})).await?;
+        serde_json::from_value(waiting["urls"].clone()).map_err(|_| UNAVAILABLE.into())
+    }
+    #[cfg(not(target_os = "android"))]
+    app.state::<Mutex<intents::Intents>>()
         .lock()
         .map(|mut mailbox| mailbox.take())
         .map_err(|_| UNAVAILABLE.into())
-}
-
-#[cfg(mobile)]
-#[tauri::command]
-async fn initial_intent<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
-    match mobile(&app, "initialIntent", json!({})).await?.get("url") {
-        Some(Value::String(url)) => Ok(Some(url.clone())),
-        Some(Value::Null) => Ok(None),
-        _ => Err(UNAVAILABLE.into()),
-    }
 }
 
 #[cfg(mobile)]
@@ -265,32 +262,17 @@ async fn clear_background<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     mobile(&app, "clearBackground", json!({})).await.map(drop)
 }
 
-#[cfg(target_os = "ios")]
-pub fn receive_intent<R: Runtime>(app: &AppHandle<R>, url: String) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _: Result<Value, _> = app
-            .state::<Mobile<R>>()
-            .0
-            .run_mobile_plugin_async("receiveIntent", json!({ "url": url }))
-            .await;
-    });
-}
-
 #[cfg(desktop)]
 pub fn seed_initial_intents<R: Runtime>(app: &AppHandle<R>, urls: Vec<String>) {
-    if let Ok(mut mailbox) = app
-        .state::<std::sync::Mutex<desktop_intents::DesktopIntents>>()
-        .lock()
-    {
+    if let Ok(mut mailbox) = app.state::<Mutex<intents::Intents>>().lock() {
         mailbox.seed_initial(urls);
     }
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "android"))]
 pub fn receive_intent<R: Runtime>(app: &AppHandle<R>, url: String) {
     let accepted = app
-        .state::<std::sync::Mutex<desktop_intents::DesktopIntents>>()
+        .state::<Mutex<intents::Intents>>()
         .lock()
         .map(|mut mailbox| mailbox.push(url))
         .unwrap_or(false);
@@ -309,10 +291,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             clipboard_write,
             export_backup,
             import_backup,
-            #[cfg(desktop)]
             pending_intents,
-            #[cfg(mobile)]
-            initial_intent,
             #[cfg(mobile)]
             share_text,
             #[cfg(target_os = "android")]
@@ -325,10 +304,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             clear_background,
         ])
         .setup(|_app, _api| {
-            #[cfg(desktop)]
-            _app.manage(std::sync::Mutex::new(
-                desktop_intents::DesktopIntents::default(),
-            ));
+            #[cfg(not(target_os = "android"))]
+            _app.manage(Mutex::new(intents::Intents::default()));
             #[cfg(target_os = "android")]
             _app.manage(Mobile::<R>(
                 _api.register_android_plugin("io.arkade.wallet", "WalletPlugin")?,

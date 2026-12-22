@@ -37,24 +37,4 @@ enum WalletPolicy {
         return (scheme == "tauri" && host == "localhost")
             || (["http", "https"].contains(scheme ?? "") && host == "tauri.localhost")
     }
-
-    static func allowedIntent(_ raw: String) -> Bool {
-        guard !raw.isEmpty, raw.utf8.count <= 6_000,
-              !raw.unicodeScalars.contains(where: { $0.value <= 32 || $0.value == 127 }),
-              let decoded = raw.removingPercentEncoding,
-              !decoded.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }),
-              let components = URLComponents(string: raw), components.user == nil,
-              components.password == nil, let scheme = components.scheme?.lowercased() else { return false }
-        if scheme == "bitcoin" || scheme == "lightning" {
-            guard let colon = raw.firstIndex(of: ":") else { return false }
-            let payload = raw[raw.index(after: colon)...]
-            return !payload.isEmpty && !payload.hasPrefix("/")
-        }
-        if scheme == "arkade" || scheme == "web+arkade" {
-            return components.port == nil && ["send", "connect"].contains(components.host?.lowercased() ?? "")
-        }
-        return scheme == "https" && components.host?.lowercased() == "arkade.money"
-            && (components.port == nil || components.port == 443)
-            && (components.percentEncodedPath.isEmpty || components.percentEncodedPath == "/")
-    }
 }
