@@ -103,8 +103,10 @@ separate release validation.
 The **Native platforms** Actions workflow builds on pushes, pull requests and manual
 runs. Push/PR runs for the same source branch share a concurrency group, so only the
 newest build continues. Download packages from the workflow run's **Artifacts** section.
-Artifacts are retained for 14 days and include `SOURCE.json` with the actual build
-commit and `SHA256SUMS` for the packaged files.
+Artifacts are retained for 14 days and include `SOURCE.json` and `SHA256SUMS` for the
+packaged files. In `SOURCE.json`, `head` is the commit of the branch. `commit` is the tree
+that was built: for a pull request, a temporary merge with the base branch. The app shows
+the branch commit in its About screen. All packages take their version from `package.json`.
 
 | Artifact | Packages |
 | --- | --- |
