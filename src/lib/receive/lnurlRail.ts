@@ -12,10 +12,12 @@ import {
   type Receiver,
 } from '@arkade-os/lnurl-client/arkade'
 import {
+  createLnurlClient,
   LnurlError,
   type AddressListEntry,
   type DomainCapabilities,
   type LnurlAddressErrorCode,
+  type LnurlClient,
   type PaymentSyncStore,
 } from '@arkade-os/lnurl-client'
 import { consoleError } from '../logs'
@@ -54,13 +56,15 @@ export function lnurlReceiver(deps: {
   arkadeAddress: string
   boardingAddress?: string
   store?: PaymentSyncStore
+  client?: LnurlClient
 }): ArkadeLnurl | undefined {
   const server = configuredLnurlServer()
-  if (!server) return undefined
-  return arkadeLnurl({ ...deps, baseUrl: server.baseUrl, domain: server.domain })
+  return server && arkadeLnurl({ ...deps, ...server })
 }
 
 type PerRail = Partial<Record<LnurlRailType, string>>
+
+const lnurlClient = createLnurlClient()
 
 /** `resolveLnurlRails` for the amount being requested, asked again whenever it changes. Lightning
  *  always goes through the LNURL; the Arkade and on-chain legs only when `allRails` is set. */
@@ -74,10 +78,12 @@ export function useLnurlRails(
   const [targets, setTargets] = useState<PerRail>({})
   const [errors, setErrors] = useState<PerRail>({})
   const [generating, setGenerating] = useState(false)
+  const [lightningFee, setLightningFee] = useState<number>()
 
   useEffect(() => {
     setTargets({})
     setErrors({})
+    setLightningFee(undefined)
     setGenerating(Boolean(receiver) && amountSat > 0)
     if (!receiver || amountSat <= 0) return
     // A leg whose own address hasn't loaded yet would be refused as foreign; ask for it once it has.
@@ -87,7 +93,20 @@ export function useLnurlRails(
       ...(allRails && ownOnchain ? (['onchain'] as const) : []),
     ]
     let stale = false
-    resolveLnurlRails(receiver, amountSat, rails, { arkade: ownArkade, onchain: ownOnchain })
+    // The solver's fee comes out of the invoice's amount; the server can quote it beside the invoice.
+    // Keyed by invoice, so only the Lightning answer the resolver accepts shows a fee.
+    const fees = new Map<string, number>()
+    const client: Pick<LnurlClient, 'requestInvoice'> = {
+      requestInvoice: async (payRequest, opts) => {
+        const result = await lnurlClient.requestInvoice(payRequest, opts)
+        const { payment, receive } = (result.kind === 'bolt11' && result.paymentQuote) || {}
+        if (result.kind === 'bolt11' && payment?.unit === 'msat' && receive?.unit === 'msat') {
+          fees.set(result.pr, Math.ceil((Number(payment.amount) - Number(receive.amount)) / 1000))
+        }
+        return result
+      },
+    }
+    resolveLnurlRails(receiver, amountSat, rails, { arkade: ownArkade, onchain: ownOnchain }, client)
       .then((results) => {
         if (stale) return
         const resolved: PerRail = {}
@@ -101,6 +120,7 @@ export function useLnurlRails(
         })
         setTargets(resolved)
         setErrors(failed)
+        setLightningFee(resolved.lightning ? fees.get(resolved.lightning) : undefined)
       })
       .catch((err) => {
         if (stale) return
@@ -115,7 +135,7 @@ export function useLnurlRails(
     }
   }, [receiver, amountSat, allRails, ownArkade, ownOnchain])
 
-  return { targets, errors, generating }
+  return { targets, errors, generating, lightningFee }
 }
 
 // Literal t() calls, so the i18n check sees each key in use.
@@ -190,6 +210,7 @@ export function useLnurlRail(deps: {
   const [error, setError] = useState('')
   const [walletLnurl, setWalletLnurl] = useState<string>()
   const [namedElsewhere, setNamedElsewhere] = useState(false)
+  const discovery = useRef<AbortController>()
   const current = useRef(facade)
   const currentTranslation = useRef(t)
   useLayoutEffect(() => {
@@ -206,6 +227,8 @@ export function useLnurlRail(deps: {
     setWalletLnurl(undefined)
     if (!facade) return
     let stale = false
+    // Aborted with this facade, so neither discovery nor a claim started under it binds stale destinations.
+    const controller = (discovery.current = new AbortController())
     // The wallet id is derived locally, so the QR need not wait on the server's round trips.
     // ponytail: a payer scanning before registration lands gets "no longer active"; retrying succeeds.
     facade
@@ -215,19 +238,15 @@ export function useLnurlRail(deps: {
     const load = async () => {
       const result = await bootstrapReceiver(
         {
-          owned: async () => {
-            const owned = await facade.owned({ handle: primary || undefined })
-            if (stale) throw new Error('LNURL discovery is no longer current')
-            if (owned) setReceiver(owned)
+          owned: async (opts) => {
+            const owned = await facade.owned({ ...opts, handle: primary || undefined })
+            if (owned && !stale) setReceiver(owned)
             return owned
           },
-          capabilities: () => facade.capabilities(),
-          claim: async (opts) => {
-            if (stale) throw new Error('LNURL discovery is no longer current')
-            return facade.claim(opts)
-          },
+          capabilities: facade.capabilities,
+          claim: facade.claim,
         },
-        { autoClaimNameless: true },
+        { autoClaimNameless: true, refresh: true, signal: controller.signal },
       )
       if (stale) return
       if (result.capabilities) setChoices(onboardingChoices(result.capabilities))
@@ -253,6 +272,7 @@ export function useLnurlRail(deps: {
       })
     return () => {
       stale = true
+      controller.abort()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new primary switches below, without a reload
   }, [facade])
@@ -325,13 +345,14 @@ export function useLnurlRail(deps: {
     ownsName: Boolean(receiver?.lightningAddress) || namedElsewhere,
     claim: async (opts) => {
       if (!facade) return undefined
-      const claimed = await run(() => facade.claim(opts), true)
+      const signal = discovery.current?.signal
+      const claimed = await run(() => facade.claim(opts, { signal }), true)
       if (claimed) return claimed
       // A claim can register its address and then fail to bind it; a refresh binds whatever was left unbound,
       // and a wallet with no address yet adopts the one it finds, which is the one it just claimed.
       const hadReceiver = Boolean(receiver)
       facade
-        .owned({ refresh: true })
+        .owned({ refresh: true, signal })
         .then((next) => {
           if (!next || hadReceiver || current.current !== facade) return
           setReceiver(next)

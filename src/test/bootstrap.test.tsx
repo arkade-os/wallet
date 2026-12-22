@@ -51,11 +51,13 @@ beforeEach(() => {
   mocks.appMounts = 0
   localStorage.clear()
   document.body.innerHTML = '<div id="root"></div>'
+  Object.assign(window, { __ARKADE_NATIVE__: { version: 1 }, __TAURI__: { core: { invoke: vi.fn() } } })
 })
 
 afterEach(async () => {
   await act(async () => mocks.roots.splice(0).forEach((root) => root.unmount()))
   document.body.innerHTML = ''
+  Object.assign(window, { __ARKADE_NATIVE__: undefined, __TAURI__: undefined })
 })
 
 const start = () =>
@@ -64,6 +66,13 @@ const start = () =>
   })
 
 describe('secure storage bootstrap recovery', () => {
+  it('opens the web wallet at once, without a vault', async () => {
+    Object.assign(window, { __ARKADE_NATIVE__: undefined, __TAURI__: undefined })
+    await start()
+    expect(screen.getByText('Wallet providers ready')).toBeInTheDocument()
+    expect(mocks.initialize).not.toHaveBeenCalled()
+  })
+
   it('preserves an unsupported stored wallet before opening secrets or mounting onboarding', async () => {
     const wallet = JSON.stringify({
       nextRollover: 0,

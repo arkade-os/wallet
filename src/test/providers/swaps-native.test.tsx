@@ -3,8 +3,8 @@ import { useContext } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SwapsContext, SwapsProvider } from '../../providers/swaps'
 import { WalletContext } from '../../providers/wallet'
-import { AspContext } from '../../providers/asp'
-import { mockAspContextValue, mockWalletContextValue } from '../screens/mocks'
+import { OperatorContext } from '../../providers/operator'
+import { mockOperatorContextValue, mockWalletContextValue } from '../screens/mocks'
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
@@ -49,7 +49,7 @@ function Capture() {
 }
 function mount(hasWallet = true) {
   return render(
-    <AspContext.Provider value={mockAspContextValue}>
+    <OperatorContext.Provider value={mockOperatorContextValue}>
       <WalletContext.Provider
         value={{
           ...mockWalletContextValue,
@@ -63,7 +63,7 @@ function mount(hasWallet = true) {
           <Capture />
         </SwapsProvider>
       </WalletContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
 }
 
@@ -84,7 +84,7 @@ afterEach(() => cleanup())
 it('builds the shared swap client for a software wallet', async () => {
   mount()
   await waitFor(() => expect(mocks.create).toHaveBeenCalled())
-  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ identity: {} }), 'regtest')
+  expect(mocks.create.mock.calls[0].slice(0, 2)).toEqual([{ identity: {} }, 'regtest'])
 })
 
 it('blocks new payment actions synchronously and waits for disposal before backup can continue', async () => {

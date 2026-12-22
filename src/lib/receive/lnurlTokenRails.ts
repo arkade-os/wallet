@@ -34,11 +34,13 @@ interface Asked {
 
 export type LnurlTokenQuote = Pick<TokenQuote, 'optionId' | 'value' | 'destination' | 'amount' | 'expiresAt'>
 
+export const isUsdStablecoin = (unit: string) => ['USDT', 'USDC'].includes(unit)
+
 /** False when a USD stablecoin quote is outside 0.8x to 1.25x of what the requested sats are worth at the
  *  wallet's own price: the provider's spread is a few percent, so further off is a server misquoting.
  *  No price yet, or a unit that is not USD, gets no opinion. */
 export function plausibleQuote(unit: string, tokens: string, requestedUsd: number): boolean {
-  if (!['USDT', 'USDC'].includes(unit) || !(requestedUsd > 0)) return true
+  if (!isUsdStablecoin(unit) || !(requestedUsd > 0)) return true
   const ratio = Number(tokens) / requestedUsd
   return ratio >= 0.8 && ratio <= 1.25
 }
@@ -97,6 +99,8 @@ export function useLnurlTokenRails(
     () => (payRequest && amountSat > 0 ? lnurlTokenRails(payRequest, amountSat) : []),
     [payRequest, amountSat],
   )
+  // Every advertised option whatever the amount, so one can be picked before the amount is typed.
+  const options = useMemo(() => (payRequest ? lnurlTokenRails(payRequest) : []), [payRequest])
   const rail = rails.find((r) => r.id === selected)
 
   useEffect(() => {
@@ -109,7 +113,12 @@ export function useLnurlTokenRails(
         if (stale) return
         if (quote.paymentDestinationTag) throw new LnurlError('the deposit needs a memo this QR cannot carry')
         if (!/^[1-9]\d*$/.test(quote.baseUnits)) throw new LnurlError("the quote's amount is unreadable")
-        const { amount, expiresAt } = quote
+        const { amount, expiresAt, value } = quote
+        // since quote.value is later used as a URI, ensure it has a safe scheme before proceeding
+        const lowercaseValue = value.trimStart().toLowerCase()
+        if (lowercaseValue.startsWith('javascript:')) throw new LnurlError('quote value contains a javascript URI')
+        if (lowercaseValue.startsWith('data:')) throw new LnurlError('quote value contains a data URI')
+        // validate amount against plausible quote
         const usd = toFiatAmount(amountSat, Currencies.USD)
         if (!plausibleQuote(rail.unit.code, amount, usd)) {
           throw new LnurlError(
@@ -149,6 +158,7 @@ export function useLnurlTokenRails(
   const regenerate = useCallback(() => setRound((n) => n + 1), [])
   return {
     rails,
+    options,
     quote: expired ? undefined : current?.quote,
     quoting: Boolean(rail) && !current,
     error: current?.error ?? '',

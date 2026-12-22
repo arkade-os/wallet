@@ -4,8 +4,8 @@ import Dfx from '../../screens/Apps/Dfx/Index'
 
 const mocks = vi.hoisted(() => ({ native: true, sign: vi.fn() }))
 vi.mock('../../lib/nativeBridge', () => ({ isNativeHost: () => mocks.native }))
-vi.mock('../../lib/asp', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../lib/asp')>()),
+vi.mock('../../lib/operator', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/operator')>()),
   getReceivingAddresses: async () => ({ offchainAddr: 'tark1fixture' }),
 }))
 vi.mock('../../providers/wallet', async () => {

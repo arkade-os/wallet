@@ -6,7 +6,7 @@ import { WalletContext } from '../../providers/wallet'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { FlowContext, type SendInfo } from '../../providers/flow'
 import { readAllTransactionActivityMetadata } from '../../lib/storage'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { FiatContext } from '../../providers/fiat'
 import { LimitsContext } from '../../providers/limits'
@@ -14,7 +14,7 @@ import {
   mockWalletContextValue,
   mockNavigationContextValue,
   mockFlowContextValue,
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockLimitsContextValue,
@@ -47,7 +47,7 @@ function show(
     >
       <ConfigContext.Provider value={mockConfigContextValue}>
         <FiatContext.Provider value={mockFiatContextValue}>
-          <AspContext.Provider value={mockAspContextValue}>
+          <OperatorContext.Provider value={mockOperatorContextValue}>
             <FlowContext.Provider
               value={{
                 ...mockFlowContextValue,
@@ -67,7 +67,7 @@ function show(
                 <LimitsContext.Provider value={mockLimitsContextValue}>{page}</LimitsContext.Provider>
               </WalletContext.Provider>
             </FlowContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </FiatContext.Provider>
       </ConfigContext.Provider>
     </NavigationContext.Provider>,
@@ -76,7 +76,7 @@ function show(
 
 describe('software wallet actions', () => {
   it('opens the normal Send flow without a connection dialog', () => {
-    show(<HomeQuickActions />)
+    show(<HomeQuickActions operatorUnavailable={false} />)
     fireEvent.click(screen.getByTestId('home-action-send'))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(Pages.SendForm)
@@ -84,7 +84,7 @@ describe('software wallet actions', () => {
   })
 
   it('opens the normal Receive flow', () => {
-    show(<HomeQuickActions />)
+    show(<HomeQuickActions operatorUnavailable={false} />)
     fireEvent.click(screen.getByTestId('home-action-receive'))
     expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(Pages.ReceiveQRCode)
     expect(screen.queryByRole('dialog')).toBeNull()

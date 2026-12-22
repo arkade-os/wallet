@@ -21,14 +21,14 @@ beforeEach(() => localStorage.clear())
 
 it('starts a fresh native profile on Mutinynet', () => {
   mount()
-  expect(context.config.aspUrl).toBe('https://mutinynet.arkade.sh')
+  expect(context.config.operatorUrl).toBe('https://mutinynet.arkade.sh')
 })
 
 it('preserves an existing server and profile rather than silently moving networks', () => {
   localStorage.setItem(
     'config',
-    JSON.stringify({ ...mockConfigContextValue.config, aspUrl: 'https://arkade.computer' }),
+    JSON.stringify({ ...mockConfigContextValue.config, operatorUrl: 'https://arkade.computer' }),
   )
   mount()
-  expect(context.config.aspUrl).toBe('https://arkade.computer')
+  expect(context.config.operatorUrl).toBe('https://arkade.computer')
 })

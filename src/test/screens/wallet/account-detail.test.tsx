@@ -7,12 +7,12 @@ import { FlowContext } from '../../../providers/flow'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
 import { Currencies } from '../../../lib/types'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { AssetsContext } from '../../../providers/assets'
 import { MUTINYNET_DEPIX_ASSET_ID, MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 import {
   mockConfigContextValue,
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
   mockNavigationContextValue,
@@ -35,10 +35,10 @@ describe('Account detail screen', () => {
     )
 
     render(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' },
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
         }}
       >
         <AssetsContext.Provider value={{ isRegistered: (assetId) => assetId === sourceAssetId }}>
@@ -71,6 +71,8 @@ describe('Account detail screen', () => {
                           [
                             sourceAssetId,
                             {
+                              assetId: sourceAssetId,
+                              supply: BigInt(20_400_002) * BigInt(100_000_000),
                               metadata: {
                                 decimals: 8,
                                 name: 'Decentralized Pix',
@@ -90,18 +92,30 @@ describe('Account detail screen', () => {
             </FiatContext.Provider>
           </ConfigContext.Provider>
         </AssetsContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     expect(screen.getByRole('heading', { name: 'BRL' })).toBeInTheDocument()
     expect(screen.getByText('2,000.00 BRL')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'About' })).toBeInTheDocument()
+    expect(screen.getByText('DePix')).toBeInTheDocument()
+    expect(screen.getByText('Eulen')).toBeInTheDocument()
+    expect(screen.getByText('Issued by')).toBeInTheDocument()
+    expect(screen.getByText(/pegged 1:1 to the Brazilian real/)).toBeInTheDocument()
+    expect(screen.getByText(/Since September 2026/)).toBeInTheDocument()
+    expect(screen.getByText('20,400,002 DEPIX')).toBeInTheDocument()
+    const explorer = screen.getByRole('link', { name: /Explorer/ })
+    expect(explorer).toHaveAttribute('href', `https://explorer.mutinynet.arkade.sh/asset/${sourceAssetId}`)
+    expect(explorer).toHaveAttribute('target', '_blank')
+    expect(explorer).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.queryByRole('link', { name: /Docs/ })).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('liveline-chart')).toBeInTheDocument())
     expect(Number(screen.getByTestId('liveline-chart').getAttribute('data-point-count'))).toBeGreaterThan(3)
     expect(screen.queryByText('Price history unavailable')).not.toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalled()
   })
 
-  it('shows a USD account without exposing its underlying USDT asset', async () => {
+  it('shows a USD account backed by USDT-CX', async () => {
     const sourceAssetId = MUTINYNET_USDT_ASSET_ID
     const navigate = vi.fn()
     const setSendInfo = vi.fn()
@@ -113,10 +127,10 @@ describe('Account detail screen', () => {
     )
 
     render(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' },
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
         }}
       >
         <AssetsContext.Provider value={{ isRegistered: (assetId) => assetId === sourceAssetId }}>
@@ -150,6 +164,8 @@ describe('Account detail screen', () => {
                           [
                             sourceAssetId,
                             {
+                              assetId: sourceAssetId,
+                              supply: BigInt(12_345_678),
                               metadata: {
                                 decimals: 2,
                                 icon: 'https://issuer.example/tether.svg',
@@ -176,7 +192,7 @@ describe('Account detail screen', () => {
             </FiatContext.Provider>
           </ConfigContext.Provider>
         </AssetsContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     expect(screen.getByRole('heading', { name: 'USD' })).toBeInTheDocument()
@@ -187,8 +203,19 @@ describe('Account detail screen', () => {
     expect(screen.getByText('+ 25.00 USD')).toBeInTheDocument()
     expect(screen.getByTestId('liveline-chart')).toBeInTheDocument()
     expect(Number(screen.getByTestId('liveline-chart').getAttribute('data-point-count'))).toBeGreaterThan(3)
-    expect(screen.queryByText('USDT')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'About' })).toBeInTheDocument()
+    expect(screen.getByText('USDT-CX')).toBeInTheDocument()
+    expect(screen.getByText('Typhoon')).toBeInTheDocument()
+    expect(screen.getByText('Issued by')).toBeInTheDocument()
+    expect(screen.getByText(/backed by USDT on Ethereum/)).toBeInTheDocument()
+    expect(screen.getByText('123,456.78 USDT-CX')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Docs/ })).toHaveAttribute('href', 'https://docs.arkadewrap.com')
+    expect(screen.getByRole('link', { name: /Explorer/ })).toHaveAttribute(
+      'href',
+      `https://explorer.mutinynet.arkade.sh/asset/${sourceAssetId}`,
+    )
     expect(screen.queryByText('Tether USD')).not.toBeInTheDocument()
+    expect(screen.queryByText('+ 25.00 USDT')).not.toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))

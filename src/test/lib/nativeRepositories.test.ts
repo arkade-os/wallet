@@ -77,7 +77,7 @@ function coin(txid = 'a'.repeat(64)): ExtendedVirtualCoin {
     extraWitness: [new Uint8Array([1, 2, 3])],
     tapTree: new Uint8Array([4, 5, 6]),
     forfeitTapLeafScript: leaf,
-    intentTapLeafScript: leaf,
+    proofTapLeafScript: leaf,
   }
 }
 
@@ -107,7 +107,7 @@ describe('native SQLite repositories', () => {
         status: { confirmed: false },
         tapTree: vtxo.tapTree,
         forfeitTapLeafScript: vtxo.forfeitTapLeafScript,
-        intentTapLeafScript: vtxo.intentTapLeafScript,
+        proofTapLeafScript: vtxo.proofTapLeafScript,
       },
     ])
     await wallet.saveTransactions('test-address', [

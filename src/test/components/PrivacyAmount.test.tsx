@@ -12,10 +12,13 @@ describe('PrivacyAmount', () => {
     const backupContextValue: ContextType<typeof BackupContext> = {
       backupAndUpdateConfig,
       backupConfig: vi.fn(),
+      backupContacts: vi.fn(),
       backupSolverCards: vi.fn(),
       fullBackup: vi.fn(),
       initialiseNostrBackup: vi.fn(),
       restore: vi.fn(),
+      getCashRecords: vi.fn(() => []),
+      backupCashRecords: vi.fn(),
     }
 
     render(

@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Liveline, type HoverPoint, type LivelinePoint } from 'liveline'
 import { ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import AssetAvatar from '../../components/AssetAvatar'
+import AssetBackingSection from './AssetBackingSection'
 import ActivityFilter, { type ActivityFilterValue } from '../../components/ActivityFilter'
 import Content from '../../components/Content'
 import Header from '../../components/Header'
@@ -439,6 +440,8 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                 </strong>
               </div>
             </motion.section>
+
+            {sourceAssetId ? <AssetBackingSection assetId={sourceAssetId} decimals={row.decimals} /> : null}
 
             <motion.section className='asset-detail-activity' variants={prefersReduced ? undefined : walletLoadInChild}>
               <div className='asset-detail-section-header'>

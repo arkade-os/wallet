@@ -2,20 +2,19 @@ import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { useContext, useState } from 'react'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MnemonicIdentity, SingleKey, type WalletConfig } from '@arkade-os/sdk'
+import { MnemonicIdentity, SingleKey } from '@arkade-os/sdk'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { ForegroundWallet } from '../../lib/walletRuntime'
 import { setMnemonic } from '../../lib/mnemonic'
 import { setPrivateKey } from '../../lib/privateKey'
-import { mockAspContextValue, mockConfigContextValue } from '../screens/mocks'
+import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
 
 const mocks = vi.hoisted(() => ({
-  create: vi.fn(),
+  open: vi.fn(),
   softwareSetup: vi.fn(),
   secrets: new Map<string, string>(),
-  repositories: vi.fn(),
   updateConfig: vi.fn(),
 }))
 vi.mock('../../lib/nativeBridge', () => ({
@@ -33,11 +32,10 @@ vi.mock('../../lib/secretStore', () => ({
     },
   }),
 }))
-vi.mock('../../lib/nativeRepositories', () => ({ createNativeRepositories: mocks.repositories }))
 vi.mock('../../lib/walletRuntime', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../lib/walletRuntime')>()
   class ForegroundWallet extends original.ForegroundWallet {}
-  Object.defineProperty(ForegroundWallet, 'create', { value: mocks.create })
+  Object.defineProperty(ForegroundWallet, 'open', { value: mocks.open })
   return { ...original, ForegroundWallet }
 })
 vi.mock('@arkade-os/sdk', async (importOriginal) => ({
@@ -68,7 +66,7 @@ function mount() {
       mockConfigContextValue.config,
     )
     return (
-      <AspContext.Provider value={mockAspContextValue}>
+      <OperatorContext.Provider value={mockOperatorContextValue}>
         <ConfigContext.Provider
           value={{
             ...mockConfigContextValue,
@@ -83,7 +81,7 @@ function mount() {
             <Capture />
           </WalletProvider>
         </ConfigContext.Provider>
-      </AspContext.Provider>
+      </OperatorContext.Provider>
     )
   }
   return render(<Harness />)
@@ -94,37 +92,23 @@ beforeEach(() => {
   mocks.secrets.clear()
   vi.clearAllMocks()
   vi.stubGlobal('crypto', webcrypto)
-  const walletRepository = { getWalletState: async () => null, clear: vi.fn() }
-  const contractRepository = { clear: vi.fn() }
-  mocks.repositories.mockResolvedValue({
-    walletRepository,
-    contractRepository,
-    intentRepository: {},
-    virtualTxRepository: {},
-    clear: vi.fn(),
-  })
   runtime = Object.assign(Object.create(ForegroundWallet.prototype), {
+    messages: new EventTarget(),
     clear: vi.fn().mockResolvedValue(undefined),
     restore: vi.fn().mockResolvedValue(undefined),
     getStatus: vi.fn(async () => ({ walletInitialized: true })),
     activity: { use: vi.fn() },
-    getVtxoManager: vi.fn(async () => ({ renewVtxos: vi.fn() })),
+    getVtxoManager: vi.fn(async () => ({ renewVtxos: async () => undefined })),
     getContractManager: vi.fn(async () => ({
       getSyncState: () => ({ lastSyncedAt: Date.now() }),
       onContractEvent: () => vi.fn(),
     })),
-    notifyIncomingFunds: vi.fn(async () => vi.fn()),
     getVtxos: vi.fn(async () => []),
     getBoardingUtxos: vi.fn(async () => []),
     getAddress: vi.fn(async () => 'tark1software'),
     getBoardingAddress: vi.fn(async () => 'bcrt1software'),
-    walletRepository,
-    contractRepository,
   })
-  mocks.create.mockImplementation(async (config: WalletConfig) => {
-    Object.assign(runtime, { identity: config.identity })
-    return runtime
-  })
+  mocks.open.mockImplementation(async ({ identity }) => Object.assign(runtime, { identity }))
 })
 afterEach(() => {
   cleanup()
@@ -149,8 +133,7 @@ describe('software credentials in the native wallet host', () => {
     })
 
     expect(mocks.updateConfig).not.toHaveBeenCalled()
-    expect(mocks.create).not.toHaveBeenCalled()
-    expect(mocks.repositories).not.toHaveBeenCalled()
+    expect(mocks.open).not.toHaveBeenCalled()
     expect(localStorage.getItem('wallet')).toBe(wallet)
     expect(mocks.secrets.get('encrypted_private_key')).toBe('existing encrypted credential')
   })
@@ -159,7 +142,7 @@ describe('software credentials in the native wallet host', () => {
     await setMnemonic(mnemonic, 'fixture password')
     mount()
     await act(() => context.initWallet({ mnemonic, walletMode: 'hd' }))
-    expect(mocks.create).toHaveBeenCalledWith(
+    expect(mocks.open).toHaveBeenCalledWith(
       expect.objectContaining({ walletMode: 'hd', identity: expect.any(MnemonicIdentity) }),
     )
     expect(context.svcWallet).toBe(runtime)
@@ -168,7 +151,7 @@ describe('software credentials in the native wallet host', () => {
     await act(() => context.unlockWallet('fixture password'))
     expect(context.wallet.pubkey).toBe(publicKey)
     expect(context.authState).toBe('authenticated')
-    expect(mocks.create.mock.calls.every(([config]) => config.walletMode === 'hd')).toBe(true)
+    expect(mocks.open.mock.calls.every(([config]) => config.walletMode === 'hd')).toBe(true)
     expect(mocks.secrets.get('encrypted_mnemonic')).toBeTruthy()
     expect(localStorage.getItem('encrypted_mnemonic')).toBeNull()
     expect(mocks.softwareSetup).not.toHaveBeenCalled()
@@ -179,7 +162,7 @@ describe('software credentials in the native wallet host', () => {
     mount()
     await act(() => context.initWallet({ mnemonic, walletMode: 'hd', restoring: true }))
     expect(runtime.restore).toHaveBeenCalledTimes(1)
-    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ walletMode: 'hd' }))
+    expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({ walletMode: 'hd' }))
   })
 
   it('keeps raw-key software wallets static and requires their password after a manual lock', async () => {
@@ -187,7 +170,7 @@ describe('software credentials in the native wallet host', () => {
     await setPrivateKey(privateKey, 'key password')
     mount()
     await act(() => context.initWallet({ privateKey, walletMode: 'hd' }))
-    expect(mocks.create).toHaveBeenCalledWith(
+    expect(mocks.open).toHaveBeenCalledWith(
       expect.objectContaining({ walletMode: 'static', identity: expect.any(SingleKey) }),
     )
     await act(() => context.lockWallet())

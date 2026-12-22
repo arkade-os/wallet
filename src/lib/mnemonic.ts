@@ -2,7 +2,7 @@ import { HDKey } from '@scure/bip32'
 import { mnemonicToSeedSync, validateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english'
 import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
-import { getSecretStore, hasSecret } from './secretStore'
+import { clearSecrets, getSecretStore, hasSecret } from './secretStore'
 
 export const hasMnemonic = (): boolean => {
   return hasSecret(MNEMONIC_STORAGE_KEY)
@@ -14,6 +14,9 @@ export const setMnemonic = async (mnemonic: string, password: string): Promise<v
   await store.setItem(MNEMONIC_STORAGE_KEY, encrypted)
   await store.removeItem(NSEC_STORAGE_KEY)
 }
+
+/** Drops whatever secret an abandoned attempt left behind, so it cannot be read back as another wallet's. */
+export const forgetStoredSecret = (): Promise<void> => clearSecrets()
 
 export const getMnemonic = async (password: string): Promise<string> => {
   const encrypted = await getSecretStore().getItem(MNEMONIC_STORAGE_KEY)

@@ -52,7 +52,7 @@ const password = 'test backup password'
 const secret = base64.encode(new Uint8Array(64).fill(7))
 const sql = { version: 1 as const, namespace: `arkade-native-mutinynet-${publicKey}`, tables: {} }
 const wallet = { network: 'mutinynet', pubkey: publicKey, nextRollover: 0 }
-const config = { aspUrl: 'https://mutinynet.arkade.sh', pubkey: publicKey, walletMode: 'static' }
+const config = { operatorUrl: 'https://mutinynet.arkade.sh', pubkey: publicKey, walletMode: 'static' }
 const payload = (): NativeStatePayload => ({
   version: 1,
   createdAt: Date.now(),

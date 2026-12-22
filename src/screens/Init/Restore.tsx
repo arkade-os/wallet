@@ -16,7 +16,7 @@ import SegmentedControl from '../../components/SegmentedControl'
 import { DevModeContext } from '../../providers/devMode'
 import { OnboardStaggerContainer, OnboardStaggerChild } from '../../components/OnboardLoadIn'
 import { deriveNostrKeyFromMnemonic } from '../../lib/mnemonic'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import InputNsec from '../../components/InputNsec'
 import { getRecoveryWord, parseRecoveryInput } from '../../lib/recoveryInput'
 import { BackupContext } from '@/providers/backup'
@@ -24,6 +24,7 @@ import { useTranslation } from '../../providers/language'
 import { overlaySlideUp, overlayStyle } from '@/lib/animations'
 import { AnimatePresence, motion } from 'framer-motion'
 import Scanner from '@/components/Scanner'
+import NativeStateBackup from '@/components/NativeStateBackup'
 import { useReducedMotion } from '@/hooks/useReducedMotion'
 
 type RotationChoice = 'Inherit' | 'Static' | 'HD'
@@ -42,7 +43,7 @@ export default function InitRestore() {
   const { setInitInfo } = useContext(FlowContext)
   const { devMode } = useContext(DevModeContext)
   const { restore } = useContext(BackupContext)
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { t } = useTranslation()
 
   const buttonLabel = t('common.continue')
@@ -97,10 +98,10 @@ export default function InitRestore() {
         walletMode: ROTATION_TO_MODE[rotationChoice],
       })
       const isNet =
-        aspInfo.network !== 'testnet' &&
-        aspInfo.network !== 'mutinynet' &&
-        aspInfo.network !== 'signet' &&
-        aspInfo.network !== 'regtest'
+        operatorInfo.network !== 'testnet' &&
+        operatorInfo.network !== 'mutinynet' &&
+        operatorInfo.network !== 'signet' &&
+        operatorInfo.network !== 'regtest'
       seckey = deriveNostrKeyFromMnemonic(mnemonic, isNet)
     } else {
       setInitInfo({ privateKey, password: defaultPassword, restoring: true })
@@ -194,6 +195,7 @@ export default function InitRestore() {
       </Content>
       <ButtonsOnBottom>
         <Button onClick={handleProceed} label={buttonLabel} disabled={disabled} />
+        <NativeStateBackup mode='import' />
         <Button onClick={handleCancel} label={t('common.cancel')} secondary />
       </ButtonsOnBottom>
     </>

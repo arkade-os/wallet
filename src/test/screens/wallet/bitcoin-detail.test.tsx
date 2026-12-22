@@ -51,6 +51,7 @@ describe('Bitcoin detail screen', () => {
     )
 
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('region', { name: 'About' })).not.toBeInTheDocument()
     expect(container.querySelectorAll('.activity-row')).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('button', { name: 'Swaps' }))

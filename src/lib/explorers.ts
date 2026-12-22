@@ -53,9 +53,14 @@ export const getOffchainTxURL = (txid: string, wallet: Wallet) => {
   return base ? `${base}/tx/${txid}` : ''
 }
 
-export const getAssetURL = (assetId: string, wallet: Wallet) => {
-  const base = getVmempoolURL(wallet.network as NetworkName)
+export const assetExplorerUrl = (assetId: string, network: NetworkName | '' | undefined): string => {
+  if (!network) return ''
+  const base = getVmempoolURL(network)
   return base ? `${base}/asset/${assetId}` : ''
+}
+
+export const getAssetURL = (assetId: string, wallet: Wallet) => {
+  return assetExplorerUrl(assetId, wallet.network)
 }
 
 export const openInNewTab = (txid: string, wallet: Wallet) => {

@@ -1,8 +1,9 @@
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import DismissibleBanner from '../../components/DismissibleBanner'
 import ErrorMessage from '../../components/Error'
-import { AspContext } from '../../providers/asp'
-import { aspErrorText } from '../../lib/asp'
+import { WalletContext } from '../../providers/wallet'
+import { OperatorContext } from '../../providers/operator'
+import { operatorErrorText } from '../../lib/operator'
 import { ConfigContext } from '../../providers/config'
 import HomeIcon from '../../icons/Home'
 import Padded from '../../components/Padded'
@@ -28,7 +29,8 @@ import { useTranslation } from '../../providers/language'
 import { isNativeHost } from '../../lib/nativeBridge'
 
 export default function Wallet() {
-  const { aspInfo } = useContext(AspContext)
+  const { revalidatingOperator, operatorRevalidationFailed } = useContext(WalletContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { announcement } = useContext(AnnouncementContext)
   const { config } = useContext(ConfigContext)
   const { backupAndUpdateConfig } = useContext(BackupContext)
@@ -36,7 +38,6 @@ export default function Wallet() {
   const { nudge, nudgeCheckComplete } = useContext(NudgeContext)
   const { t } = useTranslation()
 
-  const [error, setError] = useState(false)
   const [homeScrolled, setHomeScrolled] = useState(false)
   const [balanceCollapseProgress, setBalanceCollapseProgress] = useState(0)
   const bootAnimActive = useSyncExternalStore(subscribeBootAnim, getBootAnimActive)
@@ -69,10 +70,6 @@ export default function Wallet() {
     const dismissedBanners = [...(config.dismissedBanners ?? []), 'pwa-install']
     backupAndUpdateConfig({ ...config, dismissedBanners })
   }
-
-  useEffect(() => {
-    setError(aspInfo.unreachable)
-  }, [aspInfo.unreachable])
 
   useEffect(() => {
     const scrollEl = document.querySelector<HTMLElement>('.wallet-home-content')
@@ -127,9 +124,19 @@ export default function Wallet() {
         <WalletStaggerContainer animate={shouldStagger} className='home-stack' hold={bootAnimActive}>
           <WalletStaggerChild animate={shouldStagger} className='home-stack__hero'>
             <PortfolioHero ref={balanceRef} collapseProgress={balanceCollapseProgress} />
+            <div role='status'>
+              <ErrorMessage
+                error={operatorInfo.unreachable || Boolean(operatorRevalidationFailed)}
+                text={
+                  operatorInfo.unreachable
+                    ? operatorErrorText(operatorInfo, t('wallet.showingLastSyncedData'), t('errors.outdatedWallet'))
+                    : t('wallet.operatorSignerUnverified')
+                }
+              />
+            </div>
           </WalletStaggerChild>
           <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
-            <HomeQuickActions />
+            <HomeQuickActions operatorUnavailable={operatorInfo.unreachable || Boolean(revalidatingOperator)} />
           </WalletStaggerChild>
           {hasHomeNotices ? (
             <WalletStaggerChild animate={shouldStagger}>
@@ -155,14 +162,6 @@ export default function Wallet() {
                   visible={pwaBannerVisible}
                 />
               </FlexCol>
-            </WalletStaggerChild>
-          ) : null}
-          {error ? (
-            <WalletStaggerChild animate={shouldStagger}>
-              <ErrorMessage
-                error={error}
-                text={aspErrorText(aspInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))}
-              />
             </WalletStaggerChild>
           ) : null}
           <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>

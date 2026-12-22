@@ -649,7 +649,7 @@ function validatePayload(input: unknown): NativeStatePayload {
   integer(wallet.nextRollover)
   const config = record(JSON.parse(text(storage.config)))
   assert(config.pubkey === publicKey)
-  const server = new URL(text(config.aspUrl, 2048))
+  const server = new URL(text(config.operatorUrl, 2048))
   assert(['https:', 'http:'].includes(server.protocol) && !server.username && !server.password)
   const credentials = record(value.credentials)
   fields(credentials, [...credentialKeys])

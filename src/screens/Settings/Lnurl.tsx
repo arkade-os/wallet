@@ -27,6 +27,7 @@ import ErrorMessage from '../../components/Error'
 import { NameForm } from '../Wallet/Receive/LnurlRail'
 import type { AddressListEntry } from '@arkade-os/lnurl-client'
 import type { NameOptions } from '@arkade-os/lnurl-client/arkade'
+import { getDisplayAddresses } from '../../lib/operator'
 
 // Kept in announcementsSeen: the explainer is a one-time notice, shown before the first opt-in only.
 export const TOKEN_EXPLAINER = 'token rails explainer'
@@ -34,10 +35,11 @@ export const TOKEN_EXPLAINER = 'token rails explainer'
 export default function Lnurl() {
   const { backupAndUpdateConfig } = useContext(BackupContext)
   const { config } = useContext(ConfigContext)
-  const { svcWallet } = useContext(WalletContext)
+  const { svcWallet, executorSettled, executorSettledCount } = useContext(WalletContext)
   const { t } = useTranslation()
   const server = configuredLnurlServer()
-  const [addresses, setAddresses] = useState<{ arkade: string; boarding?: string }>()
+  const [addresses, setAddresses] = useState<{ wallet: typeof svcWallet; arkade: string; boarding?: string }>()
+  const ownAddresses = addresses?.wallet === svcWallet ? addresses : undefined
   const [limits, setLimits] = useState<ReturnType<typeof lnurlRailLimits>>([])
   const [limitsError, setLimitsError] = useState('')
   const [tokens, setTokens] = useState<LnurlTokenRail[]>([])
@@ -49,19 +51,32 @@ export default function Lnurl() {
   useEffect(() => {
     if (!svcWallet) return
     setAddressesError('')
-    Promise.all([svcWallet.getAddress(), svcWallet.getBoardingAddress().catch(() => undefined)])
-      .then(([arkade, boarding]) => setAddresses({ arkade, boarding }))
+    let stale = false
+    getDisplayAddresses(svcWallet, { settled: executorSettled })
+      .then(({ displayOffchainAddr, boardingAddr }) => {
+        if (!stale) {
+          setAddresses({
+            wallet: svcWallet,
+            arkade: displayOffchainAddr,
+            boarding: boardingAddr,
+          })
+        }
+      })
       .catch((err) => {
+        if (stale) return
         consoleError(err)
         setAddressesError(extractError(err))
       })
-  }, [svcWallet])
+    return () => {
+      stale = true
+    }
+  }, [svcWallet, executorSettled, executorSettledCount])
 
   const rail = useLnurlRail({
     enabled: Boolean(server),
     identity: svcWallet?.identity,
-    arkadeAddress: addresses?.arkade,
-    boardingAddress: addresses?.boarding,
+    arkadeAddress: ownAddresses?.arkade,
+    boardingAddress: ownAddresses?.boarding,
     primary: config.lnurlPrimary,
   })
 
