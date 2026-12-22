@@ -5,9 +5,9 @@ control and settings use the same React screens and SDK wallet as the browser ap
 Native adapters provide protected credentials, SQLite, camera scanning, sharing,
 clipboard, notifications and operating-system lifecycle/link handling.
 
-The wallet and swap extension resolve one published `@arkade-os/sdk` 0.5.4 instance,
-with `@arkade-os/swap` 0.1.4. Rebuild the bundled app to distribute frontend updates;
-remote pages do not receive native wallet capabilities.
+The wallet and swap extension resolve one published `@arkade-os/sdk` instance. Rebuild
+the bundled app to distribute frontend updates; remote pages do not receive native
+wallet capabilities.
 
 ## Software wallets and storage
 
@@ -24,14 +24,15 @@ it. Backup export pauses and drains processing before taking the snapshot.
 Password-encrypted credentials receive an additional Android Keystore, Windows
 Credential Manager, macOS Keychain or Linux Secret Service layer. iOS items are
 non-synchronizing, device-only and accessible while unlocked. Startup fails closed
-when the OS vault is unavailable. Credential migration requires verified write and
-readback, with no fallback to browser secret storage. Unlock the device/keyring and
-retry if storage is unavailable; the error screen preserves wallet data.
+when the OS vault is unavailable, with no fallback to browser secret storage. Unlock
+the device/keyring and retry; the error screen preserves wallet data. Passkey wallets
+and biometric unlock are browser features and are not offered here.
 
-Core wallet, contract, intent and virtual-transaction state uses SDK SQLite
-repositories with serialized transactions. Existing native IndexedDB core data is
-copied and verified before SQLite is selected; the previous database remains until
-explicit reset. Swap/LNURL repositories retain IndexedDB and join encrypted backups.
+Core wallet, contract, intent and virtual-transaction state uses the SDK's SQLite
+repositories, one database per wallet and network. The SDK queues all repositories of
+a database, so none writes into another's transaction. A page reload rolls back a
+transaction that the page left open. Swap/LNURL repositories retain IndexedDB and join
+encrypted backups.
 
 ## Native interactions
 
@@ -57,12 +58,14 @@ Linux needs a desktop notification service.
 ## Backup and restore
 
 Export an encrypted state backup from native wallet settings. Preserve its password,
-the original wallet password and recovery phrase. Device-bound biometric credentials
-must become a wallet password before export. A phrase alone does not reconstruct
-unfinished swap records and their recovery information.
+the original wallet password and recovery phrase. A phrase alone does not reconstruct
+unfinished swap records and their recovery information, contacts or Arkade Cash
+vouchers.
 
-An empty profile restores through **Other login options → Restore encrypted wallet
-backup**. Interrupted imports block startup and can resume from the same file.
+An empty profile restores through **Restore wallet → Restore encrypted wallet
+backup**. The SQLite part records its own table definitions, so a backup of an older
+app version still restores and the SDK then upgrades it. Interrupted imports block
+startup and can resume from the same file.
 Back closes an idle password sheet; submitted imports keep ownership until finished.
 Unsubmitted password fields clear on backgrounding; submitted operations continue
 with their confirmed password. Signer-bearing backups are not software-wallet backups.

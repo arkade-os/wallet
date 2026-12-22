@@ -15,8 +15,11 @@ import {
 import { hex } from '@scure/base'
 import { ForegroundWallet, watchWalletPayments } from '../../lib/walletRuntime'
 
-const mocks = vi.hoisted(() => ({ repositories: vi.fn(), consoleError: vi.fn() }))
-vi.mock('../../lib/nativeRepositories', () => ({ createNativeRepositories: mocks.repositories }))
+const mocks = vi.hoisted(() => ({ open: vi.fn(), wipe: vi.fn(async () => {}), consoleError: vi.fn() }))
+vi.mock('../../lib/nativeRepositories', () => ({
+  openNativeRepositories: mocks.open,
+  clearNativeRepositories: mocks.wipe,
+}))
 vi.mock('../../lib/logs', () => ({ consoleError: mocks.consoleError }))
 
 const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
@@ -48,7 +51,6 @@ const operatorInfo = {
 } as unknown as OperatorInfo
 
 let walletRepository: InMemoryWalletRepository
-let clearStorage: ReturnType<typeof vi.fn>
 let getInfo: MockInstance<RestOperatorProvider['getInfo']>
 let unsubscribe: ReturnType<typeof vi.fn>
 let notify: Parameters<ForegroundWallet['notifyIncomingFunds']>[0] | undefined
@@ -69,11 +71,9 @@ beforeEach(() => {
     },
   )
   walletRepository = new InMemoryWalletRepository()
-  clearStorage = vi.fn(async () => {})
-  mocks.repositories.mockImplementation(async () => ({
+  mocks.open.mockImplementation(async () => ({
     walletRepository,
     contractRepository: new InMemoryContractRepository(),
-    clear: clearStorage,
   }))
   getInfo = vi.spyOn(RestOperatorProvider.prototype, 'getInfo').mockResolvedValue(operatorInfo)
   notify = undefined
@@ -88,7 +88,8 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  mocks.repositories.mockReset()
+  mocks.open.mockReset()
+  mocks.wipe.mockClear()
   mocks.consoleError.mockReset()
 })
 
@@ -109,9 +110,10 @@ describe('opening and closing', () => {
         ? MnemonicIdentity.fromMnemonic(mnemonic, { isMainnet: false })
         : SingleKey.fromPrivateKey(new Uint8Array(32).fill(7))
     const wallet = await open({ walletMode, identity })
-    expect(mocks.repositories).toHaveBeenCalledWith(
-      expect.objectContaining({ network: 'mutinynet', publicKey: expect.stringMatching(/^0[23][0-9a-f]{64}$/) }),
-    )
+    expect(mocks.open).toHaveBeenCalledWith({
+      network: 'mutinynet',
+      publicKey: expect.stringMatching(/^0[23][0-9a-f]{64}$/),
+    })
     expect(await wallet.getAddress()).toMatch(/^tark1/)
     if (walletMode === 'hd') expect(await wallet.getCurrentSigningDescriptor()).toMatch(/\/0\/0\)$/)
     else expect(await wallet.getCurrentSigningDescriptor()).toBeUndefined()
@@ -127,10 +129,10 @@ describe('opening and closing', () => {
     expect(await wallet.getStatus()).toMatchObject({ walletInitialized: false })
     expect(dispose).toHaveBeenCalledTimes(1)
     expect(wipe).not.toHaveBeenCalled()
-    expect(clearStorage).not.toHaveBeenCalled()
+    expect(mocks.wipe).not.toHaveBeenCalled()
     await expect(wallet.reload()).rejects.toThrow('locked')
     await wallet.clearStorage()
-    expect(clearStorage).toHaveBeenCalledTimes(1)
+    expect(mocks.wipe.mock.calls).toEqual(mocks.open.mock.calls)
   })
 
   it('closes again when the operator serves another network', async () => {

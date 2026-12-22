@@ -1,4 +1,5 @@
 import { hex } from '@scure/base'
+import { isNativeHost } from './nativeBridge'
 
 function generateRandomArray(length: number): Uint8Array {
   const array = new Uint8Array(length)
@@ -17,8 +18,9 @@ function arrayToBase64(data: Uint8Array | ArrayBuffer): string {
     .replaceAll('/', '_')
 }
 
+/** Never in the native app: its page address is not one a passkey can belong to on every system. */
 export function isBiometricsSupported(): boolean {
-  return 'credentials' in navigator
+  return !isNativeHost() && 'credentials' in navigator
 }
 
 // Function to register a new user

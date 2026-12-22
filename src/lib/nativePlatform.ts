@@ -1,4 +1,4 @@
-import { isNativeHost } from './nativeBridge'
+import { invokeHost, isNativeHost } from './nativeBridge'
 import { parseAppIntent, protocolIntentSearch, toAppIntentState, type AppIntentState } from './appIntent'
 
 type Listener = { unregister(): Promise<void> }
@@ -9,7 +9,6 @@ type HostWindow = Window & {
       listen(event: string, callback: (event: { payload: unknown }) => void): Promise<() => void>
     }
     core?: {
-      invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>
       addPluginListener(plugin: string, event: string, callback: (value: any) => void): Promise<Listener>
     }
   }
@@ -22,11 +21,8 @@ export const isNativeIOS = (): boolean => isNativeHost() && (window as HostWindo
 
 export const isNativeMobile = (): boolean => isNativeAndroid() || isNativeIOS()
 
-export async function invokeWalletHost<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  const core = (window as HostWindow).__TAURI__?.core
-  if (!isNativeHost() || !core?.invoke) throw new Error('Native wallet services are unavailable')
-  return core.invoke<T>(`plugin:wallet|${command}`, args)
-}
+export const invokeWalletHost = <T>(command: string, args?: Record<string, unknown>): Promise<T> =>
+  invokeHost<T>(`plugin:wallet|${command}`, args)
 
 export async function listenWalletHost(event: string, callback: (value: any) => void): Promise<() => void> {
   const host = (window as HostWindow).__TAURI__

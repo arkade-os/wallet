@@ -41,21 +41,17 @@ export class ForegroundWallet extends Wallet {
   private subscriptions: (() => void)[] = []
 
   static async open({ network, operatorUrl, executorUrl, ...config }: OpenOptions): Promise<ForegroundWallet> {
-    const { createNativeRepositories } = await import('./nativeRepositories')
-    const { clear, ...storage } = await createNativeRepositories({
-      network,
-      publicKey: hex.encode(await config.identity.compressedPublicKey()),
-      legacyDatabase: 'arkade-service-worker',
-    })
+    const { clearNativeRepositories, openNativeRepositories } = await import('./nativeRepositories')
+    const database = { network, publicKey: hex.encode(await config.identity.compressedPublicKey()) }
     const wallet = await ForegroundWallet.create({
       ...config,
-      storage,
+      storage: await openNativeRepositories(database),
       operatorProvider: new RestOperatorProvider(operatorUrl),
       indexerProvider: new RestIndexerProvider(operatorUrl),
       executorProvider: executorUrl ? new RestExecutorProvider(executorUrl) : undefined,
       lazyInitialization: true,
     })
-    wallet.clearStorage = clear
+    wallet.clearStorage = () => clearNativeRepositories(database)
     try {
       if (wallet.network.name !== network) throw new Error('Operator network differs from the wallet network')
       await wallet.getVtxoManager()

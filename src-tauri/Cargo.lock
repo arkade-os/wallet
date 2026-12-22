@@ -4363,8 +4363,8 @@ dependencies = [
 name = "tauri-plugin-wallet-sql"
 version = "0.1.0"
 dependencies = [
- "parking_lot",
  "rusqlite",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-plugin",

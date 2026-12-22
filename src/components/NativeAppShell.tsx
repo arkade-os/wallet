@@ -16,6 +16,7 @@ import { NavigationContext, Pages } from '../providers/navigation'
 import { FlowContext } from '../providers/flow'
 import { WalletContext } from '../providers/wallet'
 import { ConfigContext } from '../providers/config'
+import { useTranslation } from '../providers/language'
 import Button from './Button'
 
 const ROOT_SCREENS = new Set([Pages.Wallet, Pages.Init, Pages.Unlock, Pages.Loading, Pages.Unavailable])
@@ -25,6 +26,7 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
   const { appIntent, setAppIntent } = useContext(FlowContext)
   const { reloadWallet, wallet, authState, dataReady } = useContext(WalletContext)
   const { config, configLoaded } = useContext(ConfigContext)
+  const { t } = useTranslation()
   const [incoming, setIncoming] = useState<AppIntentState>()
   const [dismissed, setDismissed] = useState(false)
   const [resumeCount, setResumeCount] = useState(0)
@@ -104,15 +106,15 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
       {incoming && (!dismissed || canOpenRequest) ? (
         <div role='status' className='native-incoming-link flex-wrap'>
           <div className='w-full min-w-0'>
-            <p>A new wallet request is waiting.</p>
-            {!canOpenRequest ? <p className='text-xs'>Finish the current task or return to your wallet.</p> : null}
+            <p>{t('native.requestWaiting')}</p>
+            {!canOpenRequest ? <p className='text-xs'>{t('native.requestBusy')}</p> : null}
           </div>
           {!canOpenRequest ? (
-            <Button className='flex-1' secondary label='Dismiss' onClick={() => setDismissed(true)} />
+            <Button className='flex-1' secondary label={t('common.dismiss')} onClick={() => setDismissed(true)} />
           ) : null}
           <Button
             className='flex-1'
-            label='Open request'
+            label={t('native.openRequest')}
             disabled={!canOpenRequest}
             onClick={() => {
               if (!current.current.canOpenRequest || current.current.appIntent) return

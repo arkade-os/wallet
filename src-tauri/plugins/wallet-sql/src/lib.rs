@@ -1,281 +1,187 @@
-use parking_lot::ReentrantMutex;
 use rusqlite::{
     hooks::{AuthAction, AuthContext, Authorization},
     params_from_iter,
     types::{Value as SqlValue, ValueRef},
-    Connection, OpenFlags,
+    Connection, OpenFlags, Statement,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
-use tauri::{plugin::TauriPlugin, AppHandle, Manager, Runtime, WebviewWindow};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::{plugin::TauriPlugin, AppHandle, Manager, Runtime};
+
+const UNAVAILABLE: &str = "Wallet storage unavailable";
+// The page shows its own text for these two. Everything else ends up in its log.
+const INVALID_BACKUP: &str = "INVALID_BACKUP";
+const NOT_EMPTY: &str = "NOT_EMPTY";
 
 struct Databases {
     directory: PathBuf,
-    connections: std::sync::Mutex<HashMap<String, Arc<ReentrantMutex<Connection>>>>,
+    connections: Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
 }
 
-const TABLES: &[&str] = &[
-    "ark_vtxos",
-    "ark_utxos",
-    "ark_transactions",
-    "ark_wallet_state",
-    "ark_contracts",
-    "ark_intents",
-    "ark_virtual_txs",
-    "ark_vtxo_branches",
-    "native_storage_migrations",
-];
-
-fn table_columns(connection: &Connection, table: &str) -> Result<Vec<String>, String> {
-    let rows = execute(
-        connection,
-        &format!("PRAGMA table_info({table})"),
-        vec![],
-        true,
-    )?;
-    if rows.is_empty() {
-        return Err("Wallet storage schema is not initialized".into());
-    }
-    rows.into_iter()
-        .map(|row| {
-            row.get("name")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or_else(|| "Invalid wallet storage schema".into())
-        })
-        .collect()
+/// `sql` keeps the schema that the rows were written with. To the SDK a restored store looks like
+/// one left by an app update, so its own migrations bring an older backup up to date.
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Table {
+    sql: String,
+    columns: Vec<String>,
+    rows: Vec<Vec<Value>>,
 }
 
-fn capture(connection: &Connection, namespace: &str) -> Result<Value, String> {
-    let mut tables = Map::new();
-    for table in TABLES {
-        let columns = table_columns(connection, table)?;
-        let records = execute(connection, &format!("SELECT * FROM {table}"), vec![], true)?;
-        let mut rows = records
-            .into_iter()
-            .map(|record| {
-                Value::Array(
-                    columns
-                        .iter()
-                        .map(|column| record[column].clone())
-                        .collect(),
-                )
-            })
-            .collect::<Vec<_>>();
-        rows.sort_by_key(Value::to_string);
-        tables.insert(
-            (*table).into(),
-            serde_json::json!({"columns": columns, "rows": rows}),
-        );
-    }
-    let snapshot = serde_json::json!({"version": 1, "namespace": namespace, "tables": tables});
-    validate_capture(connection, namespace, &snapshot)?;
-    Ok(snapshot)
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    version: u32,
+    namespace: String,
+    tables: BTreeMap<String, Table>,
 }
 
-fn validate_capture(
-    connection: &Connection,
-    namespace: &str,
-    snapshot: &Value,
-) -> Result<(), String> {
-    if snapshot.get("version").and_then(Value::as_u64) != Some(1)
-        || snapshot.get("namespace").and_then(Value::as_str) != Some(namespace)
-        || snapshot.as_object().map_or(true, |root| root.len() != 3)
-        || serde_json::to_vec(snapshot)
-            .map_err(|_| "Invalid wallet state backup")?
-            .len()
-            > 64 * 1024 * 1024
-    {
-        return Err("Invalid or incompatible wallet state backup".into());
-    }
-    let tables = snapshot
-        .get("tables")
-        .and_then(Value::as_object)
-        .ok_or("Invalid wallet state tables")?;
-    if tables.len() != TABLES.len() || tables.keys().any(|name| !TABLES.contains(&name.as_str())) {
-        return Err("Unsupported wallet state tables".into());
-    }
-    for name in TABLES {
-        let table = tables
-            .get(*name)
-            .and_then(Value::as_object)
-            .ok_or("Missing wallet state table")?;
-        let columns = table_columns(connection, name)?;
-        if table.len() != 2 || table.get("columns") != Some(&serde_json::json!(columns)) {
-            return Err("Wallet state columns do not match this app version".into());
+impl Snapshot {
+    fn sorted(mut self) -> Self {
+        for table in self.tables.values_mut() {
+            table
+                .rows
+                .sort_by_cached_key(|row| Value::from(row.clone()).to_string());
         }
-        let rows = table
-            .get("rows")
-            .and_then(Value::as_array)
-            .ok_or("Invalid wallet state rows")?;
-        if rows.len() > 100_000 {
-            return Err("Wallet state table exceeded its row limit".into());
-        }
-        for row in rows {
-            let values = row.as_array().ok_or("Invalid wallet state row")?;
-            if values.len() != columns.len() {
-                return Err("Wallet state row does not match its schema".into());
-            }
-            if values.iter().any(Value::is_boolean) {
-                return Err("SQLite backup booleans must use their numeric encoding".into());
-            }
-            parameters(values.clone())?;
-            for (column, value) in columns.iter().zip(values) {
-                if column.ends_with("_json") && !value.is_null() {
-                    serde_json::from_str::<Value>(
-                        value.as_str().ok_or("Invalid wallet state JSON field")?,
-                    )
-                    .map_err(|_| "Invalid wallet state JSON field")?;
-                }
-            }
-        }
+        self
     }
-    let receipts = tables["native_storage_migrations"]["rows"]
-        .as_array()
-        .unwrap();
-    if receipts.is_empty() {
-        return Err("Wallet state is missing its storage migration receipt".into());
+
+    fn is_empty(&self) -> bool {
+        self.tables.values().all(|table| table.rows.is_empty())
     }
-    for row in receipts {
-        let source = row[0].as_str().ok_or("Invalid wallet state receipt")?;
-        if source != namespace && source != "arkade-service-worker" {
-            return Err("Invalid wallet state receipt source".into());
-        }
-        let receipt: Value =
-            serde_json::from_str(row[1].as_str().ok_or("Invalid wallet state receipt")?)
-                .map_err(|_| "Invalid wallet state receipt")?;
-        if receipt["version"] != 1
-            || receipt["addresses"].as_u64().is_none()
-            || receipt["digest"].as_str().map_or(true, |digest| {
-                digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-        {
-            return Err("Invalid wallet state receipt".into());
-        }
-    }
-    Ok(())
 }
 
-fn snapshot_connection(connection: &Connection, namespace: &str) -> Result<Value, String> {
-    if !connection.is_autocommit() {
-        return Err("Wait for the active wallet operation before backing up".into());
+fn failed(what: &'static str) -> impl Fn(rusqlite::Error) -> String {
+    move |error| {
+        let code = error.sqlite_extended_error_code().unwrap_or_default();
+        format!("{what} (SQLite {code})")
     }
+}
+
+fn quoted(identifier: &str) -> String {
+    format!("\"{}\"", identifier.replace('"', "\"\""))
+}
+
+fn table_names(connection: &Connection) -> Result<Vec<String>, String> {
     connection
-        .execute_batch("BEGIN DEFERRED")
-        .map_err(|_| "Unable to start wallet state snapshot")?;
-    let result = capture(connection, namespace);
-    let finish = connection.execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" });
-    finish.map_err(|_| "Unable to finish wallet state snapshot")?;
-    result
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        .and_then(|mut statement| statement.query_map([], |row| row.get(0))?.collect())
+        .map_err(failed("Unable to inspect wallet storage"))
 }
 
-fn insert_snapshot(connection: &Connection, snapshot: &Value) -> Result<(), String> {
-    for table in TABLES {
-        execute(connection, &format!("DELETE FROM {table}"), vec![], false)?;
-        let columns = table_columns(connection, table)?;
-        let placeholders = columns.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let query = format!(
-            "INSERT INTO {table} ({}) VALUES ({placeholders})",
-            columns.join(",")
-        );
-        for row in snapshot["tables"][*table]["rows"].as_array().unwrap() {
-            execute(connection, &query, row.as_array().unwrap().clone(), false)?;
-        }
-    }
-    Ok(())
-}
-
-fn normalized_snapshot(snapshot: &Value) -> Value {
-    let mut normalized = snapshot.clone();
-    for table in TABLES {
-        normalized["tables"][*table]["rows"]
-            .as_array_mut()
-            .unwrap()
-            .sort_by_key(Value::to_string);
-    }
-    normalized
-}
-
-fn validate_import(
-    connection: &Connection,
-    namespace: &str,
-    snapshot: &Value,
-) -> Result<(), String> {
-    validate_capture(connection, namespace, snapshot)?;
-    let mut preview =
-        Connection::open_in_memory().map_err(|_| "Unable to validate wallet state")?;
-    configure(&mut preview)?;
-    for table in TABLES {
-        let schema: String = connection
+fn capture(connection: &Connection, namespace: &str) -> Result<Snapshot, String> {
+    let mut tables = BTreeMap::new();
+    for name in table_names(connection)? {
+        let sql = connection
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
-                [table],
+                [&name],
                 |row| row.get(0),
             )
-            .map_err(|_| "Unable to validate wallet state schema")?;
-        preview
-            .execute_batch(&schema)
-            .map_err(|_| "Unable to validate wallet state schema")?;
+            .map_err(failed("Unable to inspect wallet storage"))?;
+        let (columns, rows) = read(
+            connection,
+            &format!("SELECT * FROM {}", quoted(&name)),
+            vec![],
+        )?;
+        tables.insert(name, Table { sql, columns, rows });
     }
-    insert_snapshot(&preview, snapshot)?;
-    if capture(&preview, namespace)? != normalized_snapshot(snapshot) {
-        return Err("Wallet state values do not match their SQLite types".into());
+    let snapshot = Snapshot {
+        version: 1,
+        namespace: namespace.into(),
+        tables,
+    };
+    Ok(snapshot.sorted())
+}
+
+fn load(connection: &Connection, snapshot: &Snapshot) -> Result<(), String> {
+    for name in table_names(connection)? {
+        write(connection, &format!("DROP TABLE {}", quoted(&name)), vec![])?;
+    }
+    for (name, table) in &snapshot.tables {
+        write(connection, &table.sql, vec![])?;
+        let columns: Vec<_> = table.columns.iter().map(|column| quoted(column)).collect();
+        let insert = format!(
+            "INSERT INTO {} ({}) VALUES ({})",
+            quoted(name),
+            columns.join(","),
+            vec!["?"; columns.len()].join(",")
+        );
+        for row in &table.rows {
+            write(connection, &insert, row.clone())?;
+        }
     }
     Ok(())
 }
 
-fn require_restore_destination(
+/// Loads the backup into memory first, so that SQLite itself checks its tables, types and keys.
+fn validate_import(namespace: &str, snapshot: &Snapshot) -> Result<(), String> {
+    let plain = |table: &Table| table.sql.starts_with("CREATE TABLE ");
+    if snapshot.version != 1
+        || snapshot.namespace != namespace
+        || snapshot.tables.is_empty()
+        || !snapshot.tables.values().all(plain)
+    {
+        return Err(INVALID_BACKUP.into());
+    }
+    let mut preview =
+        Connection::open_in_memory().map_err(failed("Unable to validate wallet state"))?;
+    configure(&mut preview)?;
+    load(&preview, snapshot).map_err(|error| format!("{INVALID_BACKUP}: {error}"))?;
+    if capture(&preview, namespace)? != *snapshot {
+        return Err(INVALID_BACKUP.into());
+    }
+    Ok(())
+}
+
+/// Returns whether an interrupted attempt already restored this same backup.
+fn already_restored(
     connection: &Connection,
     namespace: &str,
-    snapshot: &Value,
+    snapshot: &Snapshot,
 ) -> Result<bool, String> {
     let current = capture(connection, namespace)?;
-    let has_data = TABLES
-        .iter()
-        .filter(|name| **name != "native_storage_migrations")
-        .any(|name| {
-            !current["tables"][*name]["rows"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        });
-    if has_data && current != normalized_snapshot(snapshot) {
-        return Err("Restore requires an empty wallet profile".into());
+    if current.is_empty() {
+        return Ok(false);
     }
-    Ok(has_data)
+    if current != *snapshot {
+        return Err(NOT_EMPTY.into());
+    }
+    Ok(true)
 }
 
 fn restore_connection(
     connection: &Connection,
     namespace: &str,
-    snapshot: &Value,
+    snapshot: &Snapshot,
 ) -> Result<(), String> {
     if !connection.is_autocommit() {
         return Err("Wait for the active wallet operation before restoring".into());
     }
+    validate_import(namespace, snapshot)?;
     connection
         .execute_batch("BEGIN IMMEDIATE")
-        .map_err(|_| "Unable to start wallet state restore")?;
-    let result = (|| {
-        validate_import(connection, namespace, snapshot)?;
-        if require_restore_destination(connection, namespace, snapshot)? {
-            return Ok(());
-        }
-        insert_snapshot(connection, snapshot)
-    })();
-    match result {
-        Ok(()) => match connection.execute_batch("COMMIT") {
-            Ok(()) => Ok(()),
-            Err(_) => {
-                let _ = connection.execute_batch("ROLLBACK");
-                Err("Unable to commit wallet state restore".into())
-            }
-        },
-        Err(error) => {
-            let _ = connection.execute_batch("ROLLBACK");
-            Err(error)
-        }
+        .map_err(failed("Unable to start wallet state restore"))?;
+    let result = already_restored(connection, namespace, snapshot)
+        .and_then(|done| match done {
+            true => Ok(()),
+            false => load(connection, snapshot),
+        })
+        .and_then(|()| {
+            connection
+                .execute_batch("COMMIT")
+                .map_err(failed("Unable to commit wallet state restore"))
+        });
+    if result.is_err() {
+        let _ = connection.execute_batch("ROLLBACK");
     }
+    result
 }
 
 fn valid_namespace(namespace: &str) -> bool {
@@ -295,19 +201,8 @@ fn valid_namespace(namespace: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-fn require_window<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
-    let url = window.url().map_err(|_| "Invalid wallet window")?;
-    let local = url.port().is_none()
-        && ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-            || (matches!(url.scheme(), "http" | "https")
-                && url.host_str() == Some("tauri.localhost")));
-    if window.label() != "main" || !local || !url.username().is_empty() || url.password().is_some()
-    {
-        return Err("Storage access is restricted to the bundled wallet".into());
-    }
-    Ok(())
-}
-
+// The SDK repositories create, extend and rebuild their own tables on start, so the page needs DDL.
+// The limit is one database file per wallet: no ATTACH, no PRAGMA except table_info, no extensions.
 fn authorize(context: AuthContext<'_>) -> Authorization {
     match context.action {
         AuthAction::Attach { .. } | AuthAction::Detach { .. } | AuthAction::Unknown { .. } => {
@@ -326,98 +221,81 @@ fn authorize(context: AuthContext<'_>) -> Authorization {
 }
 
 fn configure(connection: &mut Connection) -> Result<(), String> {
+    const FAILED: &str = "Unable to configure wallet storage";
     connection
         .busy_timeout(Duration::from_secs(5))
-        .map_err(|_| "Unable to configure wallet storage")?;
+        .map_err(failed(FAILED))?;
+    // secure_delete overwrites rows when the user resets the wallet.
     connection
-        .execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")
-        .map_err(|_| "Unable to configure wallet storage")?;
+        .execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;")
+        .map_err(failed(FAILED))?;
     connection
         .authorizer(Some(authorize))
-        .map_err(|_| "Unable to restrict wallet storage")?;
-    Ok(())
+        .map_err(failed(FAILED))
+}
+
+fn create_private_directory(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
 }
 
 impl Databases {
-    fn require_no_other_wallet_unlocked(&self, namespace: &str) -> Result<(), String> {
+    fn require_no_other_wallet(&self, namespace: &str) -> Result<(), String> {
+        const FAILED: &str = "Unable to inspect existing wallet profiles";
         let entries = match std::fs::read_dir(&self.directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err("Unable to inspect existing wallet profiles".into()),
+            Err(_) => return Err(FAILED.into()),
         };
         for entry in entries {
-            let path = entry
-                .map_err(|_| "Unable to inspect existing wallet profiles")?
-                .path();
+            let path = entry.map_err(|_| FAILED)?.path();
             if path.extension().and_then(|extension| extension.to_str()) != Some("sqlite") {
                 continue;
             }
             let name = path
                 .file_stem()
                 .and_then(|name| name.to_str())
-                .ok_or("Invalid wallet storage file")?;
+                .ok_or(FAILED)?;
             if name == namespace {
                 continue;
             }
             if !valid_namespace(name) {
-                return Err("An unknown wallet profile must be recovered before restoring".into());
+                return Err(NOT_EMPTY.into());
             }
             let other = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|_| "Unable to inspect existing wallet profile")?;
-            for table in TABLES
-                .iter()
-                .filter(|table| **table != "native_storage_migrations")
-            {
-                let exists: bool = other
+                .map_err(failed(FAILED))?;
+            for table in table_names(&other)? {
+                let populated: bool = other
                     .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
-                        [table],
+                        &format!("SELECT EXISTS(SELECT 1 FROM {})", quoted(&table)),
+                        [],
                         |row| row.get(0),
                     )
-                    .map_err(|_| "Unable to inspect existing wallet profile")?;
-                if exists {
-                    let populated: bool = other
-                        .query_row(
-                            &format!("SELECT EXISTS(SELECT 1 FROM {table})"),
-                            [],
-                            |row| row.get(0),
-                        )
-                        .map_err(|_| "Unable to inspect existing wallet profile")?;
-                    if populated {
-                        return Err("Another wallet profile contains data; recover or reset it before restoring".into());
-                    }
+                    .map_err(failed(FAILED))?;
+                if populated {
+                    return Err(NOT_EMPTY.into());
                 }
             }
         }
         Ok(())
     }
 
-    fn restore_connection(
-        &self,
-        connection: &Connection,
-        namespace: &str,
-        snapshot: &Value,
-    ) -> Result<(), String> {
-        self.require_no_other_wallet_unlocked(namespace)?;
-        restore_connection(connection, namespace, snapshot)
-    }
-
-    fn connection(&self, namespace: &str) -> Result<Arc<ReentrantMutex<Connection>>, String> {
+    fn connection(&self, namespace: &str) -> Result<Arc<Mutex<Connection>>, String> {
         if !valid_namespace(namespace) {
             return Err("Invalid wallet storage namespace".into());
         }
-        let mut connections = self
-            .connections
-            .lock()
-            .map_err(|_| "Wallet storage unavailable")?;
+        let mut connections = self.connections.lock().map_err(|_| UNAVAILABLE)?;
         if let Some(connection) = connections.get(namespace) {
             return Ok(Arc::clone(connection));
         }
-        std::fs::create_dir_all(&self.directory).map_err(|_| "Unable to create wallet storage")?;
+        create_private_directory(&self.directory).map_err(|_| "Unable to create wallet storage")?;
         let mut connection = Connection::open(self.directory.join(format!("{namespace}.sqlite")))
-            .map_err(|_| "Unable to open wallet storage")?;
+            .map_err(failed("Unable to open wallet storage"))?;
         configure(&mut connection)?;
-        let connection = Arc::new(ReentrantMutex::new(connection));
+        let connection = Arc::new(Mutex::new(connection));
         connections.insert(namespace.to_owned(), Arc::clone(&connection));
         Ok(connection)
     }
@@ -454,164 +332,148 @@ fn parameters(values: Vec<Value>) -> Result<Vec<SqlValue>, String> {
         .collect()
 }
 
-fn execute(
-    connection: &Connection,
-    sql: &str,
-    values: Vec<Value>,
-    select: bool,
-) -> Result<Vec<Value>, String> {
+fn prepare<'a>(connection: &'a Connection, sql: &str) -> Result<Statement<'a>, String> {
     if sql.is_empty() || sql.len() > 2_000_000 {
         return Err("Invalid storage statement".into());
     }
-    let values = parameters(values)?;
-    let mut statement = connection
+    connection
         .prepare(sql)
-        .map_err(|_| "Unable to prepare wallet storage operation")?;
-    if !select {
-        statement
-            .execute(params_from_iter(values))
-            .map_err(|_| "Wallet storage operation failed")?;
-        return Ok(Vec::new());
-    }
+        .map_err(failed("Unable to prepare wallet storage operation"))
+}
+
+fn write(connection: &Connection, sql: &str, values: Vec<Value>) -> Result<(), String> {
+    prepare(connection, sql)?
+        .execute(params_from_iter(parameters(values)?))
+        .map(|_| ())
+        .map_err(failed("Wallet storage operation failed"))
+}
+
+fn read(
+    connection: &Connection,
+    sql: &str,
+    values: Vec<Value>,
+) -> Result<(Vec<String>, Vec<Vec<Value>>), String> {
+    const FAILED: &str = "Wallet storage read failed";
+    let mut statement = prepare(connection, sql)?;
     if !statement.readonly() {
         return Err("Storage reads must be read-only".into());
     }
-    let names = statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+    let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let mut cursor = statement
-        .query(params_from_iter(values))
-        .map_err(|_| "Wallet storage read failed")?;
+        .query(params_from_iter(parameters(values)?))
+        .map_err(failed(FAILED))?;
     let mut rows = Vec::new();
-    while let Some(row) = cursor.next().map_err(|_| "Wallet storage read failed")? {
-        let mut object = Map::new();
-        for (index, name) in names.iter().enumerate() {
-            let value = match row.get_ref(index).map_err(|_| "Invalid storage value")? {
-                ValueRef::Null => Value::Null,
-                ValueRef::Integer(value) => {
-                    if value.unsigned_abs() > 9_007_199_254_740_991 {
-                        return Err("Unsafe stored integer".into());
-                    }
-                    Value::from(value)
-                }
-                ValueRef::Real(value) => Value::from(value),
-                ValueRef::Text(value) => Value::String(
-                    std::str::from_utf8(value)
-                        .map_err(|_| "Invalid storage text")?
-                        .to_owned(),
-                ),
-                ValueRef::Blob(_) => {
-                    return Err("Binary storage values must use the SDK encoding".into())
-                }
-            };
-            object.insert(name.clone(), value);
-        }
-        rows.push(Value::Object(object));
-        if rows.len() > 100_000 {
+    while let Some(row) = cursor.next().map_err(failed(FAILED))? {
+        if rows.len() == 100_000 {
             return Err("Storage result exceeded the page limit".into());
         }
+        let values = (0..columns.len())
+            .map(|index| match row.get_ref(index).map_err(failed(FAILED))? {
+                ValueRef::Null => Ok(Value::Null),
+                ValueRef::Integer(value) if value.unsigned_abs() > 9_007_199_254_740_991 => {
+                    Err("Unsafe stored integer".into())
+                }
+                ValueRef::Integer(value) => Ok(Value::from(value)),
+                ValueRef::Real(value) => Ok(Value::from(value)),
+                ValueRef::Text(value) => std::str::from_utf8(value)
+                    .map(Value::from)
+                    .map_err(|_| "Invalid storage text".into()),
+                ValueRef::Blob(_) => Err("Binary storage values must use the SDK encoding".into()),
+            })
+            .collect::<Result<_, String>>()?;
+        rows.push(values);
     }
-    Ok(rows)
+    Ok((columns, rows))
 }
 
-async fn request<R: Runtime>(
+async fn with_connection<R: Runtime, T: Send + 'static>(
     app: AppHandle<R>,
     namespace: String,
-    sql: String,
-    values: Vec<Value>,
-    select: bool,
-) -> Result<Vec<Value>, String> {
-    let connection = app.state::<Databases>().connection(&namespace)?;
+    work: impl FnOnce(&Databases, &Connection, &str) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let connection = connection.lock();
-        execute(&connection, &sql, values, select)
+        let databases = app.state::<Databases>();
+        let connection = databases.connection(&namespace)?;
+        let connection = connection.lock().map_err(|_| UNAVAILABLE)?;
+        work(&databases, &connection, &namespace)
     })
     .await
-    .map_err(|_| "Wallet storage operation interrupted".to_string())?
+    .map_err(|_| "Wallet storage operation interrupted".to_owned())?
+}
+
+fn parse(snapshot: &str) -> Result<Snapshot, String> {
+    serde_json::from_str::<Snapshot>(snapshot)
+        .map(Snapshot::sorted)
+        .map_err(|_| INVALID_BACKUP.into())
 }
 
 #[tauri::command]
 async fn run<R: Runtime>(
     app: AppHandle<R>,
-    window: WebviewWindow<R>,
     namespace: String,
     sql: String,
     values: Vec<Value>,
 ) -> Result<(), String> {
-    require_window(&window)?;
-    request(app, namespace, sql, values, false).await?;
-    Ok(())
+    with_connection(app, namespace, move |_, connection, _| {
+        write(connection, &sql, values)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn all<R: Runtime>(
     app: AppHandle<R>,
-    window: WebviewWindow<R>,
     namespace: String,
     sql: String,
     values: Vec<Value>,
-) -> Result<Vec<Value>, String> {
-    require_window(&window)?;
-    request(app, namespace, sql, values, true).await
-}
-
-#[tauri::command]
-async fn snapshot<R: Runtime>(
-    app: AppHandle<R>,
-    window: WebviewWindow<R>,
-    namespace: String,
-) -> Result<Value, String> {
-    require_window(&window)?;
-    let connection = app.state::<Databases>().connection(&namespace)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let connection = connection.lock();
-        snapshot_connection(&connection, &namespace)
+) -> Result<Vec<Map<String, Value>>, String> {
+    with_connection(app, namespace, move |_, connection, _| {
+        let (columns, rows) = read(connection, &sql, values)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| columns.iter().cloned().zip(row).collect())
+            .collect())
     })
     .await
-    .map_err(|_| "Wallet backup interrupted".to_string())?
+}
+
+/// The page calls this inside its own transaction, behind the writes that the SDK has queued.
+/// It keeps the text as it is, so no value passes through JavaScript's number type.
+#[tauri::command]
+async fn snapshot<R: Runtime>(app: AppHandle<R>, namespace: String) -> Result<String, String> {
+    with_connection(app, namespace, |_, connection, namespace| {
+        serde_json::to_string(&capture(connection, namespace)?)
+            .map_err(|_| "Unable to encode wallet state".into())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn validate_snapshot<R: Runtime>(
     app: AppHandle<R>,
-    window: WebviewWindow<R>,
     namespace: String,
-    snapshot: Value,
+    snapshot: String,
 ) -> Result<(), String> {
-    require_window(&window)?;
-    let connection = app.state::<Databases>().connection(&namespace)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let connection = connection.lock();
-        if !connection.is_autocommit() {
-            return Err("Wait for the active wallet operation before restoring".into());
-        }
-        app.state::<Databases>()
-            .require_no_other_wallet_unlocked(&namespace)?;
-        validate_import(&connection, &namespace, &snapshot)?;
-        require_restore_destination(&connection, &namespace, &snapshot).map(|_| ())
+    with_connection(app, namespace, move |databases, connection, namespace| {
+        let snapshot = parse(&snapshot)?;
+        databases.require_no_other_wallet(namespace)?;
+        validate_import(namespace, &snapshot)?;
+        already_restored(connection, namespace, &snapshot).map(|_| ())
     })
     .await
-    .map_err(|_| "Wallet backup validation interrupted".to_string())?
 }
 
 #[tauri::command]
 async fn restore<R: Runtime>(
     app: AppHandle<R>,
-    window: WebviewWindow<R>,
     namespace: String,
-    snapshot: Value,
+    snapshot: String,
 ) -> Result<(), String> {
-    require_window(&window)?;
-    let connection = app.state::<Databases>().connection(&namespace)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let connection = connection.lock();
-        let databases = app.state::<Databases>();
-        databases.restore_connection(&connection, &namespace, &snapshot)
+    with_connection(app, namespace, move |databases, connection, namespace| {
+        databases.require_no_other_wallet(namespace)?;
+        restore_connection(connection, namespace, &parse(&snapshot)?)
     })
     .await
-    .map_err(|_| "Wallet restore interrupted".to_string())?
 }
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
@@ -626,7 +488,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .setup(|app, _| {
             app.manage(Databases {
                 directory: app.path().app_local_data_dir()?.join("wallets"),
-                connections: std::sync::Mutex::new(HashMap::new()),
+                connections: Mutex::new(HashMap::new()),
             });
             Ok(())
         })
@@ -638,171 +500,190 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn backup_database(namespace: &str) -> Connection {
+    fn namespace(network: &str) -> String {
+        format!("arkade-native-{network}-02{}", "ab".repeat(32))
+    }
+
+    fn database(schema: &str) -> Connection {
         let mut connection = Connection::open_in_memory().unwrap();
         configure(&mut connection).unwrap();
-        for table in TABLES
-            .iter()
-            .filter(|table| **table != "native_storage_migrations")
-        {
-            execute(
-                &connection,
-                &format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, payload TEXT)"),
-                vec![],
-                false,
-            )
-            .unwrap();
-        }
-        execute(
-            &connection,
-            "CREATE TABLE native_storage_migrations (source TEXT PRIMARY KEY, receipt TEXT)",
-            vec![],
-            false,
-        )
-        .unwrap();
-        execute(
-            &connection,
-            "INSERT INTO native_storage_migrations VALUES (?,?)",
-            vec![
-                json!(namespace),
-                json!(json!({"version":1,"digest":"ab".repeat(32),"addresses":0}).to_string()),
-            ],
-            false,
-        )
-        .unwrap();
+        connection.execute_batch(schema).unwrap();
         connection
     }
 
+    fn wallet_database() -> Connection {
+        database(
+            "CREATE TABLE ark_contracts (id TEXT PRIMARY KEY, payload TEXT);
+             CREATE TABLE ark_intents (id TEXT PRIMARY KEY, payload TEXT);
+             CREATE TABLE ark_utxos (id TEXT PRIMARY KEY, payload TEXT);",
+        )
+    }
+
+    fn count(connection: &Connection, table: &str) -> Value {
+        read(connection, &format!("SELECT COUNT(*) FROM {table}"), vec![])
+            .unwrap()
+            .1[0][0]
+            .clone()
+    }
+
+    fn reload(snapshot: &Snapshot) -> Snapshot {
+        parse(&serde_json::to_string(snapshot).unwrap()).unwrap()
+    }
+
+    struct Directory(PathBuf);
+    impl Directory {
+        fn new(name: &str) -> Self {
+            Self(std::env::temp_dir().join(format!("arkade-sql-{name}-{}", std::process::id())))
+        }
+        fn open(&self) -> Databases {
+            Databases {
+                directory: self.0.clone(),
+                connections: Mutex::new(HashMap::new()),
+            }
+        }
+    }
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
-    fn snapshot_restores_all_tables_and_allows_an_identical_retry() {
-        let namespace = format!("arkade-native-mutinynet-02{}", "ab".repeat(32));
-        let source = backup_database(&namespace);
-        execute(
-            &source,
-            "INSERT INTO ark_contracts VALUES (?,?)",
-            vec![json!("contract"), json!("indispensable claim preimage")],
-            false,
+    fn snapshot_restores_every_table_and_allows_an_identical_retry() {
+        let namespace = namespace("mutinynet");
+        let source = wallet_database();
+        source
+            .execute_batch(
+                "CREATE TABLE added_by_a_later_sdk (id INTEGER PRIMARY KEY, payload TEXT);
+                 INSERT INTO added_by_a_later_sdk VALUES (7, 'kept');
+                 INSERT INTO ark_contracts VALUES ('contract', 'claim preimage');
+                 INSERT INTO ark_intents VALUES ('b', 'proof'), ('a', NULL);",
+            )
+            .unwrap();
+        let snapshot = reload(&capture(&source, &namespace).unwrap());
+        let destination = wallet_database();
+        for _ in 0..2 {
+            restore_connection(&destination, &namespace, &snapshot).unwrap();
+            assert_eq!(capture(&destination, &namespace).unwrap(), snapshot);
+        }
+        write(
+            &destination,
+            "INSERT INTO ark_utxos VALUES ('new payment','value')",
+            vec![],
         )
         .unwrap();
-        execute(
-            &source,
-            "INSERT INTO ark_intents VALUES (?,?)",
-            vec![json!("pending"), json!("proof")],
-            false,
-        )
-        .unwrap();
-        let snapshot = snapshot_connection(&source, &namespace).unwrap();
-        let destination = backup_database(&namespace);
-        restore_connection(&destination, &namespace, &snapshot).unwrap();
         assert_eq!(
-            snapshot_connection(&destination, &namespace).unwrap(),
-            snapshot
+            restore_connection(&destination, &namespace, &snapshot),
+            Err(NOT_EMPTY.into())
+        );
+        assert_eq!(count(&destination, "ark_utxos"), json!(1));
+    }
+
+    #[test]
+    fn older_backup_returns_with_its_own_schema_for_the_sdk_to_upgrade() {
+        let namespace = namespace("mutinynet");
+        let source = wallet_database();
+        write(
+            &source,
+            "INSERT INTO ark_contracts VALUES ('contract','claim preimage')",
+            vec![],
+        )
+        .unwrap();
+        let snapshot = capture(&source, &namespace).unwrap();
+        let destination = database(
+            "CREATE TABLE ark_contracts (id TEXT PRIMARY KEY, scope TEXT NOT NULL, payload TEXT);
+             CREATE INDEX contract_scope ON ark_contracts (scope);",
         );
         restore_connection(&destination, &namespace, &snapshot).unwrap();
-        execute(
-            &destination,
-            "INSERT INTO ark_utxos VALUES (?,?)",
-            vec![json!("new payment"), json!("value")],
-            false,
-        )
-        .unwrap();
-        assert!(restore_connection(&destination, &namespace, &snapshot).is_err());
         assert_eq!(
-            execute(
-                &destination,
-                "SELECT COUNT(*) AS count FROM ark_utxos",
-                vec![],
-                true
+            read(&destination, "SELECT * FROM ark_contracts", vec![]).unwrap(),
+            (
+                vec!["id".into(), "payload".into()],
+                vec![vec![json!("contract"), json!("claim preimage")]]
             )
-            .unwrap(),
-            vec![json!({"count":1})]
         );
     }
 
     #[test]
     fn backup_validates_schema_namespace_and_values_before_any_import() {
-        let namespace = format!("arkade-native-mutinynet-02{}", "ab".repeat(32));
-        let connection = backup_database(&namespace);
-        let baseline = snapshot_connection(&connection, &namespace).unwrap();
-        for bad in [
-            {
-                let mut value = baseline.clone();
-                value["namespace"] = json!("another wallet");
-                value
-            },
-            {
-                let mut value = baseline.clone();
-                value["tables"]["ark_contracts"]["columns"][0] =
-                    json!("id);DROP TABLE ark_utxos;--");
-                value
-            },
-            {
-                let mut value = baseline.clone();
-                value["tables"]["ark_contracts"]["rows"] = json!([["key", {"not":"scalar"}]]);
-                value
-            },
-            {
-                let mut value = baseline.clone();
-                value["tables"]["arbitrary_sql"] = json!({"columns":[],"rows":[]});
-                value
-            },
-            {
-                let mut value = baseline.clone();
-                value["tables"]["ark_contracts"]["rows"] =
-                    json!([["duplicate", "one"], ["duplicate", "two"]]);
-                value
-            },
-            {
-                let mut value = baseline.clone();
-                value["tables"]["ark_contracts"]["rows"] = json!([[123, "wrong SQLite affinity"]]);
-                value
-            },
+        let namespace = namespace("mutinynet");
+        let connection = wallet_database();
+        let baseline = capture(&connection, &namespace).unwrap();
+        let rejected = |change: &dyn Fn(&mut Value)| {
+            let mut backup = serde_json::to_value(&baseline).unwrap();
+            change(&mut backup);
+            let result = parse(&backup.to_string())
+                .and_then(|backup| restore_connection(&connection, &namespace, &backup));
+            assert!(result.unwrap_err().starts_with(INVALID_BACKUP), "{backup}");
+            assert_eq!(capture(&connection, &namespace).unwrap(), baseline);
+            assert!(connection.is_autocommit());
+        };
+        rejected(&|backup| backup["namespace"] = json!("another wallet"));
+        rejected(&|backup| backup["version"] = json!(2));
+        rejected(&|backup| backup["tables"] = json!({}));
+        rejected(&|backup| backup["tables"]["ark_contracts"]["extra"] = json!(true));
+        for sql in [
+            "DROP TABLE ark_utxos",
+            "CREATE TABLE another (id TEXT PRIMARY KEY, payload TEXT)",
+            "CREATE TABLE ark_contracts AS SELECT 'id' AS id, 'payload' AS payload",
+            "CREATE TABLE ark_contracts (id TEXT, payload TEXT); DROP TABLE ark_utxos",
+            "CREATE VIRTUAL TABLE ark_contracts USING fts5(id, payload)",
         ] {
-            assert!(validate_import(&connection, &namespace, &bad).is_err());
-            assert!(restore_connection(&connection, &namespace, &bad).is_err());
-            assert_eq!(
-                snapshot_connection(&connection, &namespace).unwrap(),
-                baseline
-            );
+            rejected(&|backup| backup["tables"]["ark_contracts"]["sql"] = json!(sql));
+        }
+        rejected(&|backup| {
+            backup["tables"]["ark_contracts"]["columns"][0] = json!("id);DROP TABLE ark_utxos;--")
+        });
+        for rows in [
+            json!([["key", {"not":"scalar"}]]),
+            json!([["too short"]]),
+            json!([["duplicate", "one"], ["duplicate", "two"]]),
+            json!([[123, "wrong SQLite affinity"]]),
+        ] {
+            rejected(&|backup| backup["tables"]["ark_contracts"]["rows"] = rows.clone());
         }
     }
 
     #[test]
-    fn failed_backup_import_rolls_back_every_preceding_table() {
-        let namespace = format!("arkade-native-mutinynet-02{}", "ab".repeat(32));
-        let connection = backup_database(&namespace);
-        let baseline = snapshot_connection(&connection, &namespace).unwrap();
-        let mut bad = baseline.clone();
-        bad["tables"]["ark_vtxos"]["rows"] = json!([["first", "copied first"]]);
-        bad["tables"]["ark_contracts"]["rows"] =
-            json!([["reject", "failure after preceding tables"]]);
-        connection.execute_batch("CREATE TRIGGER fail_import BEFORE INSERT ON ark_contracts WHEN NEW.id='reject' BEGIN SELECT RAISE(ABORT,'injected failure'); END;").unwrap();
-        assert!(validate_import(&connection, &namespace, &bad).is_ok());
-        assert!(restore_connection(&connection, &namespace, &bad).is_err());
-        assert_eq!(
-            snapshot_connection(&connection, &namespace).unwrap(),
-            baseline
-        );
-        assert!(connection.is_autocommit());
+    fn failed_import_rolls_back_every_preceding_table() {
+        let namespace = namespace("mutinynet");
+        let source = wallet_database();
+        source
+            .execute_batch(
+                "INSERT INTO ark_contracts VALUES ('first', 'copied first');
+                 INSERT INTO ark_utxos VALUES ('last', 'rejected');",
+            )
+            .unwrap();
+        let snapshot = capture(&source, &namespace).unwrap();
+        let mut destination = wallet_database();
+        let baseline = capture(&destination, &namespace).unwrap();
+        destination
+            .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                AuthAction::Insert {
+                    table_name: "ark_utxos",
+                } => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))
+            .unwrap();
+        assert!(restore_connection(&destination, &namespace, &snapshot).is_err());
+        assert_eq!(capture(&destination, &namespace).unwrap(), baseline);
+        assert!(destination.is_autocommit());
     }
 
     #[test]
-    fn backup_cannot_capture_or_restore_an_inflight_transaction() {
-        let namespace = format!("arkade-native-mutinynet-02{}", "ab".repeat(32));
-        let connection = backup_database(&namespace);
-        let baseline = snapshot_connection(&connection, &namespace).unwrap();
-        execute(&connection, "BEGIN IMMEDIATE", vec![], false).unwrap();
-        assert!(snapshot_connection(&connection, &namespace).is_err());
-        assert!(restore_connection(&connection, &namespace, &baseline).is_err());
-        execute(&connection, "ROLLBACK", vec![], false).unwrap();
+    fn backup_is_taken_but_never_restored_inside_a_transaction() {
+        let namespace = namespace("mutinynet");
+        let connection = wallet_database();
+        write(&connection, "BEGIN IMMEDIATE", vec![]).unwrap();
+        let snapshot = capture(&connection, &namespace).unwrap();
+        assert!(restore_connection(&connection, &namespace, &snapshot).is_err());
+        write(&connection, "ROLLBACK", vec![]).unwrap();
+        restore_connection(&connection, &namespace, &snapshot).unwrap();
     }
 
     #[test]
     fn namespaces_cannot_escape_or_mix_networks() {
-        assert!(valid_namespace(&format!(
-            "arkade-native-mutinynet-02{}",
-            "ab".repeat(32)
-        )));
+        assert!(valid_namespace(&namespace("mutinynet")));
         for name in [
             "../wallet",
             "arkade-native-bitcoin-../../elsewhere",
@@ -815,190 +696,136 @@ mod tests {
 
     #[test]
     fn bound_values_and_rollback_use_one_connection() {
-        let mut connection = Connection::open_in_memory().unwrap();
-        configure(&mut connection).unwrap();
-        execute(
+        let connection = database("CREATE TABLE records (id TEXT PRIMARY KEY, payload TEXT);");
+        let insert = "INSERT INTO records VALUES (?, ?)";
+        write(&connection, "BEGIN IMMEDIATE", vec![]).unwrap();
+        write(
             &connection,
-            "CREATE TABLE records (id TEXT PRIMARY KEY, payload TEXT)",
-            vec![],
-            false,
-        )
-        .unwrap();
-        execute(&connection, "BEGIN IMMEDIATE", vec![], false).unwrap();
-        execute(
-            &connection,
-            "INSERT INTO records VALUES (?, ?)",
+            insert,
             vec![json!("id' OR 1=1--"), json!("private payload")],
-            false,
         )
         .unwrap();
+        assert_eq!(count(&connection, "records"), json!(1));
+        write(&connection, "ROLLBACK", vec![]).unwrap();
+        assert_eq!(count(&connection, "records"), json!(0));
+        write(&connection, insert, vec![json!("saved"), json!("value")]).unwrap();
         assert_eq!(
-            execute(
-                &connection,
-                "SELECT COUNT(*) AS count FROM records",
-                vec![],
-                true
-            )
-            .unwrap(),
-            vec![json!({"count": 1})]
-        );
-        execute(&connection, "ROLLBACK", vec![], false).unwrap();
-        assert_eq!(
-            execute(&connection, "SELECT * FROM records", vec![], true).unwrap(),
-            Vec::<Value>::new()
-        );
-        execute(&connection, "BEGIN IMMEDIATE", vec![], false).unwrap();
-        execute(
-            &connection,
-            "INSERT INTO records VALUES (?, ?)",
-            vec![json!("saved"), json!("value")],
-            false,
-        )
-        .unwrap();
-        execute(&connection, "COMMIT", vec![], false).unwrap();
-        assert_eq!(
-            execute(
+            read(
                 &connection,
                 "SELECT payload FROM records WHERE id = ?",
-                vec![json!("saved")],
-                true
+                vec![json!("saved")]
             )
             .unwrap(),
-            vec![json!({"payload": "value"})]
+            (vec!["payload".into()], vec![vec![json!("value")]])
         );
     }
 
     #[test]
     fn storage_cannot_attach_files_or_change_safety_pragmas() {
-        let mut connection = Connection::open_in_memory().unwrap();
-        configure(&mut connection).unwrap();
-        assert!(execute(
+        let connection = database("");
+        assert!(write(
             &connection,
             "ATTACH DATABASE ? AS outside",
-            vec![json!(":memory:")],
-            false
+            vec![json!(":memory:")]
         )
         .is_err());
-        assert!(execute(&connection, "PRAGMA synchronous=OFF", vec![], false).is_err());
-        assert!(execute(&connection, "PRAGMA table_info(missing)", vec![], true).is_ok());
+        assert!(write(&connection, "PRAGMA synchronous=OFF", vec![]).is_err());
+        assert!(read(&connection, "PRAGMA table_info(missing)", vec![]).is_ok());
+        assert!(read(&connection, "DELETE FROM sqlite_master", vec![]).is_err());
         assert!(parameters(vec![json!({"key":"not a scalar"})]).is_err());
         assert!(parameters(vec![json!(9_007_199_254_740_992_i64)]).is_err());
     }
 
     #[test]
-    fn restore_rejects_another_wallet_that_is_live_at_transaction_time() {
-        let namespace = format!("arkade-native-mutinynet-02{}", "ab".repeat(32));
-        let other_namespace = format!("arkade-native-regtest-02{}", "ab".repeat(32));
-        let directory = std::env::temp_dir().join(format!(
-            "arkade-sql-race-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let databases = Databases {
-            directory: directory.clone(),
-            connections: std::sync::Mutex::new(HashMap::new()),
-        };
-        let source = backup_database(&namespace);
-        let snapshot = snapshot_connection(&source, &namespace).unwrap();
-        let connection = databases.connection(&other_namespace).unwrap();
-        let other_connection = connection.lock();
-        execute(
-            &other_connection,
-            "CREATE TABLE ark_wallet_state (payload TEXT)",
-            vec![],
-            false,
-        )
-        .unwrap();
-        execute(
-            &other_connection,
-            "INSERT INTO ark_wallet_state VALUES (?)",
-            vec![json!("other wallet live")],
-            false,
-        )
-        .unwrap();
-        let destination_connection = databases.connection(&namespace).unwrap();
-        let restore_guard = destination_connection.lock();
-        assert!(databases
-            .restore_connection(&restore_guard, &namespace, &snapshot)
-            .is_err());
-        drop(restore_guard);
-        drop(destination_connection);
-        drop(other_connection);
-        drop(connection);
-        drop(databases);
-        drop(snapshot);
-        drop(source);
-        std::fs::remove_dir_all(directory).unwrap();
+    fn errors_name_the_sqlite_code_without_the_stored_value() {
+        let connection = database("CREATE TABLE records (id TEXT PRIMARY KEY);");
+        let insert = |value| write(&connection, "INSERT INTO records VALUES (?)", vec![value]);
+        insert(json!("claim preimage")).unwrap();
+        assert_eq!(
+            insert(json!("claim preimage")).unwrap_err(),
+            "Wallet storage operation failed (SQLite 1555)"
+        );
     }
 
     #[test]
-    fn native_files_survive_reopen_and_are_isolated_by_network_and_key() {
-        let directory = std::env::temp_dir().join(format!(
-            "arkade-sql-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let namespace = format!("arkade-native-mutinynet-02{}", "ab".repeat(32));
-        let other_namespace = format!("arkade-native-regtest-02{}", "ab".repeat(32));
+    fn restore_refuses_while_another_wallet_has_data() {
+        let directory = Directory::new("other");
+        let databases = directory.open();
+        let other = databases.connection(&namespace("regtest")).unwrap();
+        let other = other.lock().unwrap();
+        other
+            .execute_batch("CREATE TABLE ark_wallet_state (payload TEXT)")
+            .unwrap();
+        let destination = namespace("mutinynet");
+        assert!(databases.require_no_other_wallet(&destination).is_ok());
+        write(
+            &other,
+            "INSERT INTO ark_wallet_state VALUES ('other wallet')",
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(
+            databases.require_no_other_wallet(&destination),
+            Err(NOT_EMPTY.into())
+        );
+        assert!(databases
+            .require_no_other_wallet(&namespace("regtest"))
+            .is_ok());
+    }
+
+    #[test]
+    fn wallet_files_survive_reopen_and_are_isolated_by_network_and_key() {
+        let directory = Directory::new("reopen");
         {
-            let databases = Databases {
-                directory: directory.clone(),
-                connections: std::sync::Mutex::new(HashMap::new()),
-            };
-            let first = databases.connection(&namespace).unwrap();
+            let databases = directory.open();
+            let first = databases.connection(&namespace("mutinynet")).unwrap();
             assert!(Arc::ptr_eq(
                 &first,
-                &databases.connection(&namespace).unwrap()
+                &databases.connection(&namespace("mutinynet")).unwrap()
             ));
-            let first = first.lock();
-            execute(
-                &first,
-                "CREATE TABLE ark_wallet_state (payload TEXT)",
-                vec![],
-                false,
-            )
-            .unwrap();
-            execute(
-                &first,
-                "INSERT INTO ark_wallet_state VALUES (?)",
-                vec![json!("persisted")],
-                false,
-            )
-            .unwrap();
-            let other = databases.connection(&other_namespace).unwrap();
-            assert!(execute(
-                &other.lock(),
-                "SELECT * FROM ark_wallet_state",
-                vec![],
-                true
-            )
-            .is_err());
-            databases.require_no_other_wallet_unlocked(&namespace).unwrap();
-            assert!(databases.require_no_other_wallet_unlocked(&other_namespace).is_err());
-        }
-        {
-            let databases = Databases {
-                directory: directory.clone(),
-                connections: std::sync::Mutex::new(HashMap::new()),
-            };
-            let connection = databases.connection(&namespace).unwrap();
-            assert_eq!(
-                execute(
-                    &connection.lock(),
-                    "SELECT * FROM ark_wallet_state",
-                    vec![],
-                    true
+            first
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TABLE ark_wallet_state (payload TEXT);
+                     INSERT INTO ark_wallet_state VALUES ('persisted');",
                 )
-                .unwrap(),
-                vec![json!({"payload": "persisted"})]
+                .unwrap();
+            let other = databases.connection(&namespace("regtest")).unwrap();
+            assert_eq!(
+                table_names(&other.lock().unwrap()).unwrap(),
+                Vec::<String>::new()
             );
         }
-        std::fs::remove_dir_all(&directory).unwrap();
+        let reopened = directory
+            .open()
+            .connection(&namespace("mutinynet"))
+            .unwrap();
+        assert_eq!(
+            read(
+                &reopened.lock().unwrap(),
+                "SELECT * FROM ark_wallet_state",
+                vec![]
+            )
+            .unwrap()
+            .1,
+            vec![vec![json!("persisted")]]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wallet_folder_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = Directory::new("private");
+        directory
+            .open()
+            .connection(&namespace("mutinynet"))
+            .unwrap();
+        let mode = std::fs::metadata(&directory.0)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 }

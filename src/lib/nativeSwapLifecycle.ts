@@ -1,6 +1,11 @@
+import { translate } from './i18n'
+import { getActiveLanguage } from './language'
 import { isNativeHost } from './nativeBridge'
 
 type Driver = { start(): Promise<void>; stop(): Promise<void> }
+
+const t = (key: string): string => translate(getActiveLanguage(), key)
+const paused = () => new Error(t('native.paymentPaused'))
 
 export function attachNativeSwapLifecycle(client: Driver): () => void {
   if (!isNativeHost()) return () => {}
@@ -15,11 +20,11 @@ export function attachNativeSwapLifecycle(client: Driver): () => void {
   }
   client.start = async () => {
     await stopping
-    if (!available()) throw new Error('Open the app to resume this payment')
+    if (!available()) throw paused()
     await start()
     if (!available()) {
       await stop()
-      throw new Error('Open the app to resume this payment')
+      throw paused()
     }
   }
   const onPause = () => {

@@ -1,37 +1,24 @@
 import type { NetworkName } from '@arkade-os/sdk'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { base64, hex } from '@scure/base'
-import { isNativeHost } from './nativeBridge'
+import { translate } from './i18n'
+import { getActiveLanguage } from './language'
+import { consoleError } from './logs'
 import { invokeWalletHost } from './nativePlatform'
+import { exportNativeSqlState, restoreNativeSqlState, validateNativeSqlState } from './nativeRepositories'
 import { getSecretStore } from './secretStore'
 import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
-import {
-  exportNativeSqlState,
-  restoreNativeSqlState,
-  validateNativeSqlState,
-  type NativeSqlSnapshot,
-} from './nativeRepositories'
 
 const FORMAT = 'arkade-native-state'
 const ITERATIONS = 600_000
 const MAX_BYTES = 20 * 1024 * 1024
 const MAX_ROWS = 100_000
-const MAX_NODES = 200_000
+const MAX_NODES = 1_000_000
 const STAGING_KEY = 'arkade-native-state-import'
 const aad = new TextEncoder().encode(`${FORMAT}:1`)
 const credentialKeys = [MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY] as const
-const localKeys = [
-  'wallet',
-  'config',
-  'transactionActivityMetadata',
-  'assetMetadataCache',
-  'swapQuoteSnapshots',
-  'lnurlWatermarks',
-  'lnurlSends',
-  'solverCards',
-  'approvedAssetIcons',
-  'commitmentTxs',
-] as const
+// Logs are private diagnostics, and credentials belong to the operating system's vault.
+const neverBackedUp: string[] = ['logs', STAGING_KEY, ...credentialKeys]
 
 type Atom = null | boolean | string | number | { ref: number } | { type: string; value?: string }
 type Encoded = { version: 1; root: Atom; nodes: Record<string, unknown>[] }
@@ -54,7 +41,8 @@ export type NativeStatePayload = {
   localStorage: Record<string, string>
   credentials: Record<(typeof credentialKeys)[number], string | null>
   indexedDb: DatabaseState[]
-  sqlite: NativeSqlSnapshot
+  /** Opaque: only the host reads it. */
+  sqlite: string
 }
 export type NativeStateEnvelope = {
   format: typeof FORMAT
@@ -66,9 +54,19 @@ export type NativeStateEnvelope = {
   ciphertext: string
 }
 
-const invalid = () => new Error('This wallet backup is invalid or unsupported.')
+const t = (key: string): string => translate(getActiveLanguage(), key)
+const invalid = () => new Error(t('nativeBackup.invalid'))
+const databaseFailed = () => new Error(t('nativeBackup.databaseFailed'))
 function assert(condition: unknown): asserts condition {
   if (!condition) throw invalid()
+}
+/** For readers whose own error would tell the user nothing. */
+function attempt<T>(read: () => T): T {
+  try {
+    return read()
+  } catch {
+    throw invalid()
+  }
 }
 const record = (value: unknown): Record<string, unknown> => {
   assert(value !== null && typeof value === 'object' && !Array.isArray(value))
@@ -100,12 +98,7 @@ const fields = (value: Record<string, unknown>, keys: string[]) => {
 }
 const bytes = (value: unknown): Uint8Array<ArrayBuffer> => {
   const encoded = text(value)
-  let decoded: Uint8Array
-  try {
-    decoded = base64.decode(encoded)
-  } catch {
-    throw invalid()
-  }
+  const decoded = attempt(() => base64.decode(encoded))
   assert(base64.encode(decoded) === encoded && decoded.length <= MAX_BYTES)
   return new Uint8Array(decoded)
 }
@@ -202,7 +195,7 @@ export function encodeNativeState(value: unknown): Encoded {
       node.type = 'regexp'
       node.source = (value as RegExp).source
       node.flags = (value as RegExp).flags
-    } else throw new Error('This wallet contains a data type that cannot be backed up by this app version.')
+    } else throw new Error(t('nativeBackup.exportFailed'))
     return { ref }
   }
   const root = encode(value)
@@ -299,11 +292,7 @@ export function decodeNativeState(input: unknown): unknown {
     const length = integer(node.length, 0, MAX_BYTES)
     const elementSize = 'BYTES_PER_ELEMENT' in Constructor ? Number(Constructor.BYTES_PER_ELEMENT) : 1
     assert(length % elementSize === 0)
-    try {
-      objects[index] = new Constructor(buffer as ArrayBuffer, offset, length / elementSize)
-    } catch {
-      throw invalid()
-    }
+    objects[index] = attempt(() => new Constructor(buffer as ArrayBuffer, offset, length / elementSize))
   })
   nodes.forEach((value, index) => {
     const node = record(value)
@@ -340,8 +329,7 @@ export function decodeNativeState(input: unknown): unknown {
 }
 
 function passwordBytes(password: string): Uint8Array<ArrayBuffer> {
-  if (Array.from(password).length < 12 || password.length > 1024)
-    throw new Error('Use a backup password with at least 12 characters.')
+  if (Array.from(password).length < 12 || password.length > 1024) throw new Error(t('nativeBackup.shortPassword'))
   return new TextEncoder().encode(password)
 }
 
@@ -364,7 +352,7 @@ async function encryptionKey(password: string, salt: Uint8Array<ArrayBuffer>): P
 export async function encryptNativeState(payload: unknown, password: string): Promise<NativeStateEnvelope> {
   passwordBytes(password).fill(0)
   const plaintext = new TextEncoder().encode(JSON.stringify(encodeNativeState(payload)))
-  assert(plaintext.byteLength <= MAX_BYTES - 16)
+  if (plaintext.byteLength > MAX_BYTES - 16) throw new Error(t('nativeBackup.tooLarge'))
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
   try {
@@ -416,7 +404,7 @@ export async function decryptNativeState(input: unknown, password: string): Prom
       bytes(value.ciphertext),
     )
   } catch {
-    throw new Error('The backup password is incorrect, or the backup file was changed.')
+    throw new Error(t('nativeBackup.wrongPassword'))
   }
   try {
     return decodeNativeState(JSON.parse(new TextDecoder().decode(plaintext)))
@@ -440,8 +428,15 @@ function openDatabase(
       }
     }
     request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(new Error('Wallet database access failed. Close other wallet windows and retry.'))
-    request.onblocked = () => reject(new Error('Close other wallet windows before restoring this backup.'))
+    request.onerror = request.onblocked = () => reject(databaseFailed())
+  })
+}
+
+function deleteDatabase(name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name)
+    request.onsuccess = () => resolve()
+    request.onerror = request.onblocked = () => reject(databaseFailed())
   })
 }
 
@@ -465,8 +460,7 @@ async function readDatabase(info: IDBDatabaseInfo): Promise<DatabaseState> {
         }
       }
       tx.oncomplete = () => resolve(result)
-      tx.onabort = tx.onerror = () =>
-        complete ? resolve(result) : reject(new Error('Unable to snapshot wallet database.'))
+      tx.onabort = tx.onerror = () => (complete ? resolve(result) : reject(databaseFailed()))
       for (const name of names) {
         const source = tx.objectStore(name)
         const store: StoreState = {
@@ -510,8 +504,6 @@ async function readDatabase(info: IDBDatabaseInfo): Promise<DatabaseState> {
 }
 
 async function databases(): Promise<DatabaseState[]> {
-  if (typeof indexedDB.databases !== 'function')
-    throw new Error('Update Android System WebView before backing up wallet data.')
   const result = await indexedDB.databases()
   assert(result.length <= 64)
   return Promise.all(result.filter((info) => info.name !== undefined).map(readDatabase))
@@ -575,14 +567,10 @@ function validateDatabase(input: unknown): DatabaseState {
         .map((input) => {
           const row = record(input)
           fields(row, ['key', 'value'])
-          try {
-            assert(indexedDB.cmp(row.key as IDBValidKey, row.key as IDBValidKey) === 0)
-            if (path !== null)
-              assert(indexedDB.cmp(pathValue(row.value, path) as IDBValidKey, row.key as IDBValidKey) === 0)
-          } catch {
-            throw invalid()
-          }
-          return { key: row.key as IDBValidKey, value: row.value }
+          const key = row.key as IDBValidKey
+          const derived = path === null ? key : (pathValue(row.value, path) as IDBValidKey)
+          assert(attempt(() => indexedDB.cmp(derived, key)) === 0)
+          return { key, value: row.value }
         })
         .sort((a, b) => indexedDB.cmp(a.key, b.key))
       const sorted = rows.map((row) => row.key).sort((a, b) => indexedDB.cmp(a, b))
@@ -632,24 +620,19 @@ function validatePayload(input: unknown): NativeStatePayload {
   )
   const publicKey = text(value.publicKey, 66)
   assert(/^0[23][0-9a-f]{64}$/.test(publicKey))
-  try {
-    secp256k1.Point.fromBytes(hex.decode(publicKey)).assertValidity()
-  } catch {
-    throw invalid()
-  }
+  attempt(() => secp256k1.Point.fromBytes(hex.decode(publicKey)).assertValidity())
   const storage = record(value.localStorage)
-  assert(Object.keys(storage).every((key) => localKeys.includes(key as (typeof localKeys)[number])))
-  for (const item of Object.values(storage)) {
+  for (const [key, item] of Object.entries(storage)) {
+    assert(!neverBackedUp.includes(key))
     text(item)
-    JSON.parse(String(item))
   }
-  const wallet = record(JSON.parse(text(storage.wallet)))
+  const wallet = record(attempt(() => JSON.parse(text(storage.wallet))))
   assertPortablePassword(wallet)
   assert(wallet.pubkey === publicKey && wallet.network === value.network)
   integer(wallet.nextRollover)
-  const config = record(JSON.parse(text(storage.config)))
+  const config = record(attempt(() => JSON.parse(text(storage.config))))
   assert(config.pubkey === publicKey)
-  const server = new URL(text(config.operatorUrl, 2048))
+  const server = attempt(() => new URL(text(config.operatorUrl, 2048)))
   assert(['https:', 'http:'].includes(server.protocol) && !server.username && !server.password)
   const credentials = record(value.credentials)
   fields(credentials, [...credentialKeys])
@@ -660,6 +643,7 @@ function validatePayload(input: unknown): NativeStatePayload {
   assert(wallet.signer === undefined)
   assert(credentialKeys.filter((key) => credentials[key] !== null).length === 1)
   delete wallet.passkeyId
+  delete wallet.passkeyRpId
   wallet.lockedByBiometrics = false
   storage.wallet = JSON.stringify(wallet)
   const dbs = list(value.indexedDb, 64).map(validateDatabase)
@@ -673,142 +657,67 @@ function validatePayload(input: unknown): NativeStatePayload {
     localStorage: storage as Record<string, string>,
     credentials: credentials as NativeStatePayload['credentials'],
     indexedDb: dbs,
-    sqlite: value.sqlite as NativeSqlSnapshot,
+    sqlite: text(value.sqlite),
   }
 }
 
 const canonical = (value: unknown): string => JSON.stringify(encodeNativeState(value))
-const schema = (db: DatabaseState): unknown => ({
-  name: db.name,
-  version: db.version,
-  stores: db.stores.map(({ name, keyPath, autoIncrement, indexes }) => ({ name, keyPath, autoIncrement, indexes })),
-})
 
 function assertPortablePassword(wallet: Record<string, unknown>): void {
-  if (wallet.lockedByBiometrics || wallet.passkeyId)
-    throw new Error(
-      'Switch to a wallet password before creating this backup. Biometric credentials are tied to the original device.',
-    )
+  if (wallet.lockedByBiometrics || wallet.passkeyPrf) throw new Error(t('nativeBackup.needsPassword'))
 }
 
 function existingWallet(): boolean {
   const wallet = localStorage.getItem('wallet')
   if (!wallet) return false
   try {
-    const data = record(JSON.parse(wallet))
-    return Boolean(
-      data.pubkey || data.signer || data.passkeyId || data.lockedByBiometrics || data.network || data.nextRollover,
+    const { pubkey, signer, passkeyId, passkeyPrf, lockedByBiometrics, network, nextRollover } = record(
+      JSON.parse(wallet),
     )
+    return Boolean(pubkey || signer || passkeyId || passkeyPrf || lockedByBiometrics || network || nextRollover)
   } catch {
     return true
   }
+}
+
+/** The host names the two causes the user can act on. Everything else goes to the logs. */
+function hostDatabaseFailure(error: unknown): never {
+  const message = error instanceof Error ? error.message : ''
+  if (message.startsWith('NOT_EMPTY')) throw new Error(t('nativeBackup.notEmpty'))
+  if (message.startsWith('INVALID_BACKUP')) throw invalid()
+  consoleError(error, 'Wallet database backup')
+  throw databaseFailed()
+}
+
+function hostFileFailure(error: unknown, message: string): never {
+  if (error instanceof Error && error.message === 'USER_CANCELLED') throw error
+  consoleError(error, 'Wallet backup file')
+  throw new Error(message)
 }
 
 export function hasPendingNativeStateRestore(): boolean {
   return localStorage.getItem(STAGING_KEY) !== null
 }
 
-export function assertNativeStateReady(): void {
-  if (hasPendingNativeStateRestore())
-    throw new Error('Finish restoring your encrypted wallet backup before opening this wallet.')
-}
+// The one store that fills up before a wallet exists: a cache of public market data.
+const isCache = (db: DatabaseState, store: StoreState) => db.name === 'arkade-intents' && store.name === 'markets'
 
-const disposableMarkets = (db: DatabaseState, store: StoreState): boolean =>
-  db.name === 'arkade-intents' &&
-  store.name === 'markets' &&
-  store.keyPath === null &&
-  !store.autoIncrement &&
-  store.indexes.length === 0
-
-async function freshDestination(
-  payload: NativeStatePayload,
-  backupHash: string,
-): Promise<{ retry: boolean; replaceMarkets: boolean }> {
-  const raw = localStorage.getItem(STAGING_KEY)
-  let retry = false
-  if (raw !== null) {
-    const stage = record(JSON.parse(raw))
-    fields(stage, ['version', 'backupHash', 'network', 'publicKey'])
-    if (
-      stage.version !== 1 ||
-      stage.backupHash !== backupHash ||
-      stage.network !== payload.network ||
-      stage.publicKey !== payload.publicKey
-    )
-      throw new Error('Finish restoring the same backup file before importing another wallet.')
-    retry = true
-  }
+/** A restore may only replace an app without a wallet, or what an interrupted restore of the same file left. */
+async function assertRestorable(payload: NativeStatePayload, backupHash: string): Promise<void> {
+  const pending = localStorage.getItem(STAGING_KEY)
+  if (pending !== null && pending !== backupHash) throw new Error(t('nativeBackup.otherBackup'))
+  if (pending === null && existingWallet()) throw new Error(t('nativeBackup.notEmpty'))
   const store = getSecretStore()
-  const config = JSON.parse(localStorage.getItem('config') ?? '{}') as Record<string, unknown>
-  if ((!retry && config.pubkey) || (retry && config.pubkey && config.pubkey !== payload.publicKey))
-    throw new Error('Existing wallet configuration prevents restoring this backup.')
-  for (const key of localKeys.filter((key) => key !== 'wallet' && key !== 'config')) {
-    const current = localStorage.getItem(key)
-    if (current !== null && (!retry || current !== payload.localStorage[key]))
-      throw new Error('Existing wallet recovery state prevents restoring this backup.')
-  }
-  if (
-    !retry &&
-    (existingWallet() ||
-      (await Promise.all(credentialKeys.map((key) => store.getItem(key)))).some((value) => value !== null))
-  )
-    throw new Error('Restore requires an empty app profile. Your existing wallet has been preserved.')
-  if (retry && existingWallet()) {
-    assert(localStorage.getItem('wallet') === payload.localStorage.wallet)
-  }
   for (const key of credentialKeys) {
+    // An entry can outlive its app in the vault, for example on iOS. The user may still need it.
     const current = await store.getItem(key)
-    if (current !== null && (!retry || current !== payload.credentials[key]))
-      throw new Error('Existing wallet credentials prevent restoring this backup.')
+    if (current !== null && current !== payload.credentials[key]) throw new Error(t('nativeBackup.otherKey'))
   }
-  const existing = await databases()
-  let replaceMarkets = false
-  for (const db of existing) {
-    const target = payload.indexedDb.find((item) => item.name === db.name)
-    const hasRows = db.stores.some((store) => store.rows.length > 0 || (store.autoIncrement && store.nextKey! > 1))
-    if (hasRows && (!retry || !target || canonical(db) !== canonical(target))) {
-      const cacheOnly = db.stores.every(
-        (store) =>
-          disposableMarkets(db, store) || (store.rows.length === 0 && (!store.autoIncrement || store.nextKey === 1)),
-      )
-      if (!cacheOnly) throw new Error('Existing wallet database state prevents restoring this backup.')
-      replaceMarkets = true
-    }
-    if (target && canonical(schema(db)) !== canonical(schema(target)))
-      throw new Error('This backup needs an empty app profile with a compatible wallet version.')
-  }
-  return { retry, replaceMarkets }
-}
-
-async function clearDisposableMarkets(): Promise<void> {
-  const db = await openDatabase('arkade-intents')
-  try {
-    const names = Array.from(db.objectStoreNames)
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(names, 'readwrite')
-      tx.oncomplete = () => resolve()
-      tx.onabort = tx.onerror = () =>
-        reject(new Error('Wallet state changed during restore. Existing swap records have been preserved.'))
-      const markets = tx.objectStore('markets')
-      if (markets.keyPath !== null || markets.autoIncrement || markets.indexNames.length !== 0) {
-        tx.abort()
-        return
-      }
-      let pending = names.length - 1
-      if (pending === 0) markets.clear()
-      for (const name of names.filter((name) => name !== 'markets')) {
-        const request = tx.objectStore(name).count()
-        request.onsuccess = () => {
-          if (request.result !== 0) {
-            tx.abort()
-            return
-          }
-          if (--pending === 0) markets.clear()
-        }
-      }
-    })
-  } finally {
-    db.close()
+  for (const db of await databases()) {
+    if (db.stores.every((store) => store.rows.length === 0 || isCache(db, store))) continue
+    const restored = payload.indexedDb.find((item) => item.name === db.name)
+    if (pending === null || !restored || canonical(db) !== canonical(restored))
+      throw new Error(t('nativeBackup.notEmpty'))
   }
 }
 
@@ -841,8 +750,7 @@ async function restoreDatabase(state: DatabaseState): Promise<void> {
         'readwrite',
       )
       tx.oncomplete = () => resolve()
-      tx.onabort = tx.onerror = () =>
-        reject(new Error('Wallet database restore failed. Select the same backup file to retry.'))
+      tx.onabort = tx.onerror = () => reject(databaseFailed())
       try {
         for (const item of state.stores) {
           const store = tx.objectStore(item.name)
@@ -871,96 +779,67 @@ async function restoreDatabase(state: DatabaseState): Promise<void> {
 }
 
 export async function collectNativeState(): Promise<NativeStatePayload> {
-  if (!isNativeHost()) throw new Error('Open Arkade in the native app to back up local wallet state.')
-  assertNativeStateReady()
-  const storage = Object.fromEntries(
-    localKeys.flatMap((key) => {
-      const value = localStorage.getItem(key)
-      return value === null ? [] : [[key, value]]
-    }),
-  )
-  const wallet = record(JSON.parse(storage.wallet ?? 'null'))
+  if (hasPendingNativeStateRestore()) throw new Error(t('nativeBackup.otherBackup'))
+  const wallet = record(JSON.parse(localStorage.getItem('wallet') ?? 'null'))
   assertPortablePassword(wallet)
   const store = getSecretStore()
-  const credentials = {
-    [MNEMONIC_STORAGE_KEY]: await store.getItem(MNEMONIC_STORAGE_KEY),
-    [NSEC_STORAGE_KEY]: await store.getItem(NSEC_STORAGE_KEY),
-  }
-  const state = {
+  const network = wallet.network as NetworkName
+  const publicKey = String(wallet.pubkey)
+  return validatePayload({
     version: 1,
     createdAt: Date.now(),
-    network: wallet.network,
-    publicKey: wallet.pubkey,
-    localStorage: storage,
-    credentials,
+    network,
+    publicKey,
+    localStorage: Object.fromEntries(Object.entries(localStorage).filter(([key]) => !neverBackedUp.includes(key))),
+    credentials: {
+      [MNEMONIC_STORAGE_KEY]: await store.getItem(MNEMONIC_STORAGE_KEY),
+      [NSEC_STORAGE_KEY]: await store.getItem(NSEC_STORAGE_KEY),
+    },
     indexedDb: await databases(),
-    sqlite: await exportNativeSqlState(wallet.network as NetworkName, String(wallet.pubkey)),
-  }
-  return validatePayload(state)
+    sqlite: await exportNativeSqlState({ network, publicKey }).catch(hostDatabaseFailure),
+  })
 }
 
 export async function exportNativeStateBackup(password: string): Promise<void> {
   passwordBytes(password).fill(0)
-  const state = await collectNativeState()
-  const encrypted = await encryptNativeState(state, password)
+  const encrypted = await encryptNativeState(await collectNativeState(), password)
   await invokeWalletHost('export_backup', {
     contents: JSON.stringify(encrypted),
     fileName: 'arkade-wallet-backup.json',
-  })
+  }).catch((error) => hostFileFailure(error, t('nativeBackup.exportFailed')))
 }
 
 export async function restoreNativeState(contents: string, password: string): Promise<void> {
-  if (!isNativeHost()) throw new Error('Open Arkade in the native app to restore wallet state.')
   assert(contents.length <= 32 * 1024 * 1024)
-  const encrypted = envelope(JSON.parse(contents))
+  const encrypted = envelope(attempt(() => JSON.parse(contents)))
   const payload = validatePayload(await decryptNativeState(encrypted, password))
   const backupHash = base64.encode(
     new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(encrypted)))),
   )
-  const { retry, replaceMarkets } = await freshDestination(payload, backupHash)
-  payload.sqlite = await validateNativeSqlState(payload.network, payload.publicKey, payload.sqlite)
-  localStorage.setItem(
-    STAGING_KEY,
-    JSON.stringify({ version: 1, backupHash, network: payload.network, publicKey: payload.publicKey }),
-  )
-  await restoreNativeSqlState(payload.network, payload.publicKey, payload.sqlite)
-  if (replaceMarkets) await clearDisposableMarkets()
-  const existing = await databases()
-  for (const db of payload.indexedDb) {
-    const present = existing.find((item) => item.name === db.name)
-    if (retry && present && canonical(present) === canonical(db)) continue
-    await restoreDatabase(db)
-    const restored = await readDatabase({ name: db.name, version: db.version })
-    assert(canonical(restored) === canonical(db))
-  }
+  await assertRestorable(payload, backupHash)
+  await validateNativeSqlState(payload, payload.sqlite).catch(hostDatabaseFailure)
+
+  // From here on the app opens only this restore, until its last step removes the marker.
+  localStorage.setItem(STAGING_KEY, backupHash)
+  await restoreNativeSqlState(payload, payload.sqlite).catch(hostDatabaseFailure)
+  for (const db of await databases()) await deleteDatabase(db.name)
+  for (const db of payload.indexedDb) await restoreDatabase(db)
   const store = getSecretStore()
   for (const key of credentialKeys) {
     const value = payload.credentials[key]
-    const current = await store.getItem(key)
-    if (current !== null && current !== value)
-      throw new Error('Wallet credentials changed during restore. Existing credentials have been preserved.')
-    if (value !== null && current === null) await store.setItem(key, value)
+    if (value !== null) await store.setItem(key, value)
   }
-  assert(record(JSON.parse(localStorage.getItem(STAGING_KEY) ?? 'null')).backupHash === backupHash)
-  if (existingWallet() && localStorage.getItem('wallet') !== payload.localStorage.wallet)
-    throw new Error('A wallet was opened during restore. Its metadata has been preserved.')
-  const currentConfig = record(JSON.parse(localStorage.getItem('config') ?? '{}'))
-  if (currentConfig.pubkey && currentConfig.pubkey !== payload.publicKey)
-    throw new Error('Wallet configuration changed during restore. Its metadata has been preserved.')
-  for (const key of localKeys.filter((key) => key !== 'wallet')) {
-    if (payload.localStorage[key] !== undefined) {
-      const current = localStorage.getItem(key)
-      if (key !== 'config' && current !== null && current !== payload.localStorage[key])
-        throw new Error('Wallet recovery state changed during restore. Existing state has been preserved.')
-      localStorage.setItem(key, payload.localStorage[key])
-    }
+  for (const key of Object.keys(localStorage)) {
+    if (!neverBackedUp.includes(key) && !Object.hasOwn(payload.localStorage, key)) localStorage.removeItem(key)
   }
-  localStorage.setItem('wallet', payload.localStorage.wallet)
+  for (const [key, value] of Object.entries(payload.localStorage)) localStorage.setItem(key, value)
   localStorage.removeItem(STAGING_KEY)
 }
 
 export async function importNativeStateBackup(password: string): Promise<void> {
   passwordBytes(password).fill(0)
-  const contents = await invokeWalletHost<string>('import_backup')
+  const contents = await invokeWalletHost<string>('import_backup').catch((error) =>
+    hostFileFailure(error, t('nativeBackup.importFailed')),
+  )
   await restoreNativeState(contents, password)
 }

@@ -33,9 +33,9 @@ it('routes the shared scanner to iOS native QR and names iOS settings on failure
   scanner.requestPermissions.mockResolvedValue('denied')
   scanner.openAppSettings.mockRejectedValue(new Error('unavailable'))
   render(<Scanner close={vi.fn()} label='Scan payment' onData={vi.fn()} onError={vi.fn()} />)
-  expect(await screen.findByRole('alert')).toHaveTextContent('Enable it in iOS app settings')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Allow it for Arkade in iOS settings')
   fireEvent.click(screen.getByRole('button', { name: 'App settings' }))
-  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('iOS Settings'))
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The settings could not open'))
   expect(scanner.scan).not.toHaveBeenCalled()
 })
 
@@ -281,7 +281,7 @@ it.each([new Error('Settings activity unavailable'), 'Settings activity unavaila
     fireEvent.click(screen.getByRole('button', { name: 'App settings' }))
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
-        "Unable to open app settings. Open Arkade's camera permissions in Android Settings, then tap Try again.",
+        'The settings could not open. Allow camera access for Arkade in Android settings, then try again.',
       ),
     )
     expect(scanner.openAppSettings).toHaveBeenCalledOnce()

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ScannerProps } from './Scanner'
+import { consoleError } from '../lib/logs'
 import { registerNativeBack } from '../lib/nativeBack'
 import { isNativeIOS } from '../lib/nativePlatform'
+import { useTranslation } from '../providers/language'
 import Button from './Button'
 
 let cameraReleased = Promise.resolve()
@@ -10,10 +12,12 @@ let cameraOwner: symbol | undefined
 export default function NativeScanner({ close, label, onData, onError }: ScannerProps) {
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
-  const callbacks = useRef({ close, onData, onError })
+  const { t } = useTranslation()
+  const system = isNativeIOS() ? 'iOS' : 'Android'
+  const callbacks = useRef({ close, onData, onError, t })
   const cancelled = useRef(false)
   const cancelRef = useRef<() => void>(() => {})
-  callbacks.current = { close, onData, onError }
+  callbacks.current = { close, onData, onError, t }
 
   useEffect(
     () =>
@@ -52,6 +56,10 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
       stopCamera()
       callbacks.current.close()
     }
+    const fail = (message: string) => {
+      setError(message)
+      callbacks.current.onError(message)
+    }
     const start = async () => {
       await cameraReleased
       const scanner = await import('@tauri-apps/plugin-barcode-scanner')
@@ -72,13 +80,10 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
         }
       }
       if (stopped || suspended) return
-      if (permission !== 'granted')
-        throw new Error(
-          `Camera access is off. Enable it in ${isNativeIOS() ? 'iOS' : 'Android'} app settings to scan a QR code.`,
-        )
+      if (permission !== 'granted') return fail(callbacks.current.t('native.cameraOff', { system }))
       await cameraReleased
       if (stopped || suspended) return
-      if (cameraOwner) throw new Error('Another camera scan is still open. Close it and try again.')
+      if (cameraOwner) return fail(callbacks.current.t('native.cameraBusy'))
       cancel = scanner.cancel
       cameraOwner = owner
       document.documentElement.classList.add('native-qr-active')
@@ -90,16 +95,14 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
     void start().catch((cause) => {
       if (stopped || suspended) return
       stopCamera()
-      const message =
-        cause instanceof Error ? cause.message : 'The camera could not start. Try again or paste the payment request.'
-      setError(message)
-      callbacks.current.onError(message)
+      consoleError(cause, 'Camera scan')
+      fail(callbacks.current.t('native.cameraFailed'))
     })
     const onPause = () => {
       if (stopped) return
       suspended = true
       stopCamera()
-      setError('Scanner paused. Tap Try again when you are ready.')
+      setError(callbacks.current.t('native.scanPaused'))
     }
     const onResume = () => {
       if (stopped || !waitingForPermission) return
@@ -117,13 +120,13 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
       window.removeEventListener('arkade-native-paused', onPause)
       window.removeEventListener('arkade-native-resumed', onResume)
     }
-  }, [attempt])
+  }, [attempt, system])
 
   return (
     <section className='native-qr-overlay' aria-label={label}>
       <div className='native-qr-heading'>
         <h1>{label}</h1>
-        <p>Place the QR code inside the frame</p>
+        <p>{t('native.scanHint')}</p>
       </div>
       <div className='native-qr-frame' aria-hidden='true' />
       <div className='native-qr-controls'>
@@ -135,7 +138,7 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
         {error ? (
           <>
             <Button
-              label='Try again'
+              label={t('common.tryAgain')}
               onClick={() => {
                 if (cancelled.current) return
                 callbacks.current.onError('')
@@ -144,7 +147,7 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
               }}
             />
             <Button
-              label='App settings'
+              label={t('native.appSettings')}
               secondary
               onClick={async () => {
                 if (cancelled.current) return
@@ -154,16 +157,14 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
                   await scanner.openAppSettings()
                 } catch {
                   if (cancelled.current) return
-                  setError(
-                    `Unable to open app settings. Open Arkade's camera permissions in ${isNativeIOS() ? 'iOS' : 'Android'} Settings, then tap Try again.`,
-                  )
+                  setError(t('native.appSettingsFailed', { system }))
                 }
               }}
             />
           </>
         ) : null}
         <Button
-          label='Cancel'
+          label={t('common.cancel')}
           secondary
           onClick={() => {
             cancelRef.current()

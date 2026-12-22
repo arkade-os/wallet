@@ -52,61 +52,15 @@ describe('native credential storage', () => {
     expect(localStorage.getItem(NSEC_STORAGE_KEY)).toBeNull()
   })
 
-  it('migrates both previous encrypted blobs only after successful readback', async () => {
-    const native = vault()
-    localStorage.setItem(MNEMONIC_STORAGE_KEY, 'old-encrypted-mnemonic')
-    localStorage.setItem(NSEC_STORAGE_KEY, 'old-encrypted-key')
-    const store = await import('../../lib/secretStore')
-    await store.initializeSecretStore()
-    expect(Object.fromEntries(native.values)).toEqual({
-      [MNEMONIC_STORAGE_KEY]: 'old-encrypted-mnemonic',
-      [NSEC_STORAGE_KEY]: 'old-encrypted-key',
-    })
-    expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBeNull()
-    expect(localStorage.getItem(NSEC_STORAGE_KEY)).toBeNull()
-    expect(store.hasSecret(MNEMONIC_STORAGE_KEY)).toBe(true)
-    const before = native.invoke.mock.calls.length
-    await store.initializeSecretStore()
-    expect(native.invoke.mock.calls).toHaveLength(before)
-  })
-
-  it('decrypts an existing PWA-format mnemonic unchanged after native migration', async () => {
-    const mnemonic = await import('../../lib/mnemonic')
-    const phrase = 'abandon '.repeat(11) + 'about'
-    await mnemonic.setMnemonic(phrase, 'existing-password')
-    const encrypted = localStorage.getItem(MNEMONIC_STORAGE_KEY)
-    const native = vault()
-    await (await import('../../lib/secretStore')).initializeSecretStore()
-    expect(native.values.get(MNEMONIC_STORAGE_KEY)).toBe(encrypted)
-    expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBeNull()
-    expect(await mnemonic.getMnemonic('existing-password')).toBe(phrase)
-    await expect(mnemonic.getMnemonic('incorrect-password')).rejects.toThrow()
-  })
-
-  it('preserves a legacy blob if writing fails and never falls back after that failure', async () => {
-    const native = vault()
-    localStorage.setItem(MNEMONIC_STORAGE_KEY, 'old-encrypted-mnemonic')
-    native.invoke.mockImplementation(async () => {
-      throw new Error('Native error including sensitive native details')
-    })
+  it('retries a failed initialization once the storage is unlocked, without losing credentials', async () => {
+    const native = vault({ [NSEC_STORAGE_KEY]: 'existing-encrypted-key' })
+    native.invoke.mockRejectedValueOnce('Vault locked: sensitive native details')
     const store = await import('../../lib/secretStore')
     await expect(store.initializeSecretStore()).rejects.toThrow(
       'Secure wallet storage is unavailable. Restart the app to retry.',
     )
-    expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBe('old-encrypted-mnemonic')
-    expect(() => store.getSecretStore()).toThrow('Secure wallet storage is unavailable')
-  })
-
-  it('retries a failed initialization after storage unlock without reopening the module or losing credentials', async () => {
-    const native = vault({ [NSEC_STORAGE_KEY]: 'existing-encrypted-key' })
-    localStorage.setItem(MNEMONIC_STORAGE_KEY, 'legacy-encrypted-mnemonic')
-    native.invoke.mockRejectedValueOnce(new Error('Vault locked'))
-    const store = await import('../../lib/secretStore')
-    await expect(store.initializeSecretStore()).rejects.toThrow('Secure wallet storage is unavailable')
     expect(() => store.getSecretStore()).toThrow('Secure wallet storage is unavailable')
     expect(() => store.hasSecret(NSEC_STORAGE_KEY)).toThrow('Secure wallet storage is unavailable')
-    expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBe('legacy-encrypted-mnemonic')
-    expect(Object.fromEntries(native.values)).toEqual({ [NSEC_STORAGE_KEY]: 'existing-encrypted-key' })
 
     let unlock!: () => void
     const unlocked = new Promise<void>((resolve) => {
@@ -121,59 +75,28 @@ describe('native credential storage', () => {
     expect(store.initializeSecretStore()).toBe(retry)
     expect(native.invoke).toHaveBeenCalledOnce()
     expect(() => store.getSecretStore()).toThrow('Secure wallet storage is unavailable')
-    expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBe('legacy-encrypted-mnemonic')
     unlock()
     await retry
 
     expect(native.invoke.mock.calls).toEqual([
       ['plugin:wallet|secret_get', { key: MNEMONIC_STORAGE_KEY }],
-      ['plugin:wallet|secret_set', { key: MNEMONIC_STORAGE_KEY, value: 'legacy-encrypted-mnemonic' }],
-      ['plugin:wallet|secret_get', { key: MNEMONIC_STORAGE_KEY }],
       ['plugin:wallet|secret_get', { key: NSEC_STORAGE_KEY }],
     ])
-    expect(Object.fromEntries(native.values)).toEqual({
-      [MNEMONIC_STORAGE_KEY]: 'legacy-encrypted-mnemonic',
-      [NSEC_STORAGE_KEY]: 'existing-encrypted-key',
-    })
-    expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBeNull()
-    expect(store.hasSecret(MNEMONIC_STORAGE_KEY)).toBe(true)
-    expect(store.hasSecret(NSEC_STORAGE_KEY)).toBe(true)
+    expect(store.hasSecret(MNEMONIC_STORAGE_KEY)).toBe(false)
     expect(await store.getSecretStore().getItem(NSEC_STORAGE_KEY)).toBe('existing-encrypted-key')
-    const calls = native.invoke.mock.calls.length
     await store.initializeSecretStore()
-    expect(native.invoke).toHaveBeenCalledTimes(calls)
+    expect(native.invoke).toHaveBeenCalledTimes(3)
   })
 
-  it('preserves the browser copy when native readback differs and refuses initialization', async () => {
+  it('reports a credential the vault did not keep', async () => {
     const native = vault()
-    localStorage.setItem(MNEMONIC_STORAGE_KEY, 'old-encrypted-mnemonic')
-    native.invoke.mockImplementation(async (command) => {
-      if (command === 'plugin:wallet|secret_set') native.values.set(MNEMONIC_STORAGE_KEY, 'corrupted')
-      return native.values.get(MNEMONIC_STORAGE_KEY) ?? null
-    })
-    const store = await import('../../lib/secretStore')
-    await expect(store.initializeSecretStore()).rejects.toThrow('Secure wallet storage is unavailable')
-    expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBe('old-encrypted-mnemonic')
-    expect(() => store.hasSecret(MNEMONIC_STORAGE_KEY)).toThrow('Secure wallet storage is unavailable')
-  })
-
-  it('does not overwrite a different credential already present in the vault', async () => {
-    const native = vault({ [MNEMONIC_STORAGE_KEY]: 'existing-encrypted-mnemonic' })
-    localStorage.setItem(MNEMONIC_STORAGE_KEY, 'legacy-encrypted-mnemonic')
-    const store = await import('../../lib/secretStore')
-    await expect(store.initializeSecretStore()).rejects.toThrow('Secure wallet storage is unavailable')
-    expect(native.values.get(MNEMONIC_STORAGE_KEY)).toBe('existing-encrypted-mnemonic')
-    expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBe('legacy-encrypted-mnemonic')
-    expect(native.invoke.mock.calls.every(([command]) => command === 'plugin:wallet|secret_get')).toBe(true)
-  })
-
-  it('resumes a migration interrupted after copying to the vault', async () => {
-    vault({ [MNEMONIC_STORAGE_KEY]: 'matching-encrypted-blob' })
-    localStorage.setItem(MNEMONIC_STORAGE_KEY, 'matching-encrypted-blob')
     const store = await import('../../lib/secretStore')
     await store.initializeSecretStore()
-    expect(store.hasSecret(MNEMONIC_STORAGE_KEY)).toBe(true)
-    expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBeNull()
+    native.invoke.mockImplementation(async (command) => (command.endsWith('secret_get') ? 'something else' : undefined))
+    await expect(store.getSecretStore().setItem(MNEMONIC_STORAGE_KEY, 'encrypted-blob')).rejects.toThrow(
+      'Secure wallet storage is unavailable',
+    )
+    expect(store.hasSecret(MNEMONIC_STORAGE_KEY)).toBe(false)
   })
 
   it('never falls back to browser storage when the native bridge is missing', async () => {

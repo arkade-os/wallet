@@ -4,7 +4,7 @@ import { hasPendingNativeStateRestore } from '../lib/nativeStateBackup'
 import { initializeSecretStore } from '../lib/secretStore'
 import { readWalletFromStorage } from '../lib/storage'
 import { needsExternalSigner } from '../lib/wallet'
-import { LanguageProvider } from '../providers/language'
+import { LanguageProvider, useTranslation } from '../providers/language'
 import Button from './Button'
 import NativeRecoveryShell from './NativeRecoveryShell'
 import NativeStateBackup from './NativeStateBackup'
@@ -38,33 +38,38 @@ export default function NativeBoot({ children }: { children: ReactNode }) {
 
   return (
     <LanguageProvider>
-      {stage === 'opening' ? (
-        <Notice role='status' title='Opening secure storage'>
-          <Button label='Checking…' disabled onClick={() => {}} />
-        </Notice>
-      ) : stage === 'unsupported' ? (
-        <Notice role='alert' title='This build does not support the stored wallet'>
-          <p>Open a build that supports this wallet to continue. Your wallet data is preserved.</p>
-        </Notice>
-      ) : stage === 'unavailable' ? (
-        <Notice role='alert' title='Wallet storage unavailable'>
-          <p>Unlock your device’s secure storage or desktop keyring, then retry.</p>
-          <p>Your wallet data is preserved.</p>
-          <Button label='Retry' onClick={() => setStage('opening')} />
-        </Notice>
-      ) : (
-        <NativeRecoveryShell>
-          <Notice title='Finish restoring your wallet'>
-            <p>Select the same encrypted backup to complete the interrupted restore.</p>
-            <NativeStateBackup mode='import' />
-          </Notice>
-        </NativeRecoveryShell>
-      )}
+      <BootScreen stage={stage} retry={() => setStage('opening')} />
     </LanguageProvider>
   )
 }
 
-function Notice({ children, role, title }: { children: ReactNode; role?: 'alert' | 'status'; title: string }) {
+function BootScreen({ stage, retry }: { stage: Exclude<Stage, 'ready'>; retry: () => void }) {
+  const { t } = useTranslation()
+  if (stage === 'opening') return <Notice role='status' title={t('native.openingStorage')} />
+  if (stage === 'unsupported')
+    return (
+      <Notice role='alert' title={t('native.walletUnsupported')}>
+        <p>{t('native.walletUnsupportedHint')}</p>
+      </Notice>
+    )
+  if (stage === 'unavailable')
+    return (
+      <Notice role='alert' title={t('native.storageUnavailable')}>
+        <p>{t('native.storageUnavailableHint')}</p>
+        <Button label={t('common.tryAgain')} onClick={retry} />
+      </Notice>
+    )
+  return (
+    <NativeRecoveryShell>
+      <Notice title={t('nativeBackup.finishRestore')}>
+        <p>{t('nativeBackup.finishRestoreHint')}</p>
+        <NativeStateBackup mode='import' />
+      </Notice>
+    </NativeRecoveryShell>
+  )
+}
+
+function Notice({ children, role, title }: { children?: ReactNode; role?: 'alert' | 'status'; title: string }) {
   return (
     <main
       role={role}

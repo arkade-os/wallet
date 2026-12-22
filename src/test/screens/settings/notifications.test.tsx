@@ -123,7 +123,7 @@ describe('Notifications screen', () => {
     )
     const toggle = screen.getByRole('switch', { name: 'Allow notifications' })
     expect(toggle).toHaveAccessibleDescription(
-      'Get wallet activity updates and reminders before known coin expiry. Android may delay reminders; open Arkade to renew.',
+      'Get wallet activity updates, and reminders before your coins expire. Android may delay reminders; open Arkade to renew.',
     )
     fireEvent.click(toggle)
     await waitFor(() =>

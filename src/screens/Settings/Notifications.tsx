@@ -8,7 +8,7 @@ import Content from '../../components/Content'
 import Toggle from '../../components/Toggle'
 import { useToast } from '../../components/Toast'
 import { useTranslation } from '../../providers/language'
-import { isNativeAndroid, isNativeIOS } from '../../lib/nativePlatform'
+import { isNativeAndroid } from '../../lib/nativePlatform'
 import { isNativeHost } from '../../lib/nativeBridge'
 import { configureNativeBackground, getNativeBackgroundStatus, type BackgroundStatus } from '../../lib/nativeBackground'
 import { WalletContext } from '../../providers/wallet'
@@ -66,7 +66,7 @@ export default function Notifications() {
       if (native) setBackground(status)
       const notifications = permission && (!native || status?.permissionGranted === true)
       if (notifications) sendTestNotification()
-      else if (permission && native) toast('Enable Wallet reminders in Android notification settings.')
+      else if (permission && native) toast(t('native.notificationsBlocked'))
       else toast(t('notifications.permissionDenied'))
       backupAndUpdateConfig({ ...config, notifications })
     } catch {
@@ -77,14 +77,12 @@ export default function Notifications() {
   }
 
   const subText = native
-    ? 'Get wallet activity updates and reminders before known coin expiry. Android may delay reminders; open Arkade to renew.'
-    : isNativeIOS()
-      ? 'Get wallet activity notifications while Arkade is open. Background expiry reminders are not available on iPhone yet.'
-      : isNativeHost()
-        ? 'Get wallet activity notifications while Arkade is open. Background expiry reminders are not available on desktop.'
-        : notificationApiSupport
-          ? t('settings.notificationsIntro')
-          : t('settings.notificationsUnsupported')
+    ? t('native.notificationsAndroid')
+    : isNativeHost()
+      ? t('native.notificationsWhileOpen')
+      : notificationApiSupport
+        ? t('settings.notificationsIntro')
+        : t('settings.notificationsUnsupported')
 
   return (
     <>
@@ -100,7 +98,7 @@ export default function Notifications() {
           />
           {native && background?.permissionGranted === false ? (
             <p role='status' className='mt-3 text-sm text-neutral-600'>
-              Allow Arkade notifications and Wallet reminders in Android Settings → Apps → Arkade → Notifications.
+              {t('native.notificationsBlocked')}
             </p>
           ) : null}
         </Padded>

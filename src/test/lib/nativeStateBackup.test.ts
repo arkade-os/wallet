@@ -13,9 +13,11 @@ const mocks = vi.hoisted(() => ({
   validateSql: vi.fn(),
   values: new Map<string, string>(),
   setSecret: vi.fn(),
+  consoleError: vi.fn(),
 }))
 vi.mock('../../lib/nativeBridge', () => ({ isNativeHost: () => mocks.native }))
 vi.mock('../../lib/nativePlatform', () => ({ invokeWalletHost: mocks.invoke }))
+vi.mock('../../lib/logs', () => ({ consoleError: mocks.consoleError }))
 vi.mock('../../lib/secretStore', () => ({
   clearSecrets: async () => {
     mocks.values.clear()
@@ -36,7 +38,6 @@ vi.mock('../../lib/nativeRepositories', () => ({
 
 import {
   type NativeStatePayload,
-  assertNativeStateReady,
   collectNativeState,
   decodeNativeState,
   decryptNativeState,
@@ -44,13 +45,14 @@ import {
   encryptNativeState,
   exportNativeStateBackup,
   hasPendingNativeStateRestore,
+  importNativeStateBackup,
   restoreNativeState,
 } from '../../lib/nativeStateBackup'
 
 const publicKey = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
 const password = 'test backup password'
 const secret = base64.encode(new Uint8Array(64).fill(7))
-const sql = { version: 1 as const, namespace: `arkade-native-mutinynet-${publicKey}`, tables: {} }
+const sql = 'opaque host snapshot'
 const wallet = { network: 'mutinynet', pubkey: publicKey, nextRollover: 0 }
 const config = { operatorUrl: 'https://mutinynet.arkade.sh', pubkey: publicKey, walletMode: 'static' }
 const payload = (): NativeStatePayload => ({
@@ -94,7 +96,8 @@ beforeEach(() => {
   mocks.invoke.mockReset().mockResolvedValue(undefined)
   mocks.exportSql.mockReset().mockResolvedValue(sql)
   mocks.restoreSql.mockReset().mockResolvedValue(undefined)
-  mocks.validateSql.mockReset().mockImplementation(async (_network, _key, value) => value)
+  mocks.validateSql.mockReset().mockResolvedValue(undefined)
+  mocks.consoleError.mockReset()
   mocks.setSecret.mockReset().mockImplementation(async (key: string, value: string) => {
     mocks.values.set(key, value)
   })
@@ -264,10 +267,24 @@ describe('native recovery export and restore', () => {
     expect(JSON.parse(args.contents).format).toBe('arkade-native-state')
     expect(args.contents).not.toContain(secret)
     expect(args.contents).not.toContain(publicKey)
+
+    mocks.invoke.mockRejectedValueOnce(new Error('USER_CANCELLED'))
+    await expect(exportNativeStateBackup(password)).rejects.toThrow('USER_CANCELLED')
+    expect(mocks.consoleError).not.toHaveBeenCalled()
+    mocks.invoke.mockRejectedValueOnce(new Error('EACCES'))
+    await expect(exportNativeStateBackup(password)).rejects.toThrow('could not be saved')
+    expect(mocks.consoleError).toHaveBeenCalledWith(new Error('EACCES'), 'Wallet backup file')
   })
 
-  it.each([{ lockedByBiometrics: true }, { passkeyId: 'old-device' }])(
-    'refuses device-bound biometric exports and imports: %j',
+  it('names the reason when the file is not a wallet backup', async () => {
+    mocks.invoke.mockResolvedValueOnce('not a backup')
+    await expect(importNativeStateBackup(password)).rejects.toThrow('invalid or unsupported')
+    mocks.invoke.mockRejectedValueOnce(new Error('EACCES'))
+    await expect(importNativeStateBackup(password)).rejects.toThrow('could not be opened')
+  })
+
+  it.each([{ lockedByBiometrics: true }, { passkeyPrf: true }])(
+    'refuses a wallet that only a passkey of this device opens: %j',
     async (binding) => {
       localStorage.setItem('wallet', JSON.stringify({ ...wallet, ...binding }))
       localStorage.setItem('config', JSON.stringify(config))
@@ -288,7 +305,7 @@ describe('native recovery export and restore', () => {
 
   it('refuses to overwrite an existing wallet, even before native SQL preflight', async () => {
     localStorage.setItem('wallet', JSON.stringify(wallet))
-    await expect(restoreNativeState(await encrypted(payload()), password)).rejects.toThrow('empty app profile')
+    await expect(restoreNativeState(await encrypted(payload()), password)).rejects.toThrow('already holds wallet data')
     expect(mocks.validateSql).not.toHaveBeenCalled()
     expect(mocks.restoreSql).not.toHaveBeenCalled()
     expect(localStorage.getItem('wallet')).toBe(JSON.stringify(wallet))
@@ -313,18 +330,61 @@ describe('native recovery export and restore', () => {
     expect(hasPendingNativeStateRestore()).toBe(false)
   })
 
-  it('refuses existing orphaned vault credentials or unrelated IDB state', async () => {
+  it('refuses other wallet data and the key of another wallet, and accepts its own leftover key', async () => {
     const contents = await encrypted(payload())
     mocks.values.set(NSEC_STORAGE_KEY, secret)
-    await expect(restoreNativeState(contents, password)).rejects.toThrow('empty app profile')
+    await expect(restoreNativeState(contents, password)).rejects.toThrow('still holds the key of another wallet')
     mocks.values.clear()
+    mocks.values.set(MNEMONIC_STORAGE_KEY, secret)
     const db = await database('existing-state', 1, (db) => db.createObjectStore('records'))
     await transaction(db, ['records'], (tx) => {
       tx.objectStore('records').add('keep me', 'existing')
     })
     db.close()
-    await expect(restoreNativeState(contents, password)).rejects.toThrow('Existing wallet database state')
+    await expect(restoreNativeState(contents, password)).rejects.toThrow('already holds wallet data')
     expect(mocks.restoreSql).not.toHaveBeenCalled()
+    const emptied = await database('existing-state', 1)
+    await transaction(emptied, ['records'], (tx) => {
+      tx.objectStore('records').clear()
+    })
+    emptied.close()
+    await restoreNativeState(contents, password)
+    expect(mocks.values.get(MNEMONIC_STORAGE_KEY)).toBe(secret)
+  })
+
+  it('moves every setting of the app and leaves none of the new app behind', async () => {
+    localStorage.setItem('wallet', JSON.stringify({ ...wallet, passkeyId: 'unused', passkeyRpId: 'arkade.money' }))
+    localStorage.setItem('config', JSON.stringify(config))
+    localStorage.setItem('arkade-cash', 'unclaimed voucher')
+    localStorage.setItem('a-key-added-next-year', 'its value')
+    localStorage.setItem('logs', 'private diagnostics')
+    mocks.values.set(MNEMONIC_STORAGE_KEY, secret)
+    const contents = await encrypted(await collectNativeState())
+
+    localStorage.clear()
+    mocks.values.clear()
+    localStorage.setItem('config', JSON.stringify({ ...config, pubkey: '' }))
+    localStorage.setItem('left-by-the-new-app', 'stale')
+    localStorage.setItem('logs', 'new diagnostics')
+    await restoreNativeState(contents, password)
+
+    expect({ ...localStorage }).toEqual({
+      wallet: JSON.stringify({ ...wallet, lockedByBiometrics: false }),
+      config: JSON.stringify(config),
+      'arkade-cash': 'unclaimed voucher',
+      'a-key-added-next-year': 'its value',
+      logs: 'new diagnostics',
+    })
+  })
+
+  it('replaces the empty databases of the new app, also when they have another schema', async () => {
+    const state = payload()
+    const store = { keyPath: null, autoIncrement: false, indexes: [] }
+    state.indexedDb = [{ name: 'app', version: 2, stores: [{ ...store, name: 'new', rows: [{ key: 1, value: 'a' }] }] }]
+    ;(await database('app', 5, (db) => db.createObjectStore('old'))).close()
+    ;(await database('unused', 1, (db) => db.createObjectStore('old'))).close()
+    await restoreNativeState(await encrypted(state), password)
+    expect(await indexedDB.databases()).toEqual([{ name: 'app', version: 2 }])
   })
 
   it('restores full swap recovery state over only the SDK public markets cache in a fresh profile', async () => {
@@ -365,9 +425,7 @@ describe('native recovery export and restore', () => {
       tx.objectStore('swapRecords').add({ id: 'funded-swap', preimage: new Uint8Array([9]) })
     })
     db.close()
-    await expect(restoreNativeState(await encrypted(payload()), password)).rejects.toThrow(
-      'Existing wallet database state',
-    )
+    await expect(restoreNativeState(await encrypted(payload()), password)).rejects.toThrow('already holds wallet data')
     expect(await warm.getSwapRecord('funded-swap')).toBeDefined()
     expect((await warm.getCachedMarkets('mutinynet', 'registry'))?.fetchedAt).toBe(999)
     expect(mocks.restoreSql).not.toHaveBeenCalled()
@@ -396,23 +454,25 @@ describe('native recovery export and restore', () => {
       },
     ]
     await expect(restoreNativeState(await encrypted(broken), password)).rejects.toThrow('invalid or unsupported')
-    mocks.validateSql.mockRejectedValueOnce(new Error('Incompatible SQL schema'))
-    await expect(restoreNativeState(await encrypted(payload()), password)).rejects.toThrow('Incompatible SQL schema')
+    mocks.validateSql.mockRejectedValueOnce(new Error('INVALID_BACKUP: no such table'))
+    await expect(restoreNativeState(await encrypted(payload()), password)).rejects.toThrow('invalid or unsupported')
+    mocks.validateSql.mockRejectedValueOnce(new Error('NOT_EMPTY'))
+    await expect(restoreNativeState(await encrypted(payload()), password)).rejects.toThrow('already holds wallet data')
     expect(mocks.restoreSql).not.toHaveBeenCalled()
+    expect(mocks.consoleError).not.toHaveBeenCalled()
     expect(hasPendingNativeStateRestore()).toBe(false)
   })
 
   it('keeps a failed restore closed and retries only the same encrypted backup', async () => {
     const contents = await encrypted(payload())
-    mocks.restoreSql.mockRejectedValueOnce(new Error('Storage failure'))
-    await expect(restoreNativeState(contents, password)).rejects.toThrow('Storage failure')
+    mocks.restoreSql.mockRejectedValueOnce(new Error('disk I/O error'))
+    await expect(restoreNativeState(contents, password)).rejects.toThrow('could not read or write its data')
+    expect(mocks.consoleError).toHaveBeenCalledWith(new Error('disk I/O error'), 'Wallet database backup')
     expect(localStorage.getItem('wallet')).toBeNull()
     expect(hasPendingNativeStateRestore()).toBe(true)
-    expect(() => assertNativeStateReady()).toThrow('Finish restoring')
     await expect(restoreNativeState(await encrypted(payload()), password)).rejects.toThrow('same backup file')
     await restoreNativeState(contents, password)
     expect(hasPendingNativeStateRestore()).toBe(false)
-    expect(() => assertNativeStateReady()).not.toThrow()
     expect(localStorage.getItem('wallet')).not.toBeNull()
   })
 

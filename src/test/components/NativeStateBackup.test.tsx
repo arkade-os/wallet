@@ -148,7 +148,7 @@ describe('native state backup controls', () => {
       target: { value: 'different password' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
-    expect(screen.getByText('The backup passwords do not match.')).toBeInTheDocument()
+    expect(screen.getByText('Passwords must match')).toBeInTheDocument()
     expect(mocks.exportState).not.toHaveBeenCalled()
     fireEvent.change(screen.getByPlaceholderText('Repeat your backup password'), {
       target: { value: 'local backup password' },
@@ -176,7 +176,7 @@ describe('native state backup controls', () => {
       target: { value: 'local backup password' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Choose backup and restore' }))
-    expect(screen.getByText('Confirm that you have the wallet recovery details.')).toBeInTheDocument()
+    expect(screen.getByText('Confirm that you have the original wallet password.')).toBeInTheDocument()
     expect(mocks.importState).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: 'Choose backup and restore' }))
@@ -287,26 +287,23 @@ describe('native state backup controls', () => {
     expect(mocks.exportState).not.toHaveBeenCalled()
   })
 
-  it.each(['USER_CANCELLED', new Error('USER_CANCELLED')])(
-    'quietly handles native file-picker cancellation: %s',
-    async (cancelled) => {
-      const onError = vi.fn()
-      const exported = vi.fn()
-      mocks.exportState.mockRejectedValueOnce(cancelled)
-      render(<NativeStateBackup mode='export' onError={onError} onExported={exported} />)
-      fireEvent.click(screen.getByRole('button', { name: 'Export encrypted wallet backup' }))
-      fireEvent.change(screen.getByPlaceholderText('At least 12 characters'), {
-        target: { value: 'local backup password' },
-      })
-      fireEvent.change(screen.getByPlaceholderText('Repeat your backup password'), {
-        target: { value: 'local backup password' },
-      })
-      fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
-      await waitFor(() => expect(screen.queryByPlaceholderText('At least 12 characters')).toBeNull())
-      expect(onError).not.toHaveBeenCalled()
-      expect(exported).not.toHaveBeenCalled()
-      expect(screen.queryByTestId('error-message')).toBeNull()
-      expect(screen.queryByText('Encrypted wallet backup saved. Keep its password somewhere safe.')).toBeNull()
-    },
-  )
+  it('quietly handles native file-picker cancellation', async () => {
+    const onError = vi.fn()
+    const exported = vi.fn()
+    mocks.exportState.mockRejectedValueOnce(new Error('USER_CANCELLED'))
+    render(<NativeStateBackup mode='export' onError={onError} onExported={exported} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Export encrypted wallet backup' }))
+    fireEvent.change(screen.getByPlaceholderText('At least 12 characters'), {
+      target: { value: 'local backup password' },
+    })
+    fireEvent.change(screen.getByPlaceholderText('Repeat your backup password'), {
+      target: { value: 'local backup password' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
+    await waitFor(() => expect(screen.queryByPlaceholderText('At least 12 characters')).toBeNull())
+    expect(onError).not.toHaveBeenCalled()
+    expect(exported).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('error-message')).toBeNull()
+    expect(screen.queryByText('Encrypted wallet backup saved. Keep its password somewhere safe.')).toBeNull()
+  })
 })

@@ -1,3 +1,4 @@
+use super::allowed_key;
 use std::io::{Read, Write};
 use std::{ptr, slice};
 use windows_sys::Win32::{
@@ -14,7 +15,6 @@ use windows_sys::Win32::{
     },
 };
 use zeroize::Zeroizing;
-use super::allowed_key;
 
 const UNAVAILABLE: &str = "Secure storage unavailable";
 
@@ -244,9 +244,18 @@ mod tests {
     fn windows_credentials_reject_unsupported_keys_before_access() {
         let namespace = format!("native-plugin-test-invalid-{}", std::process::id());
         for key in ["", "password", "ENCRYPTED_MNEMONIC", "encrypted_mnemonic\0"] {
-            assert_eq!(secret_get(&namespace, key), Err("Unsupported wallet secret".into()));
-            assert_eq!(secret_set(&namespace, key, b"not-seen"), Err("Unsupported wallet secret".into()));
-            assert_eq!(secret_remove(&namespace, key), Err("Unsupported wallet secret".into()));
+            assert_eq!(
+                secret_get(&namespace, key),
+                Err("Unsupported wallet secret".into())
+            );
+            assert_eq!(
+                secret_set(&namespace, key, b"not-seen"),
+                Err("Unsupported wallet secret".into())
+            );
+            assert_eq!(
+                secret_remove(&namespace, key),
+                Err("Unsupported wallet secret".into())
+            );
         }
     }
 }

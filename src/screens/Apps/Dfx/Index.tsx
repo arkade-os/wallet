@@ -59,8 +59,11 @@ export default function AppDfx() {
               </Text>
             ) : isNativeHost() ? (
               <>
-                <Text wrap>Continue with DFX in your browser to buy or sell bitcoin.</Text>
-                <Button label='Open DFX' onClick={() => window.open(dfxUrl!, '_blank', 'noopener,noreferrer')} />
+                <Text wrap>{t('native.dfxContinue')}</Text>
+                <Button
+                  label={t('native.dfxOpen')}
+                  onClick={() => window.open(dfxUrl!, '_blank', 'noopener,noreferrer')}
+                />
               </>
             ) : (
               <iframe

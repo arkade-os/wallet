@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { WalletContext } from '../../providers/wallet'
 import { SwapsContext } from '../../providers/swaps'
 import NativeWalletBackup from '../../components/NativeWalletBackup'
+import type { Wallet } from '../../lib/types'
 import { mockWalletContextValue } from './mocks'
 
 const mocks = vi.hoisted(() => ({ pause: vi.fn(), lock: vi.fn(), collect: vi.fn(), success: vi.fn(), error: vi.fn() }))
@@ -33,12 +34,12 @@ vi.mock('../../components/NativeStateBackup', () => ({
   ),
 }))
 
-function mount(biometric = false) {
+function mount(unlock: Partial<Wallet> = {}) {
   return render(
     <WalletContext.Provider
       value={{
         ...mockWalletContextValue,
-        wallet: { nextRollover: 0, lockedByBiometrics: biometric },
+        wallet: { nextRollover: 0, ...unlock },
         lockWallet: mocks.lock,
       }}
     >
@@ -84,8 +85,8 @@ it('waits for swap drain then wallet lock before collecting a backup, including 
   expect(order).toEqual(['dispose swaps', 'lock wallet', 'collect backup'])
 })
 
-it('leaves a biometric wallet untouched until it has a restorable wallet password', async () => {
-  mount(true)
+it.each([{ lockedByBiometrics: true }, { passkeyPrf: true }])('leaves a wallet with %j untouched', async (unlock) => {
+  mount(unlock)
   fireEvent.click(screen.getByText('Export fixture'))
   await waitFor(() =>
     expect(mocks.error).toHaveBeenCalledWith('Switch to a wallet password before creating this backup.'),

@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
-use tauri::Manager;
 #[cfg(desktop)]
 use tauri::Emitter;
+use tauri::Manager;
 use tauri::{plugin::TauriPlugin, AppHandle, Runtime, WebviewWindow};
 use zeroize::Zeroizing;
 mod backup;
@@ -479,7 +479,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         ])
         .setup(|_app, _api| {
             #[cfg(desktop)]
-            _app.manage(std::sync::Mutex::new(desktop_intents::DesktopIntents::default()));
+            _app.manage(std::sync::Mutex::new(
+                desktop_intents::DesktopIntents::default(),
+            ));
             #[cfg(target_os = "android")]
             _app.manage(Mobile::<R>(
                 _api.register_android_plugin("io.arkade.wallet", "WalletPlugin")?,
