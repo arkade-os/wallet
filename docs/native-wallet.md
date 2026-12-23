@@ -29,6 +29,11 @@ native app uses one connection for everything, tries it again after a start with
 network, and shares one watch per address, because Electrum lets a second watch replace
 the first.
 
+The screens read the database, as in the browser app, so the wallet also opens and shows
+its coins and history while the operator or the chain is away. Two things then wait for
+the chain: the rows of on-chain deposits, and the balance, which is unknown until the
+chain has answered once. Whatever spends asks the operator for the coins.
+
 Password-encrypted credentials receive an additional Android Keystore, Windows
 Credential Manager, macOS Keychain or Linux Secret Service layer. iOS items are
 non-synchronizing, device-only and accessible while unlocked. Startup fails closed

@@ -804,14 +804,15 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
     try {
       if (isFirstLoad) setLoadingStatus(t('loading.fetchingCoins'))
-      const vtxos = await getVtxos(swWallet)
+      const reader = swWallet instanceof ForegroundWallet ? await swWallet.reader() : swWallet
+      const vtxos = await getVtxos(reader)
       // Fetched apart from the set above, which must not learn about exits —
       // see `getUnrolledVtxos`. Cheap: the worker answers both from its local
       // repo, so this is a postMessage, not a request.
-      const unrolledVtxos = await getUnrolledVtxos(swWallet)
+      const unrolledVtxos = await getUnrolledVtxos(reader)
       if (isFirstLoad) setLoadingStatus(t('loading.fetchingTransactions'))
-      const regularActivities = await getActivities(swWallet)
-      const vouchers = await cashActivities(swWallet, cashRecordsRef.current).catch((error) => {
+      const regularActivities = await getActivities(reader)
+      const vouchers = await cashActivities(reader, cashRecordsRef.current).catch((error) => {
         consoleError(error, 'Failed to load Arkade Cash activity')
         return []
       })
@@ -826,7 +827,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       // up what the store says.
       const lnSends = await lnSendViews()
       if (isFirstLoad) setLoadingStatus(t('loading.updatingBalance'))
-      const { total, available, assets, availableAssets, unrolled, boarding } = await getBalance(swWallet)
+      const { total, available, assets, availableAssets, unrolled, boarding } = await getBalance(reader)
       if (boarding?.loaded === false) setBalance(-1)
       else setBalance(total - unrolled)
       // An exited coin is no longer Arkade money: it cannot be spent offchain,

@@ -2,7 +2,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { useContext, useState } from 'react'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { MnemonicIdentity, SingleKey } from '@arkade-os/sdk'
+import { MnemonicIdentity, SingleKey, TxType } from '@arkade-os/sdk'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
 import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
@@ -200,6 +200,28 @@ describe('software credentials in the native wallet host', () => {
     expect(localStorage.getItem('encrypted_private_key')).toBeNull()
     expect(mocks.softwareSetup).not.toHaveBeenCalled()
   })
+})
+
+it('shows what the database holds, so that an outage hides nothing', async () => {
+  const offline = vi.fn().mockRejectedValue(new Error('offline'))
+  const key = { arkTxid: 'a'.repeat(64), boardingTxid: '', commitmentTxid: '' }
+  const received = { key, type: TxType.TxReceived, amount: 700, createdAt: 1, settled: true }
+  Object.assign(runtime, {
+    getVtxos: offline,
+    getActivityHistory: offline,
+    getBalance: offline,
+    reader: async () => ({
+      getVtxos: async () => [{ value: 700 }],
+      getActivityHistory: async () => [{ id: 'row', txs: [received], amount: 700, createdAt: 1, settled: true }],
+      arkadeCash: async () => ({ action: 'activities', activities: [] }),
+      getBalance: async () => ({ total: 700, available: 700, unrolled: 0, assets: [], availableAssets: [] }),
+    }),
+  })
+  mount()
+  await act(() => context.initWallet({ mnemonic }))
+  await act(() => context.reloadWallet())
+  expect(context).toMatchObject({ balance: 700, vtxos: { spendable: [{ value: 700 }] }, txs: [{ amount: 700 }] })
+  expect(context).toMatchObject({ dataReady: true, loadError: null })
 })
 
 describe('resetting the native wallet', () => {

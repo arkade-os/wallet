@@ -6,6 +6,7 @@ import {
   arkadeCashId,
   arkadeCashResolver,
   createArkadeCashTracker,
+  isRetryableProviderError,
   readArkadeCash,
   RestExecutorProvider,
   RestIndexerProvider,
@@ -17,6 +18,7 @@ import {
   type ArkadeCashRequest,
   type ArkadeCashResponse,
   type ContractManager,
+  type GetVtxosOptions,
   type NetworkName,
   type ProviderConnectionState,
   type VtxoManager,
@@ -24,8 +26,10 @@ import {
 } from '@arkade-os/sdk'
 import { electrumProvider } from './electrum'
 import { consoleError } from './logs'
+import { sleep } from './sleep'
 
-const PENDING_SEND_RETRY_MS = 10_000
+const RETRY_MS = 10_000
+const READ_LIMIT_MS = 10_000
 
 type OpenOptions = Pick<WalletConfig, 'identity' | 'settlementConfig' | 'walletMode'> & {
   network: NetworkName
@@ -43,7 +47,6 @@ export class ForegroundWallet extends Wallet {
   clearStorage: () => Promise<void> = async () => {}
   private contracts?: Promise<ContractManager>
   private closing?: Promise<void>
-  private pendingSendTimer?: ReturnType<typeof setTimeout>
   private subscriptions: (() => void)[] = []
 
   /**
@@ -93,9 +96,42 @@ export class ForegroundWallet extends Wallet {
       await wallet.clear()
       throw error
     }
-    void wallet.finishPendingSends()
+    void wallet.retry('Unable to finish an interrupted payment', async () => {
+      if (wallet.hasDeferredPendingTxRecovery) await wallet.resumeDeferredPendingTxs(() => !wallet.closing)
+    })
+    void wallet.retry('Unable to read the on-chain coins', async () => {
+      // The stored balance counts as unknown until the chain has answered once.
+      await wallet.getBoardingUtxos()
+      wallet.post('UTXO_UPDATE', { coins: [] })
+    })
     wallet.watchPayments().catch((error) => consoleError(error, 'Unable to watch incoming payments'))
     return wallet
+  }
+
+  /**
+   * This wallet as the screen reads it: from the database, like the service worker, so that an outage does not hide
+   * the coins. Whatever spends needs the live reads of the wallet itself.
+   */
+  async reader(): Promise<ForegroundWallet> {
+    const limit = sleep(READ_LIMIT_MS)
+    // The operator can announce a coin before it lists it. The worker stores what is announced, here a sync catches up.
+    const sync = this.getContractManager().then((contracts) => contracts.refreshVtxos())
+    await Promise.race([sync.catch(() => undefined), limit])
+    return Object.create(this, {
+      getBalance: { value: () => this.getStoredBalance() },
+      contractSnapshot: { value: () => this.contractSnapshotStored() },
+      // No repository keeps these: without the chain, only the rows of on-chain deposits are missing.
+      getBoardingTxs: {
+        value: () => this.getBoardingTxs().catch(() => ({ boardingTxs: [], commitmentsToIgnore: new Set() })),
+      },
+      // The history asks it for the dates of some rows, and estimates those that are missing.
+      indexerProvider: {
+        value: {
+          getVtxos: (options: GetVtxosOptions) =>
+            Promise.race([this.indexerProvider.getVtxos(options), limit.then(() => ({ vtxos: [] }))]),
+        },
+      },
+    })
   }
 
   async getStatus(): Promise<{ walletInitialized: boolean; providerConnectionState?: ProviderConnectionState }> {
@@ -149,8 +185,8 @@ export class ForegroundWallet extends Wallet {
     const activity = new ActivityRegistry()
     activity.use(arkadeCashResolver(tracker))
     // The SDK has no public builder for one resolver, so its history method runs against this registry.
-    const history = { activity, getTransactionHistory: () => this.getTransactionHistory() }
-    const activities = await super.getActivityHistory.call(history as unknown as ForegroundWallet)
+    const history: ForegroundWallet = Object.create(this, { activity: { value: activity } })
+    const activities = await history.getActivityHistory()
     return activities.filter(({ intent }) => intent?.kind === 'arkade-cash')
   }
 
@@ -160,37 +196,40 @@ export class ForegroundWallet extends Wallet {
   }
 
   private async stop(): Promise<void> {
-    clearTimeout(this.pendingSendTimer)
     for (const unsubscribe of this.subscriptions.splice(0)) unsubscribe()
     await this.dispose().catch((error) => consoleError(error, 'Error closing the wallet'))
     this.contracts = undefined
   }
 
-  private async finishPendingSends(): Promise<void> {
-    if (!this.hasDeferredPendingTxRecovery) return
-    try {
-      await this.resumeDeferredPendingTxs(() => !this.closing)
-    } catch (error) {
-      if (this.closing) return
-      // Still deferred means the failure was transient, such as being offline.
-      if (this.hasDeferredPendingTxRecovery)
-        this.pendingSendTimer = setTimeout(() => void this.finishPendingSends(), PENDING_SEND_RETRY_MS)
-      else consoleError(error, 'Unable to finish an interrupted payment')
+  /** Repeats `action` until it works. A reason that is no outage can come back every time, so it is logged once. */
+  private async retry(failure: string, action: () => Promise<void>): Promise<void> {
+    const reported = new Set<string>()
+    while (!this.closing) {
+      try {
+        return await action()
+      } catch (error) {
+        if (this.closing) return
+        if (!isRetryableProviderError(error) && !reported.has(String(error))) consoleError(error, failure)
+        reported.add(String(error))
+        await sleep(RETRY_MS)
+      }
     }
   }
 
+  private post(type: string, payload: unknown): void {
+    if (!this.closing) this.messages.dispatchEvent(new MessageEvent('message', { data: { type, payload } }))
+  }
+
   private async watchPayments(): Promise<void> {
-    const post = (type: string, payload: unknown) =>
-      this.messages.dispatchEvent(new MessageEvent('message', { data: { type, payload } }))
     const own = (unsubscribe: () => void) => {
       if (this.closing) unsubscribe()
       else this.subscriptions.push(unsubscribe)
     }
     const contracts = await this.getContractManager()
-    own(contracts.onContractEvent((event) => post('CONTRACT_EVENT', { event })))
+    own(contracts.onContractEvent((event) => this.post('CONTRACT_EVENT', { event })))
     own(
       await this.notifyIncomingFunds(({ type, ...funds }) =>
-        post(type === 'vtxo' ? 'VTXO_UPDATE' : 'UTXO_UPDATE', funds),
+        this.post(type === 'vtxo' ? 'VTXO_UPDATE' : 'UTXO_UPDATE', funds),
       ),
     )
   }
