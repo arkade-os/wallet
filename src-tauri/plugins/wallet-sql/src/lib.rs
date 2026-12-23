@@ -299,6 +299,19 @@ impl Databases {
         connections.insert(namespace.to_owned(), Arc::clone(&connection));
         Ok(connection)
     }
+
+    /// Deletes every wallet database, also those that no stored wallet names any more.
+    fn erase(&self) -> Result<(), String> {
+        let mut connections = self.connections.lock().map_err(|_| UNAVAILABLE)?;
+        // Closes the files first: Windows does not delete an open one.
+        connections.clear();
+        match std::fs::remove_dir_all(&self.directory) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err("Unable to delete wallet storage".into())
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 fn parameters(values: Vec<Value>) -> Result<Vec<SqlValue>, String> {
@@ -476,6 +489,13 @@ async fn restore<R: Runtime>(
     .await
 }
 
+#[tauri::command]
+async fn erase<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Databases>().erase())
+        .await
+        .map_err(|_| "Wallet storage operation interrupted".to_owned())?
+}
+
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::new("wallet-sql")
         .invoke_handler(tauri::generate_handler![
@@ -483,7 +503,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             all,
             snapshot,
             validate_snapshot,
-            restore
+            restore,
+            erase
         ])
         .setup(|app, _| {
             app.manage(Databases {
@@ -811,6 +832,30 @@ mod tests {
             .1,
             vec![vec![json!("persisted")]]
         );
+    }
+
+    #[test]
+    fn erase_removes_every_wallet_and_a_new_one_can_start() {
+        let directory = Directory::new("erase");
+        let databases = directory.open();
+        assert!(databases.erase().is_ok());
+        for network in ["mutinynet", "regtest"] {
+            let connection = databases.connection(&namespace(network)).unwrap();
+            let connection = connection.lock().unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE ark_wallet_state (payload TEXT);
+                     INSERT INTO ark_wallet_state VALUES ('old wallet');
+                     BEGIN;",
+                )
+                .unwrap();
+        }
+        databases.erase().unwrap();
+        assert!(databases
+            .require_no_other_wallet(&namespace("bitcoin"))
+            .is_ok());
+        let restarted = databases.connection(&namespace("mutinynet")).unwrap();
+        assert!(table_names(&restarted.lock().unwrap()).unwrap().is_empty());
     }
 
     #[cfg(unix)]

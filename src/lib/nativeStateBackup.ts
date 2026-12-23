@@ -5,8 +5,14 @@ import { translate } from './i18n'
 import { getActiveLanguage } from './language'
 import { consoleError } from './logs'
 import { invokeWalletHost } from './nativePlatform'
-import { exportNativeSqlState, restoreNativeSqlState, validateNativeSqlState } from './nativeRepositories'
-import { getSecretStore } from './secretStore'
+import {
+  eraseNativeDatabases,
+  exportNativeSqlState,
+  restoreNativeSqlState,
+  validateNativeSqlState,
+} from './nativeRepositories'
+import { getSecretStore, hasSecret, type SecretKey } from './secretStore'
+import { clearStorage, getStorageItem } from './storage'
 import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
 
 const FORMAT = 'arkade-native-state'
@@ -16,7 +22,7 @@ const MAX_ROWS = 100_000
 const MAX_NODES = 1_000_000
 const STAGING_KEY = 'arkade-native-state-import'
 const aad = new TextEncoder().encode(`${FORMAT}:1`)
-const credentialKeys = [MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY] as const
+const credentialKeys: SecretKey[] = [MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY]
 // Logs are private diagnostics, and credentials belong to the operating system's vault.
 const neverBackedUp: string[] = ['logs', STAGING_KEY, ...credentialKeys]
 
@@ -39,7 +45,7 @@ export type NativeStatePayload = {
   network: NetworkName
   publicKey: string
   localStorage: Record<string, string>
-  credentials: Record<(typeof credentialKeys)[number], string | null>
+  credentials: Record<SecretKey, string | null>
   indexedDb: DatabaseState[]
   /** Opaque: only the host reads it. */
   sqlite: string
@@ -440,6 +446,10 @@ function deleteDatabase(name: string): Promise<void> {
   })
 }
 
+async function deleteDatabases(): Promise<void> {
+  for (const { name } of await indexedDB.databases()) if (name !== undefined) await deleteDatabase(name)
+}
+
 async function readDatabase(info: IDBDatabaseInfo): Promise<DatabaseState> {
   const db = await openDatabase(info.name!)
   try {
@@ -699,14 +709,28 @@ export function hasPendingNativeStateRestore(): boolean {
   return localStorage.getItem(STAGING_KEY) !== null
 }
 
+/** `kept` names the keys that were in the vault before the restore, where one can be the last copy. */
+const pendingRestore = () =>
+  getStorageItem<{ hash: string; kept: SecretKey[] }>(STAGING_KEY, { hash: '', kept: credentialKeys }, JSON.parse)
+
+/** Empties the app. Only for a user who has confirmed that every key but those in `keep` may go. */
+export async function eraseNativeState(keep?: SecretKey[]): Promise<void> {
+  await eraseNativeDatabases().catch(hostDatabaseFailure)
+  await deleteDatabases()
+  // Last, because the marker of a pending restore goes with it: until then the app can repeat this.
+  await clearStorage(keep)
+}
+
+export const discardNativeStateRestore = (): Promise<void> => eraseNativeState(pendingRestore().kept)
+
 // The one store that fills up before a wallet exists: a cache of public market data.
 const isCache = (db: DatabaseState, store: StoreState) => db.name === 'arkade-intents' && store.name === 'markets'
 
 /** A restore may only replace an app without a wallet, or what an interrupted restore of the same file left. */
 async function assertRestorable(payload: NativeStatePayload, backupHash: string): Promise<void> {
-  const pending = localStorage.getItem(STAGING_KEY)
-  if (pending !== null && pending !== backupHash) throw new Error(t('nativeBackup.otherBackup'))
-  if (pending === null && existingWallet()) throw new Error(t('nativeBackup.notEmpty'))
+  const pending = hasPendingNativeStateRestore()
+  if (pending && pendingRestore().hash !== backupHash) throw new Error(t('nativeBackup.otherBackup'))
+  if (!pending && existingWallet()) throw new Error(t('nativeBackup.notEmpty'))
   const store = getSecretStore()
   for (const key of credentialKeys) {
     // An entry can outlive its app in the vault, for example on iOS. The user may still need it.
@@ -716,8 +740,7 @@ async function assertRestorable(payload: NativeStatePayload, backupHash: string)
   for (const db of await databases()) {
     if (db.stores.every((store) => store.rows.length === 0 || isCache(db, store))) continue
     const restored = payload.indexedDb.find((item) => item.name === db.name)
-    if (pending === null || !restored || canonical(db) !== canonical(restored))
-      throw new Error(t('nativeBackup.notEmpty'))
+    if (!pending || !restored || canonical(db) !== canonical(restored)) throw new Error(t('nativeBackup.notEmpty'))
   }
 }
 
@@ -820,9 +843,10 @@ export async function restoreNativeState(contents: string, password: string): Pr
   await validateNativeSqlState(payload, payload.sqlite).catch(hostDatabaseFailure)
 
   // From here on the app opens only this restore, until its last step removes the marker.
-  localStorage.setItem(STAGING_KEY, backupHash)
+  if (!hasPendingNativeStateRestore())
+    localStorage.setItem(STAGING_KEY, JSON.stringify({ hash: backupHash, kept: credentialKeys.filter(hasSecret) }))
   await restoreNativeSqlState(payload, payload.sqlite).catch(hostDatabaseFailure)
-  for (const db of await databases()) await deleteDatabase(db.name)
+  await deleteDatabases()
   for (const db of payload.indexedDb) await restoreDatabase(db)
   const store = getSecretStore()
   for (const key of credentialKeys) {

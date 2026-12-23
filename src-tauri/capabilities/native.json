@@ -23,6 +23,7 @@
     "wallet:allow-import-backup",
     "wallet-sql:allow-run",
     "wallet-sql:allow-all",
+    "wallet-sql:allow-erase",
     "wallet-sql:allow-snapshot",
     "wallet-sql:allow-validate-snapshot",
     "wallet-sql:allow-restore"

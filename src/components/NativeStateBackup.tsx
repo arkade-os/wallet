@@ -1,7 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { extractError } from '../lib/error'
 import { isNativeHost } from '../lib/nativeBridge'
-import { exportNativeStateBackup, importNativeStateBackup } from '../lib/nativeStateBackup'
+import {
+  exportNativeStateBackup,
+  hasPendingNativeStateRestore,
+  importNativeStateBackup,
+} from '../lib/nativeStateBackup'
 import { useClearOnBackground } from '../hooks/useClearOnBackground'
 import { useTranslation } from '../providers/language'
 import Button from './Button'
@@ -30,6 +34,7 @@ export default function NativeStateBackup({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  const resuming = useRef(hasPendingNativeStateRestore())
   const { t } = useTranslation()
   useClearOnBackground(() => {
     setPassword('')
@@ -45,6 +50,8 @@ export default function NativeStateBackup({
     setConfirmation('')
     setAccepted(false)
     setError('')
+    // A restore that stopped halfway comes before everything else, and the boot asks how to go on with it.
+    if (!resuming.current && hasPendingNativeStateRestore()) window.location.reload()
   }
   const submit = async () => {
     if (busy) return

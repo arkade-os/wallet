@@ -80,8 +80,9 @@ the wallet opens again without an unlock. A wallet without a password can be exp
 
 An empty profile restores through **Restore wallet → Restore encrypted wallet
 backup**. The SQLite part records its own table definitions, so a backup of an older
-app version still restores and the SDK then upgrades it. Interrupted imports block
-startup and can resume from the same file.
+app version still restores and the SDK then upgrades it. An interrupted import blocks
+startup until you finish it with the same file or discard it. Discarding erases what the
+import wrote to the device; a key that was in the vault before stays.
 Back closes an idle password sheet; submitted imports keep ownership until finished.
 Unsubmitted password fields clear on backgrounding; submitted operations continue
 with their confirmed password. Signer-bearing backups are not software-wallet backups.

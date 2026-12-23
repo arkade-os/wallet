@@ -96,7 +96,7 @@ export async function saveSecret(key: SecretKey, value: string, isSame: () => Pr
   for (const other of keys) if (other !== key) await store.removeItem(other)
 }
 
-export async function clearSecrets(): Promise<void> {
+export async function clearSecrets(keep: SecretKey[] = []): Promise<void> {
   const store = getSecretStore()
-  for (const key of keys) await store.removeItem(key)
+  for (const key of keys) if (!keep.includes(key)) await store.removeItem(key)
 }

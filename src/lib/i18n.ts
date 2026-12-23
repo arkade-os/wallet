@@ -514,6 +514,10 @@ export const translations = {
       chooseFile: 'Choose backup and restore',
       confirmPassword: 'Confirm backup password',
       databaseFailed: 'The app could not read or write its data. Try again.',
+      discard: 'Discard restore',
+      discardHint:
+        'This removes the wallet data and the key that the restore has written to this device. Your backup file does not change.',
+      discardTitle: 'Discard this restore?',
       encryptAndSave: 'Encrypt and save file',
       exportFailed: 'The backup could not be saved. Try again.',
       exportHint:
@@ -522,7 +526,8 @@ export const translations = {
       exportPauses: 'Saving pauses your wallet and active payments. They continue afterwards.',
       exportTitle: 'Back up wallet',
       finishRestore: 'Finish restoring your wallet',
-      finishRestoreHint: 'Select the same encrypted backup to complete the interrupted restore.',
+      finishRestoreHint:
+        'Select the same encrypted backup to complete the interrupted restore. If you cannot, discard it and start again.',
       havePassword: 'I have the original wallet password.',
       havePasswordFirst: 'Confirm that you have the original wallet password.',
       importFailed: 'The backup file could not be opened. Try again.',
@@ -533,7 +538,7 @@ export const translations = {
       minPassword: 'At least 12 characters',
       needsPassword: 'Switch to a wallet password before creating this backup.',
       notEmpty: 'This app already holds wallet data. Reset the wallet before you restore another one.',
-      otherBackup: 'Finish the interrupted restore first, with the same backup file.',
+      otherBackup: 'Finish the interrupted restore with the same backup file, or discard it.',
       otherKey:
         'The secure storage of this device still holds the key of another wallet. To remove that key, create a new wallet here and reset it. Then restore again.',
       password: 'Backup password',
@@ -1657,6 +1662,10 @@ export const translations = {
       chooseFile: 'Elegir respaldo y restaurar',
       confirmPassword: 'Confirmar contraseña del respaldo',
       databaseFailed: 'La app no pudo leer o escribir sus datos. Vuelve a intentarlo.',
+      discard: 'Descartar la restauración',
+      discardHint:
+        'Se eliminarán los datos de la wallet y la clave que la restauración haya guardado en este dispositivo. Tu archivo de respaldo no cambia.',
+      discardTitle: '¿Descartar esta restauración?',
       encryptAndSave: 'Cifrar y guardar archivo',
       exportFailed: 'No se pudo guardar el respaldo. Vuelve a intentarlo.',
       exportHint:
@@ -1665,7 +1674,8 @@ export const translations = {
       exportPauses: 'Al guardar se pausan tu wallet y los pagos activos. Después continúan.',
       exportTitle: 'Respaldar wallet',
       finishRestore: 'Termina de restaurar tu wallet',
-      finishRestoreHint: 'Selecciona el mismo respaldo cifrado para completar la restauración interrumpida.',
+      finishRestoreHint:
+        'Selecciona el mismo respaldo cifrado para completar la restauración interrumpida. Si no puedes, descártala y empieza de nuevo.',
       havePassword: 'Tengo la contraseña original de la wallet.',
       havePasswordFirst: 'Confirma que tienes la contraseña original de la wallet.',
       importFailed: 'No se pudo abrir el archivo de respaldo. Vuelve a intentarlo.',
@@ -1676,7 +1686,7 @@ export const translations = {
       minPassword: 'Al menos 12 caracteres',
       needsPassword: 'Cambia a una contraseña de wallet antes de crear este respaldo.',
       notEmpty: 'Esta app ya contiene datos de una wallet. Restablécela antes de restaurar otra.',
-      otherBackup: 'Termina primero la restauración interrumpida, con el mismo archivo de respaldo.',
+      otherBackup: 'Termina la restauración interrumpida con el mismo archivo de respaldo, o descártala.',
       otherKey:
         'El almacenamiento seguro de este dispositivo todavía guarda la clave de otra wallet. Para eliminar esa clave, crea aquí una wallet nueva y restablécela. Después, restaura de nuevo.',
       password: 'Contraseña del respaldo',
@@ -2807,6 +2817,10 @@ export const translations = {
       chooseFile: 'Escolher backup e restaurar',
       confirmPassword: 'Confirmar senha do backup',
       databaseFailed: 'O app não conseguiu ler ou gravar seus dados. Tente novamente.',
+      discard: 'Descartar a restauração',
+      discardHint:
+        'Isso remove os dados da carteira e a chave que a restauração tenha gravado neste dispositivo. Seu arquivo de backup não muda.',
+      discardTitle: 'Descartar esta restauração?',
       encryptAndSave: 'Criptografar e salvar arquivo',
       exportFailed: 'Não foi possível salvar o backup. Tente novamente.',
       exportHint:
@@ -2815,7 +2829,8 @@ export const translations = {
       exportPauses: 'Ao salvar, sua carteira e os pagamentos ativos são pausados. Depois, eles continuam.',
       exportTitle: 'Fazer backup da carteira',
       finishRestore: 'Conclua a restauração da sua carteira',
-      finishRestoreHint: 'Selecione o mesmo backup criptografado para concluir a restauração interrompida.',
+      finishRestoreHint:
+        'Selecione o mesmo backup criptografado para concluir a restauração interrompida. Se não puder, descarte-a e comece de novo.',
       havePassword: 'Tenho a senha original da carteira.',
       havePasswordFirst: 'Confirme que você tem a senha original da carteira.',
       importFailed: 'Não foi possível abrir o arquivo de backup. Tente novamente.',
@@ -2826,7 +2841,7 @@ export const translations = {
       minPassword: 'Pelo menos 12 caracteres',
       needsPassword: 'Mude para uma senha de carteira antes de criar este backup.',
       notEmpty: 'Este app já contém dados de uma carteira. Redefina a carteira antes de restaurar outra.',
-      otherBackup: 'Conclua primeiro a restauração interrompida, com o mesmo arquivo de backup.',
+      otherBackup: 'Conclua a restauração interrompida com o mesmo arquivo de backup ou descarte-a.',
       otherKey:
         'O armazenamento seguro deste dispositivo ainda guarda a chave de outra carteira. Para remover essa chave, crie uma nova carteira aqui e redefina-a. Depois, restaure novamente.',
       password: 'Senha do backup',

@@ -5,6 +5,7 @@ import { collectContracts, collectVtxos, type Contract, type ExtendedVirtualCoin
 import { TaprootControlBlock } from '@scure/btc-signer'
 import {
   clearNativeRepositories,
+  eraseNativeDatabases,
   exportNativeSqlState,
   nativeRepositoryNamespace,
   openNativeRepositories,
@@ -132,6 +133,18 @@ describe('native SQLite repositories', () => {
       .map(([command, args]) => (command.endsWith('|snapshot') ? 'snapshot' : args.sql.split(' ')[0]))
       .filter((step) => ['BEGIN', 'COMMIT', 'snapshot'].includes(step))
     expect(steps.join(' ')).toMatch(/^(BEGIN COMMIT )+BEGIN snapshot COMMIT( BEGIN COMMIT)+$/)
+  })
+
+  it('starts with a new database after the host has erased them all', async () => {
+    const { walletRepository } = await openNativeRepositories(options)
+    await walletRepository.saveWalletState({ settings: { old: true } })
+    invoke.mockImplementationOnce(async (command: string) => {
+      expect(command).toBe('plugin:wallet-sql|erase')
+      sql = new DatabaseSync(':memory:')
+    })
+    await eraseNativeDatabases()
+    const { walletRepository: created } = await openNativeRepositories(options)
+    expect(await created.getWalletState()).toBeNull()
   })
 
   it('wipes every repository on reset', async () => {
