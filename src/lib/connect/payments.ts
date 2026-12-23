@@ -13,8 +13,9 @@ import { isOpen, type ConnectStore } from './store'
 import type { AppPayment } from './types'
 
 const REPEAT_MS = 10 * 60_000
-/** For a submission that was on its way when the deadline passed. */
-const MARGIN_MS = 60_000
+/** For a submission that was on its way when the deadline passed. The SDK sets no time limit for it, so a slow one can
+ * arrive minutes later. */
+const MARGIN_MS = 15 * 60_000
 /** The SDK throws these before the operator sees anything. Only the name survives the service worker. */
 const NOT_SENT = ['SendDeadlineExceededError', 'VtxoReservedError']
 

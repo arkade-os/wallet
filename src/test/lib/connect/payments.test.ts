@@ -16,7 +16,7 @@ import type { AppPayment } from '../../../lib/connect/types'
 const SECRET = new Uint8Array(32).fill(7)
 const NOW = 1_800_000_000_500
 const VALID_UNTIL = 1_800_000_060
-const TOO_LATE = VALID_UNTIL * 1000 + 60_001
+const TOO_LATE = VALID_UNTIL * 1000 + 15 * 60_000 + 1
 const [A, B, TX, OTHER_TX] = ['aa', 'bb', 'cc', 'dd'].map((byte) => byte.repeat(32))
 
 const shop = new ArkAddress(new Uint8Array(32).fill(1), new Uint8Array(32).fill(2), 'tark')
