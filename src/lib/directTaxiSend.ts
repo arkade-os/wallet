@@ -81,8 +81,9 @@ export const resumePendingDirectTaxi = (wallet: IWallet, network: string, transf
 export const checkTaxiPayment = async (record: TaxiActivity, wallet: IWallet | undefined, serverUrl: string) => {
   await refreshTaxiActivity(record)
   const fresh = readTaxiActivity(record.network).find((other) => taxiActivityKey(other) === taxiActivityKey(record))
-  if (record.role !== 'sender' || !wallet || !fresh || fresh.state === 'gone' || fresh.submissionPhase === 'failed')
-    return
+  if (record.role !== 'sender' || !wallet || !fresh || fresh.state === 'gone') return
+  // A failed submission is final only once the payment has expired; the resume then frees its coins.
+  if (fresh.submissionPhase === 'failed' && fresh.state !== 'expired') return
   await resumePendingDirectTaxi(wallet, record.network, record.transferId, serverUrl)
 }
 
