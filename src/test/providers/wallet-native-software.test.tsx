@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   clearSecrets: vi.fn(),
   secrets: new Map<string, string>(),
   updateConfig: vi.fn(),
+  onPayment: vi.fn(),
 }))
 vi.mock('../../lib/nativeBridge', () => ({
   isNativeHost: () => true,
@@ -55,7 +56,7 @@ vi.mock('../../lib/lnurlPaymentRepository', async (importOriginal) => ({
 }))
 vi.mock('../../lib/lnurlActivitySync', () => ({
   syncLnurlActivity: vi.fn(async () => ({ synced: 0, failures: [] })),
-  lnurlResyncOnPayment: () => ({ cancel: vi.fn(), onPayment: vi.fn() }),
+  lnurlResyncOnPayment: () => ({ cancel: vi.fn(), onPayment: mocks.onPayment }),
 }))
 
 const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
@@ -126,6 +127,7 @@ beforeEach(() => {
   vi.spyOn(ForegroundWallet as unknown as { start: () => void }, 'start').mockImplementation(mocks.open)
 })
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -222,6 +224,31 @@ it('shows what the database holds, so that an outage hides nothing', async () =>
   await act(() => context.reloadWallet())
   expect(context).toMatchObject({ balance: 700, vtxos: { spendable: [{ value: 700 }] }, txs: [{ amount: 700 }] })
   expect(context).toMatchObject({ dataReady: true, loadError: null })
+})
+
+describe('messages of the native wallet', () => {
+  const coin = { value: 700 }
+  const contractEvent = (type: string) => ({ type: 'CONTRACT_EVENT', payload: { event: { type } } })
+  const coins = (type: string, payload: object) => ({ type, payload })
+
+  it.each([
+    ['a payment', 1, 1, contractEvent('vtxo_received'), coins('VTXO_UPDATE', { newVtxos: [coin], spentVtxos: [] })],
+    ['a deposit', 1, 1, coins('UTXO_UPDATE', { coins: [coin] }), contractEvent('vtxo_received')],
+    ['a spent coin', 1, 0, contractEvent('vtxo_spent'), coins('VTXO_UPDATE', { newVtxos: [], spentVtxos: [coin] })],
+    ['the first answer of the chain', 1, 0, coins('UTXO_UPDATE', { coins: [] })],
+    ['a new connection', 0, 0, contractEvent('connection_reset')],
+  ])('for %s: %i reload, %i LNURL sync', async (_, reloads, syncs, ...messages) => {
+    vi.useFakeTimers()
+    const reader = vi.spyOn(ForegroundWallet.prototype, 'reader')
+    mount()
+    await act(() => context.initWallet({ mnemonic }))
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    reader.mockClear()
+    for (const data of messages) runtime.messages.dispatchEvent(new MessageEvent('message', { data }))
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    expect(reader).toHaveBeenCalledTimes(reloads)
+    expect(mocks.onPayment).toHaveBeenCalledTimes(syncs)
+  })
 })
 
 describe('resetting the native wallet', () => {

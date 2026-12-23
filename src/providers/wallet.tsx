@@ -1249,7 +1249,9 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         const coinEvent = type === 'CONTRACT_EVENT' && ['vtxo_received', 'vtxo_spent'].includes(payload?.event?.type)
         if (coinEvent || ['VTXO_UPDATE', 'UTXO_UPDATE'].includes(type)) {
           scheduleReload()
-          lnurlResyncRef.current?.onPayment()
+          // On native, only a message that names received coins is a payment; the web keeps every message.
+          if (!isNativeHost() || payload?.newVtxos?.length || payload?.coins?.length)
+            lnurlResyncRef.current?.onPayment()
         }
       }
 
