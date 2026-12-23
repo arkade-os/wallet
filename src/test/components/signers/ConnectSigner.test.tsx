@@ -486,17 +486,23 @@ describe('a new card', () => {
     expect(screen.queryByText('Nothing was saved.')).toBeNull()
   })
 
-  it('names the recovery code that counts when the card had a PIN before', async () => {
+  it('says which PIN and code count when the card had a PIN before, and then opens the wallet', async () => {
+    onConnected.mockRejectedValueOnce(new Error('No connection'))
     const { user } = start()
     await toCode(user)
     links[0].device = async () => ({ publicKey: new Uint8Array(33), capabilities: [], keptCode: true })
     await user.click(button('Set up the card'))
     expect(await page('Keep your first PIN recovery code')).toBeInTheDocument()
+    expect(screen.getByText(/A newer PIN or code does not work\.$/)).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(onConnected).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
     await user.click(button('Continue'))
-    await waitFor(() => expect(onConnected).toHaveBeenCalledOnce())
+    expect(await page('The wallet did not open')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('No connection')
+    await user.click(button('Try again'))
+    expect(await page('Opening your wallet')).toBeInTheDocument()
+    expect(onConnected).toHaveBeenCalledTimes(2)
   })
 
   it('is checked when it is written', async () => {

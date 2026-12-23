@@ -112,6 +112,7 @@ export default function ConnectSigner({ network, onClose, onConnected }: Connect
 
   const open = (signer: ConnectedSigner) =>
     attempt('opening', async () => {
+      setSteps(['open'])
       handedOver.current = true
       try {
         await onConnected(signer)
@@ -139,9 +140,9 @@ export default function ConnectSigner({ network, onClose, onConnected }: Connect
     if (gone.current) return
     setDraft(nothing)
     setConnected(signer)
-    setSteps([keptCode ? 'old-code' : 'open'])
-    if (keptCode) setBusy(undefined)
-    else await open(signer)
+    if (!keptCode) return open(signer)
+    setSteps(['old-code'])
+    setBusy(undefined)
   }
 
   const connectExisting = (device: SignerLink) =>

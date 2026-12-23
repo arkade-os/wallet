@@ -878,7 +878,7 @@ export const translations = {
       notOpenedText: 'Your hardware wallet is ready. Only this app could not open the wallet yet.',
       oldCode: 'Keep your first PIN recovery code',
       oldCodeText:
-        'This card already had a PIN, so it keeps the recovery code from that time. If you wrote down a newer code, it does not work.',
+        'This card already had a PIN, so it keeps that PIN and the recovery code from that time. A newer PIN or code does not work.',
       opening: 'Opening your wallet',
       openingText: 'This can take a moment.',
       otherCard: 'This is another card. If it is your backup card with the same recovery words, you can use it.',
@@ -2126,7 +2126,7 @@ export const translations = {
       notOpenedText: 'Tu wallet de hardware está lista. Solo falta que esta app abra la wallet.',
       oldCode: 'Guarda tu primer código de recuperación del PIN',
       oldCodeText:
-        'Esta tarjeta ya tenía un PIN, así que conserva el código de recuperación de entonces. Si anotaste un código más nuevo, no funciona.',
+        'Esta tarjeta ya tenía un PIN, así que conserva ese PIN y el código de recuperación de entonces. Un PIN o un código más nuevo no funciona.',
       opening: 'Abriendo tu wallet',
       openingText: 'Esto puede tardar un momento.',
       otherCard:
@@ -3379,7 +3379,7 @@ export const translations = {
       notOpenedText: 'Sua carteira de hardware está pronta. Só falta este app abrir a carteira.',
       oldCode: 'Guarde seu primeiro código de recuperação do PIN',
       oldCodeText:
-        'Este cartão já tinha um PIN, por isso mantém o código de recuperação daquela época. Se você anotou um código mais novo, ele não funciona.',
+        'Este cartão já tinha um PIN, por isso mantém esse PIN e o código de recuperação daquela época. Um PIN ou código mais novo não funciona.',
       opening: 'Abrindo sua carteira',
       openingText: 'Isto pode levar um momento.',
       otherCard:
