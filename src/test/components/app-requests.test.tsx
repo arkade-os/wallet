@@ -26,7 +26,7 @@ import {
   mockOptionsContextValue,
 } from '../screens/mocks'
 
-vi.mock('../../components/Toast', () => ({ toast: vi.fn() }))
+vi.mock('../../components/Toast', () => ({ toast: Object.assign(vi.fn(), { dismiss: vi.fn() }) }))
 
 const answer = vi.fn()
 const dismiss = vi.fn()
@@ -120,6 +120,7 @@ describe('the bar', () => {
     const bar = screen.getByRole('status')
     expect(bar.className).toContain('sonner-toaster')
     review()
+    expect(toast.dismiss).toHaveBeenCalledTimes(1)
     expect(bar.className).not.toContain('sonner-toaster')
     fireEvent.click(button('Decline'))
     expect(bar.className).toBe('')

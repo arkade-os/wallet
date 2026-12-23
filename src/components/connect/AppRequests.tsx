@@ -104,6 +104,8 @@ export default function AppRequests() {
   }
 
   const review = (request: AppRequest) => {
+    // On a short screen it would lie on the sheet
+    toast.dismiss()
     setAnnoying(undefined)
     setOpened(request)
     setOpen(true)
