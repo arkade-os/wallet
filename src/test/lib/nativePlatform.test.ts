@@ -10,7 +10,7 @@ import {
 import { copyToClipboard, pasteFromClipboard } from '../../lib/clipboard'
 import { canBrowserShareData, shareData } from '../../lib/share'
 import { configureNativeBackground } from '../../lib/nativeBackground'
-import { pwaCanInstall } from '../../lib/pwa'
+import { pwaCanInstall, pwaIsInstalled } from '../../lib/pwa'
 
 const host = window as any
 const invoke = vi.fn()
@@ -73,6 +73,7 @@ describe('native wallet adapters', () => {
   it('keeps ordinary browsers outside native IPC and hides native install prompts', async () => {
     expect(isNativeAndroid()).toBe(true)
     expect(pwaCanInstall()).toBe(false)
+    expect(pwaIsInstalled()).toBe(true)
     delete host.__ARKADE_NATIVE__
     expect(isNativeAndroid()).toBe(false)
     await expect(invokeWalletHost('secret_get')).rejects.toThrow('unavailable')
