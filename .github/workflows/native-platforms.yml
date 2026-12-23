@@ -94,7 +94,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf dbus-x11 gnome-keyring
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config curl wget file libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf dbus-x11 gnome-keyring
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:native:platforms
       - name: Check artifact collection
@@ -135,6 +135,8 @@ jobs:
             printf "%s" "synthetic-ci-only-pass" | gnome-keyring-daemon --unlock --foreground --components=secrets --control-directory="$GNOME_KEYRING_CONTROL" > "$XDG_RUNTIME_DIR/keyring.log" 2>&1 &
             keyring_pid=$!
             trap '\''kill "$keyring_pid" 2>/dev/null || true'\'' EXIT
+            # Without a name owner, D-Bus would start a second keyring that nobody unlocked.
+            gdbus wait --session --timeout 15 org.freedesktop.secrets
             for attempt in {1..20}; do
               if gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets --method org.freedesktop.Secret.Service.SetAlias default /org/freedesktop/secrets/collection/login >/dev/null 2>&1; then break; fi
               sleep 0.25
