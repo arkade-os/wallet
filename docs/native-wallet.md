@@ -165,8 +165,11 @@ the types and the native scripts and builds the native frontend for every pull r
 The last job, **Native gate**, always reports. It fails when a build failed and passes when
 all builds were skipped.
 
-Download packages from the workflow run's **Artifacts** section. Packages of a pull request
-contain code that is not reviewed yet. A pull request from a fork uploads no packages.
+Download packages from the workflow run's **Artifacts** section. Use only runs of
+`arkade-os/wallet` that a push to `master` started. Their page says **Triggered via push**. A
+pull request contains code that is not reviewed yet. It can also change this workflow and
+upload anything under the names below, even from a fork.
+
 Artifacts are retained for 14 days and include `SOURCE.json` and `SHA256SUMS` for the
 packaged files. In `SOURCE.json`, `head` is the commit of the branch. `commit` is the tree
 that was built: for a pull request, a temporary merge with the base branch. The app shows
@@ -210,6 +213,10 @@ The owners of the project must decide these points:
 - **Required checks.** Require only **Native gate**, never a single build job: the names of
   the build jobs change with the list of platforms. A pull request that has no run of this
   workflow yet reports the gate after its next push.
+- **Workflows from forks.** By default, GitHub asks for approval only for first-time
+  contributors. After one merged pull request, anybody can run a changed workflow here and
+  upload packages. In the Actions settings, choose **Require approval for all external
+  contributors**.
 - **Operator and network.** Set the repository variables from
   [Deployment values](#deployment-values). `VITE_OPERATOR_URL` also decides the network of a
   new wallet. Without it, CI builds a Mutinynet app.

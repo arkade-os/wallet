@@ -18,7 +18,7 @@ env:
   CARGO_INCREMENTAL: '0'
   # A pull request is built from a temporary merge commit that testers cannot look up.
   ARKADE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  # Packages on a run page of this repository look official, so a fork builds without publishing.
+  # Packages here look official, so a fork uploads none. No protection: a pull request can change this file.
   PUBLISH_PACKAGES: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
   # Forks cannot read repository variables. Test packages then use Mutinynet.
   VITE_OPERATOR_URL: ${{ vars.VITE_OPERATOR_URL || 'https://mutinynet.arkade.sh' }}
