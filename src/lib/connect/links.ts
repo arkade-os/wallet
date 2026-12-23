@@ -5,6 +5,9 @@ const STORAGE_KEY = 'arkade-connect-link'
 /** The scheme and the app's key. People and keyboards change their case, the parameters after them must stay as they are. */
 const HEAD = /^arkade\+walletauth(?:\+[a-z0-9]+)?:\/\/[^?#]*/i
 
+/** An escape without its end. A link that was cut off there is still a link, and the user has to hear that it is broken. */
+const CUT_ESCAPE = /%.?$/
+
 /** A web page carries the link in `/link?uri=` or in its hash. */
 const unwrapPage = (text: string): string => {
   if (!/^https?:/i.test(text)) return text
@@ -15,10 +18,10 @@ const unwrapPage = (text: string): string => {
 /** The raw connect link, whatever form it comes in. This only recognises it, @arkade-os/connect checks it. */
 export const connectLink = (text: string): string | undefined => {
   try {
-    const found = unwrapPage(text.trim())
+    const found = unwrapPage(text.trim()).replace(CUT_ESCAPE, '')
     const wrapped = protocolFragment(found)?.slice('web+arkade:'.length) ?? found
     // Some browsers decode a hash once more. Decoding the raw link would break the escapes in its own parameters.
-    const link = HEAD.test(wrapped) ? wrapped : decodeURIComponent(wrapped)
+    const link = HEAD.test(wrapped) ? wrapped : decodeURIComponent(wrapped.replace(CUT_ESCAPE, ''))
     return HEAD.test(link) ? link.replace(HEAD, (head) => head.toLowerCase()) : undefined
   } catch {
     return undefined

@@ -40,6 +40,16 @@ describe('connectLink', () => {
   })
 
   it.each([
+    ['raw', LINK],
+    ['protocol', WRAPPED],
+    ['page', `https://wallet.example/link?uri=${encodeURIComponent(WRAPPED)}`],
+    ['hash', `https://wallet.example/#${encodeURIComponent(WRAPPED)}`],
+  ])('finds a link that was cut off anywhere: %s', (_form, text) => {
+    const cuts = Array.from({ length: 60 }, (_, i) => text.slice(0, -1 - i))
+    expect(cuts.filter((cut) => !LINK.startsWith(connectLink(cut) ?? 'nothing'))).toEqual([])
+  })
+
+  it.each([
     'web+arkade://connect?callback=https%3A%2F%2Farkade.trade%2Fback',
     'web+arkade:connect?callback=https%3A%2F%2Farkade.trade%2Fback',
     `web+arkade://send?request=${encodeURIComponent(LINK)}`,
