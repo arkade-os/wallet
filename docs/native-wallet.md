@@ -11,7 +11,8 @@ wallet capabilities.
 
 ## Software wallets and storage
 
-Create or import a static or HD wallet through the existing onboarding screens.
+Create or import a static or HD wallet through the existing onboarding screens. The key can
+also live on a hardware wallet, see [Hardware wallets](native-signers.md).
 A fresh native profile defaults to Mutinynet; existing profiles keep their server
 and mode. An unsupported saved signer profile blocks onboarding with its data
 preserved, rather than being replaced by a new software wallet.
