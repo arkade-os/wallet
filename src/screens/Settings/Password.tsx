@@ -53,10 +53,10 @@ export default function Password() {
       setSaving(true)
       if (hasMnemonic()) {
         const mnemonic = await getMnemonic(oldPassword)
-        await setMnemonic(mnemonic, finalPassword)
+        await setMnemonic(mnemonic, finalPassword, oldPassword)
       } else {
         const privateKey = await getPrivateKey(oldPassword)
-        await setPrivateKey(privateKey, finalPassword)
+        await setPrivateKey(privateKey, finalPassword, oldPassword)
       }
       setSuccessText(
         biometrics

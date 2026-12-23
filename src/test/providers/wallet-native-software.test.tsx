@@ -29,6 +29,9 @@ vi.mock('../../lib/nativeBridge', () => ({
 }))
 vi.mock('../../lib/secretStore', () => ({
   hasSecret: (key: string) => mocks.secrets.has(key),
+  saveSecret: async (key: string, value: string) => {
+    mocks.secrets.set(key, value)
+  },
   clearSecrets: mocks.clearSecrets,
   getSecretStore: () => ({
     getItem: async (key: string) => mocks.secrets.get(key) ?? null,
