@@ -2862,7 +2862,7 @@ export const translations = {
       paymentText: 'Um app pede um pagamento. Confira o valor e o endereço.',
       paymentTitle: 'Solicitação de pagamento',
       paymentUnknown: 'Ainda não sabemos se um pagamento foi enviado',
-      recipientContact: '{name}, dos seus contatos',
+      recipientContact: '{name}, dos seus contactos',
       recipientNew: 'Endereço novo. Você nunca pagou para ele.',
       recipientOwn: 'Seu próprio endereço',
       recipientPaidBefore: 'Você já pagou para este endereço.',
