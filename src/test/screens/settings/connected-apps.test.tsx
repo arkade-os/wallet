@@ -237,10 +237,10 @@ describe('connecting an app from here', () => {
     add()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'https://app.example' } })
     fireEvent.click(button('Continue'))
-    expect(screen.getByText('This is not a connect link. Copy it again in the app.')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('This is not a connect link. Copy it again in the app.')
     expect(navigate).not.toHaveBeenCalled()
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'nostr' } })
-    expect(screen.queryByText(/This is not a connect link/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

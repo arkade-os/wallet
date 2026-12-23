@@ -323,7 +323,6 @@ function AddApp({ onClose }: { onClose: () => void }) {
           <FlexCol gap='1.25rem' className='settings-page'>
             <p className='text-sm'>{t('connect.emptyHint')}</p>
             <InputWithScanner
-              error={error}
               label={t('connect.link')}
               onChange={(text) => {
                 setError('')
@@ -333,6 +332,12 @@ function AddApp({ onClose }: { onClose: () => void }) {
               openScan={() => setScan(true)}
               value={link}
             />
+            {/* The input would cut a text that needs two lines */}
+            {error ? (
+              <p role='alert' className='text-sm text-danger'>
+                {error}
+              </p>
+            ) : null}
             <Button
               className={TAP_TARGET}
               disabled={!link.trim()}
