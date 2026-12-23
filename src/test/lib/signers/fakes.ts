@@ -4,6 +4,7 @@ import { hex } from '@scure/base'
 import { HDKey } from '@scure/bip32'
 import { SigHash } from '@scure/btc-signer'
 import { tapLeafHash } from '@scure/btc-signer/payment.js'
+import { signaturesFromPsbts } from '../../../lib/signers/prepare'
 import {
   SignerError,
   type OpenSigner,
@@ -18,7 +19,7 @@ import {
 } from '../../../lib/signers/types'
 
 export const secretOf = (fill: number) => new Uint8Array(32).fill(fill)
-const capabilities: SignerCapability[] = ['tapscript', 'ownership-proof', 'ecdsa']
+const everything: SignerCapability[] = ['tapscript', 'ownership-proof', 'ecdsa']
 
 /** No `secret`: empty. No `pin`: never set up. `locked`: a device that asks for its PIN itself. */
 export type FakeCard = {
@@ -42,7 +43,7 @@ export const recordOf = ({ identity, secret }: FakeCard): SignerRecordV1 => ({
   version: 1,
   driver: 'fake',
   publicKey: hex.encode(secp256k1.getPublicKey(secret!)),
-  capabilities,
+  capabilities: everything,
   driverState: JSON.stringify({ identity }),
 })
 
@@ -51,12 +52,14 @@ type FakeOptions = {
   approval?: SignerTransport['approval']
   card?: FakeCard
   pin?: PinRule | false
+  capabilities?: SignerCapability[]
 }
 
 /** Any of the three kinds of device. What this returns is the world around the driver, for the test to change. */
 export function fakeDevice(options: FakeOptions = {}) {
   const { signs = 'digest', approval = 'job', card = fakeCard() } = options
   const { pin = signs === 'digest' && { min: 4, max: 16, digits: false } } = options
+  const { capabilities = signs === 'digest' ? everything : everything.slice(0, 2) } = options
   const id = approval === 'job' ? 'nfc' : 'smartcard'
 
   const world = {
@@ -69,6 +72,8 @@ export function fakeDevice(options: FakeOptions = {}) {
     late: {} as { open?: Promise<unknown>; sign?: Promise<unknown>; close?: Promise<unknown> },
     /** For a device that gives a wrong answer. */
     alter: (signatures: Uint8Array[]) => signatures,
+    /** For a device that gets PSBTs and changes them. */
+    signTx: (tx: Transaction, key: SingleKey) => key.sign(tx),
     /** Sessions that are open now, and the most that ever were at the same time. */
     sessions: 0,
     mostSessions: 0,
@@ -107,7 +112,7 @@ export function fakeDevice(options: FakeOptions = {}) {
     world.mostSessions = Math.max(world.mostSessions, world.sessions)
     return {
       publicKey: secp256k1.getPublicKey(held.secret!),
-      capabilities: signs === 'digest' ? capabilities : ['tapscript', 'ownership-proof'],
+      capabilities,
       driverState: JSON.stringify({ identity: held.identity }),
       keptCode,
       async sign(job, { message }) {
@@ -117,7 +122,8 @@ export function fakeDevice(options: FakeOptions = {}) {
         if (!open || world.card !== held || !left) throw new SignerError('absent')
         left -= 1
         world.jobs.push(job)
-        return world.alter(signs === 'digest' ? [signDigest(job, held.secret!)] : await signPsbts(job, held.secret!))
+        if (signs === 'digest') return world.alter([signDigest(job, held.secret!)])
+        return world.alter(await signPsbts(job, held.secret!, world.signTx))
       },
       async close(result) {
         if (open) world.log.push(result?.success ? 'close' : 'close with error')
@@ -168,15 +174,18 @@ function signDigest({ slots }: SigningJob, secret: Uint8Array): Uint8Array {
   return needs === 'ecdsa' ? secp256k1.sign(digest, secret, { prehash: false }) : schnorr.sign(digest, secret)
 }
 
-/** Trusts no digest: it signs the PSBT and finds its signatures by `source`. */
-async function signPsbts({ slots, psbts = [] }: SigningJob, secret: Uint8Array): Promise<Uint8Array[]> {
+/** The device believes no digest of a transaction. It signs the PSBTs, and the driver takes the signatures out. */
+async function signPsbts(
+  { slots, psbts = [] }: SigningJob,
+  secret: Uint8Array,
+  signTx: (tx: Transaction, key: SingleKey) => Promise<Transaction>,
+): Promise<Uint8Array[]> {
   const key = SingleKey.fromPrivateKey(secret)
-  const signed = await Promise.all(psbts.map((psbt) => key.sign(Transaction.fromPSBT(psbt))))
-  return slots.map(({ source }) => {
-    const { psbt, input, leafHash } = source!
-    const signatures = signed[psbt].getInput(input).tapScriptSig!
-    return signatures.find(([leaf]) => hex.encode(leaf.leafHash) === hex.encode(leafHash))![1].slice(0, 64)
-  })
+  const signed = await Promise.all(psbts.map((psbt) => signTx(Transaction.fromPSBT(psbt), key)))
+  const answers = signed.map((tx) => tx.toPSBT())
+  const spends = slots.filter(({ source }) => source)
+  const signatures = signaturesFromPsbts({ slots: spends, psbts }, answers, secp256k1.getPublicKey(secret))
+  return slots.map((slot) => (slot.source ? signatures.shift()! : signDigest({ slots: [slot] }, secret)))
 }
 
 export const digestJob = (count: number, needs: SignerCapability = 'tapscript'): SigningJob => ({
