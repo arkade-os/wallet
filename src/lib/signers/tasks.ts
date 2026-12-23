@@ -175,16 +175,25 @@ async function findExpiredDeposit(wallet: ForegroundWallet): Found {
   return { kind: 'expired-deposit', swaps: false, signatures: deposits.length, run }
 }
 
+/** Deposits that a batch swap can still take. The SDK also reports the expired ones, but never moves them. */
+async function depositsUnder(wallet: ForegroundWallet, keys: Set<string>) {
+  const groups = await wallet.getBoardingUtxosForSigners(keys)
+  const deposits = groups.filter(({ serverPubKey }) => keys.has(serverPubKey)).flatMap(({ coins }) => coins)
+  const expired = await (await wallet.getVtxoManager()).getExpiredBoardingUtxos(deposits)
+  return deposits.filter((deposit) => deposit.status.confirmed && !expired.includes(deposit))
+}
+
 async function findOldOperatorKey(wallet: ForegroundWallet, joinsBatchSwap: boolean): Found {
   if (!(await wallet.getOperatorInfo()).deprecatedSigners.length) return
   const manager = await wallet.getVtxoManager()
-  const keys = (await manager.getDeprecatedSignerStatus()).filter(({ status }) => isCooperativelyMigratable(status))
-  const sum = (field: 'vtxoCount' | 'totalValue' | 'boardingCount' | 'boardingValue') =>
-    keys.reduce((total, key) => total + key[field], 0)
-  if (sum('totalValue') < wallet.dustAmount && sum('boardingValue') < wallet.dustAmount) return
+  const reports = (await manager.getDeprecatedSignerStatus()).filter(({ status }) => isCooperativelyMigratable(status))
+  if (!reports.length) return
+  const deposits = await depositsUnder(wallet, new Set(reports.map(({ signerPubKey }) => signerPubKey)))
+  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
+  const inCoins = sum(reports.map(({ totalValue }) => totalValue))
+  if (inCoins < wallet.dustAmount && sum(deposits.map(({ value }) => value)) < wallet.dustAmount) return
   // The SDK moves a deposit with a batch swap, which asks for its signature while a clock runs.
-  const deposits = sum('boardingCount')
-  if (deposits && !joinsBatchSwap) return
+  if (deposits.length && !joinsBatchSwap) return
   const run = async () => {
     await assertNoInterruptedSend(wallet)
     const { vtxos, boarding } = await manager.migrateDeprecatedSignerVtxos()
@@ -192,7 +201,8 @@ async function findOldOperatorKey(wallet: ForegroundWallet, joinsBatchSwap: bool
     if (error) throw errorOf(error)
     if (!vtxos?.txid && !boarding?.txid) throw new SignerError('failed')
   }
-  return { kind: 'operator-key', swaps: false, signatures: deposits ? undefined : 2 * sum('vtxoCount'), run }
+  const signatures = deposits.length ? undefined : 2 * sum(reports.map(({ vtxoCount }) => vtxoCount))
+  return { kind: 'operator-key', swaps: false, signatures, run }
 }
 
 /**

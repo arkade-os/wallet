@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   agree,
+  assetSwapRepository,
   balance,
   cancelled,
   card,
@@ -14,14 +15,17 @@ import {
   outcomes,
   payInvoice,
   quoteDollars,
+  quoteInvoice,
   refuseSwaps,
   restart,
+  stored,
   travelTo,
   useWalletWithCard,
   wallet,
   world,
 } from './walletWithCard'
 import { RestOperatorProvider } from '@arkade-os/sdk'
+import type { SwapRecord } from '@arkade-os/swap'
 import { InterruptedSendError, PaymentUnknownError } from '../../../lib/signers/swaps'
 import { listSignerTasks } from '../../../lib/signers/tasks'
 import { SignerError, type SignerTask } from '../../../lib/signers/types'
@@ -189,12 +193,43 @@ describe('swaps', () => {
     expect(await outcomes()).toEqual(['claimed'])
   })
 
+  it('leaves out a Lightning payment that arrives without help, and one that came too late', async () => {
+    await client.receive({ amount: 4950n, via: 'lightning' })
+    world.fundReceive()
+    const seen: string[][] = []
+    card.refuse = async (_nth, by) => {
+      if (by === 'swaps') seen.push(await kinds())
+      return undefined
+    }
+    await pass(20)
+    expect(await outcomes()).toEqual(['claimed'])
+    expect(seen).toEqual([[], []])
+
+    card.refuse = refuseSwaps
+    await client.receive({ amount: 4950n, via: 'lightning' })
+    world.fundReceive()
+    await travelTo(START + REFUND_AFTER + 1.5 * HOUR)
+    expect(await outcomes()).toEqual(['claimed', 'needs_recovery'])
+    expect(await tasks()).toEqual([])
+  })
+
+  it('leaves out a payment to the Bitcoin chain, which the operator finishes without the card', async () => {
+    const quote = await quoteInvoice()
+    await client.accept(quote)
+    const record = { ...(await stored(quote))!, kind: 'onchain_send', state: 'claimable' } as SwapRecord
+    await assetSwapRepository.saveSwapRecord(record)
+    expect(await tasks()).toEqual([])
+  })
+
   it('has an offer that nobody took', async () => {
     card.refuse = refuseSwaps
     await client.accept(await quoteDollars())
     await travelTo(START + 2 * HOUR)
     const [task] = await tasks()
     expect(task).toMatchObject({ kind: 'swaps', deadline: undefined })
+    card.refuse = cancelled
+    await expect(task.run()).rejects.toMatchObject({ kind: 'cancelled' })
+    expect(await kinds()).toEqual(['swaps'])
 
     card.signatures = 0
     card.refuse = agree
@@ -379,6 +414,26 @@ describe('a new key of the operator', () => {
     expect(world.calls).toEqual(['submit', 'register', 'commitment'])
     expect(late).toHaveLength(1)
     expect(await tasks()).toEqual([])
+  })
+
+  it('gets the coins on a phone, too, when no deposit under the old one can be moved any more', async () => {
+    world.deposit(await wallet.getBoardingAddress(), 400, 100)
+    world.replaceOperatorKey()
+    await restart()
+    world.deposit(await wallet.getBoardingAddress(), 5000, 2)
+    expect(await kinds(false)).toEqual(['operator-key'])
+    await run('operator-key')
+    expect(world.calls).toEqual(['submit'])
+    expect(await tasks()).toEqual([])
+  })
+
+  it('is not called done when the operator takes no coin of this size', async () => {
+    world.info = { ...world.info, vtxoMaxAmount: 1000n }
+    world.replaceOperatorKey()
+    await restart()
+    await expect(run('operator-key')).rejects.toMatchObject({ kind: 'failed' })
+    expect(world.calls).toEqual([])
+    expect(await kinds()).toEqual(['operator-key'])
   })
 
   it('waits while an interrupted send does', async () => {

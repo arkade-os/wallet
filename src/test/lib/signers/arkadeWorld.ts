@@ -548,7 +548,7 @@ export class Card {
   private readonly key = SingleKey.fromPrivateKey(secret(13))
   signatures = 0
   /** Asked before each transaction, with the number of signatures so far. The error comes instead of the next ones. */
-  refuse: (nth: number, by: SignerUser) => SignerError | undefined | Promise<SignerError> = () => undefined
+  refuse: (nth: number, by: SignerUser) => SignerError | undefined | Promise<SignerError | undefined> = () => undefined
 
   identity(by: SignerUser, inOneGo = true): Identity {
     const sign = async (tx: Transaction, inputs?: number[]) => {

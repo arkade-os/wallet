@@ -25,7 +25,7 @@ vi.mock('@arkade-os/swap', async (importOriginal) => {
   }
 })
 const { makeSwapClient } = await import('../../../lib/swapClient')
-const { assetSwapRepository } = await import('../../../lib/swapRepository')
+export const { assetSwapRepository } = await import('../../../lib/swapRepository')
 
 export const OTHER_PREIMAGE = new Uint8Array(32).fill(9)
 export const LATE = START + REFUND_AFTER + 3 * HOUR
