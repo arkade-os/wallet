@@ -5,6 +5,11 @@
   "windows": ["main"],
   "local": true,
   "permissions": [
+    "smartcard:allow-available",
+    "smartcard:allow-open",
+    "smartcard:allow-setup",
+    "smartcard:allow-sign",
+    "smartcard:allow-close",
     "wallet:allow-secret-get",
     "wallet:allow-secret-set",
     "wallet:allow-secret-remove",

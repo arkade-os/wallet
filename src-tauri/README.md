@@ -3,7 +3,8 @@
 This Tauri host embeds the existing wallet's production build and published SDK.
 Wallet screens, routing, swaps and activity remain in the shared React application.
 The host provides protected credentials, SQLite repositories, QR scanning, backups,
-payment links, notifications and platform lifecycle events to the bundled main window.
+payment links, notifications, signatures of smart cards and platform lifecycle events to
+the bundled main window.
 
 ## Windows
 
@@ -62,7 +63,7 @@ Commands of the `wallet` plugin reject with `CODE` or `CODE: detail`. The detail
 the log and must not repeat arguments; the frontend shows its own translated text. The
 codes are `USER_CANCELLED`, `BUSY`, `INVALID_FILE`, `WRITE_FAILED`, `KEY_LOST`,
 `VAULT_LOCKED` and `UNAVAILABLE`. `wallet-sql` uses `NOT_EMPTY` and `INVALID_BACKUP` in
-the same way.
+the same way. The `smartcard` plugin has [its own README](plugins/smartcard/README.md).
 
 Software credentials use the platform credential vault, with no plaintext fallback.
 Android OS backups exclude wallet data; recovery uses the explicit encrypted export

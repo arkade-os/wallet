@@ -27,6 +27,45 @@ and it cannot name an application, a key slot or another key path.
 A card proves only that it holds its identity key. A fake card that the user connects first cannot
 be recognised here.
 
+## Commands of the page
+
+Only the bundled page in the window `main` may call them. Binary data is lower-case hex. The page
+makes the id of a session, a new one for every `open` and `setup`, so it can also close a session
+whose `open` still waits.
+
+| Command     | Arguments                                                                                    | Result                                                    |
+| ----------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `available` |                                                                                              | `{ transport: 'nfc' \| 'smartcard' \| null, enabled }`    |
+| `open`      | `session`, `card`, `path`, `pin?`, `lastTry?`, `expectedIdentity?`, `message`, `timeoutMs`   | `{ publicKey, identity, version }`                        |
+| `setup`     | `session`, `card`, `path`, `pin`, `recoveryCode`, `seed`, `lastTry?`, `message`, `timeoutMs` | the same and `keptCode`: the card keeps its recovery code |
+| `sign`      | `session`, `algorithm: 'schnorr' \| 'ecdsa'`, `digest`, `message?`                           | `{ signature }`: 64 bytes, ECDSA with a low s             |
+| `close`     | `session`, `message?`, `success?`                                                            | nothing, also when the session is unknown or closed       |
+
+`card` is `satochip` and `path` is `m/86'/1'/0'/0/0`. `timeoutMs` counts until a card is connected.
+After that the card has 10 seconds for each of its commands. A rejected `sign` lets go of
+the card, so the page has to open a new session. The page calls `close` also after a rejected `open`
+or `setup`, because a phone keeps its NFC sheet until then.
+
+A rejection is `CODE` or `CODE: detail`:
+
+| Code                       | Meaning                                                              |
+| -------------------------- | -------------------------------------------------------------------- |
+| `USER_CANCELLED`           | the user closed the NFC sheet, or the session was closed             |
+| `ABSENT`                   | no card came in time, or the card is gone                            |
+| `UNAVAILABLE`, `DISABLED`  | the phone has no NFC; NFC or the reader service is off               |
+| `BUSY`                     | another program holds the card                                       |
+| `MULTIPLE`                 | two cards with the application                                       |
+| `OTHER_CARD`               | not the card of `expectedIdentity`, no PIN was sent                  |
+| `LOCKED: n`                | no PIN was given, or only one try is left; no PIN was sent           |
+| `WRONG_PIN: n`, `BLOCKED`  | the card refused the PIN, with the tries that are left; none is left |
+| `EMPTY`, `NOT_EMPTY`       | `open` found no keys; `setup` found keys of somebody else            |
+| `OLD_APPLET`, `TWO_FACTOR` | the application is too old; it asks for a second factor              |
+| `SCHNORR_OFF`, `NFC_OFF`   | the card is set to refuse what the wallet needs                      |
+| `BAD_RESPONSE`             | a reply that cannot be right                                         |
+| `FAILED: detail`           | everything else                                                      |
+
+The session also ends when the page starts to load again and when the window closes.
+
 ## Phones
 
 Kotlin (`io.arkade.smartcard.SmartcardPlugin`) and Swift (`init_plugin_smartcard`) only connect to a

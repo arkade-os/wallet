@@ -84,6 +84,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tauri-plugin-smartcard",
  "tauri-plugin-wallet",
  "tauri-plugin-wallet-sql",
 ]
