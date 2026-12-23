@@ -59,6 +59,13 @@ All rules that protect money are in shared code, so no driver can forget one.
 from being copied, but it does not protect you from an app that somebody has changed. You
 can check amount and recipient only in the app. Do not leave the card in the reader.
 
+Two more things to know about cards:
+
+- The app cannot tell a genuine card from one that somebody has manipulated. Get it from a
+  source that you trust.
+- When the app sets up a new card, it makes the recovery words itself. For that moment the
+  key is not only on the card.
+
 **A device with a screen shows more, but not everything.** It does not know Arkade:
 
 - It shows the recipient as a Bitcoin address, not as an Arkade address.
@@ -106,8 +113,9 @@ A driver opens the device and returns raw signatures. Everything else is shared.
 
 1. **Compare the device with the list above.** Read its firmware, not its product page.
 2. **Choose the place for its protocol.** Without a screen it belongs into Rust, next to the
-   other card in `src-tauri/plugins/smartcard`. With a screen, where the user approves on the
-   device, TypeScript over a raw transport is fine.
+   other card in `src-tauri/plugins/smartcard`, whose README lists the commands and errors.
+   With a screen, where the user approves on the device, TypeScript over a raw transport is
+   fine.
 3. **Write one file in `src/lib/signers/drivers/`** that returns a `SignerDriver`. The types
    are in `src/lib/signers/types.ts`. `signs` says what one call gets: one hash (`digest`),
    one PSBT (`transaction`) or the whole job (`bundle`). Another card needs no new file:
