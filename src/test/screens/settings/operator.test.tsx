@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import Operator from '../../../screens/Settings/Operator'
+import { BackupContext } from '../../../providers/backup'
 import { ConfigContext } from '../../../providers/config'
 import { OperatorContext } from '../../../providers/operator'
 import { SwapsContext } from '../../../providers/swaps'
@@ -14,9 +15,11 @@ vi.mock('../../../lib/operator', async (importOriginal) => ({
 }))
 
 it.each([
-  ['starts payments again when the reset fails', new Error('indexeddb unavailable')],
-  ['keeps payments paused until the app reloads on the new operator', undefined],
-])('%s', async (_, failure) => {
+  ['starts payments again when the reset fails', new Error('indexeddb unavailable'), undefined],
+  ['keeps payments paused until the app reloads on the new operator', undefined, undefined],
+  ['reloads a native app also when the settings backup fails', undefined, new Error('Publish timeout')],
+])('%s', async (_, failure, backupFailure) => {
+  vi.stubGlobal('__ARKADE_NATIVE__', { version: 1 })
   vi.stubGlobal('location', { reload: vi.fn() })
   const steps: string[] = []
   const updateConfig = vi.fn()
@@ -43,7 +46,17 @@ it.each([
               } as any
             }
           >
-            <Operator />
+            <BackupContext.Provider
+              value={
+                {
+                  backupConfig: async () => {
+                    if (backupFailure) throw backupFailure
+                  },
+                } as any
+              }
+            >
+              <Operator />
+            </BackupContext.Provider>
           </SwapsContext.Provider>
         </WalletContext.Provider>
       </OperatorContext.Provider>
