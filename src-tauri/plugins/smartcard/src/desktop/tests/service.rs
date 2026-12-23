@@ -76,7 +76,7 @@ async fn a_card_works_through_the_real_service() {
     let foreign = Slot::put_in(0x8C7C, Content::Foreign);
     let ours = Slot::put_in(0x8C7B, ours());
     let sessions = Sessions::new(Desktop::default());
-    assert!(sessions.device.available().await.enabled);
+    assert!(sessions.available().await.enabled);
 
     let keys = NewKeys {
         pin: pin(),

@@ -13,10 +13,11 @@ use zeroize::Zeroizing;
 
 use crate::{
     satochip::{self, Algorithm, Memory, NewKeys, Opened, Satochip},
-    transport::Device,
+    transport::{Availability, Device},
 };
 
-const CLOSE_LIMIT: Duration = Duration::from_secs(3);
+/// For everything that needs no card. A device that hangs must not hold up the page.
+const DEVICE_LIMIT: Duration = Duration::from_secs(3);
 /// A device may still connect to a card that it found at the end of the wait.
 const CONNECT_LIMIT: Duration = Duration::from_secs(15);
 
@@ -41,7 +42,7 @@ impl<C> State<C> {
 }
 
 pub struct Sessions<D: Device> {
-    pub device: D,
+    device: D,
     state: Mutex<State<D::Card>>,
     memory: Memory,
 }
@@ -57,6 +58,14 @@ impl<D: Device> Sessions<D> {
             state: Mutex::new(state),
             memory: Memory::default(),
         }
+    }
+
+    pub async fn available(&self) -> Availability {
+        let available = timeout(DEVICE_LIMIT, self.device.available()).await;
+        available.unwrap_or(Availability {
+            transport: None,
+            enabled: false,
+        })
     }
 
     pub async fn open(
@@ -137,7 +146,7 @@ impl<D: Device> Sessions<D> {
             let mut card = session.card.lock().await;
             let satochip = card.as_mut().ok_or("ABSENT")?;
             if let Some(message) = message {
-                self.device.show(message).await;
+                let _ = timeout(DEVICE_LIMIT, self.device.show(message)).await;
             }
             let signature = satochip.sign(algorithm, digest).await;
             if signature.is_err() {
@@ -185,7 +194,7 @@ impl<D: Device> Sessions<D> {
                 drop(session.card.lock().await.take());
                 self.device.disconnect(message, success).await;
             };
-            let _ = timeout(CLOSE_LIMIT, release).await;
+            let _ = timeout(DEVICE_LIMIT, release).await;
         };
         session.closed.get_or_init(end).await;
     }

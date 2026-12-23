@@ -484,8 +484,5 @@ impl Card for Silent {
 async fn a_silent_card_counts_as_gone() {
     let start = tokio::time::Instant::now();
     assert_eq!(error(open(Silent, None, None, false).await), "ABSENT");
-    assert_eq!(start.elapsed().as_secs(), 5);
-    let result = setup(Silent, new_keys(), &Memory::default()).await;
-    assert_eq!(error(result), "ABSENT");
-    assert_eq!(start.elapsed().as_secs(), 15);
+    assert_eq!(start.elapsed().as_secs(), 10);
 }

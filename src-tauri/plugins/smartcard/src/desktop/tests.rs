@@ -34,6 +34,8 @@ struct State {
     log: Vec<String>,
     /// Holds up the next command until something is sent.
     gate: Option<mpsc::Receiver<()>>,
+    /// So many commands still fail, as when a card is just being put in.
+    faults: u32,
 }
 
 #[derive(Clone, Default)]
@@ -110,6 +112,10 @@ impl Pcsc for Shelf {
         if reader.holder == Holder::Exclusive || (exclusive && reader.holder == Holder::Shared) {
             return Err(Fault::Taken);
         }
+        // Another program may have used the card in between.
+        if let (Content::Ours(applet), true) = (&reader.content, exclusive) {
+            applet.lock().unwrap().reset();
+        }
         Ok(Connection {
             shelf: self.clone(),
             name: reader.name,
@@ -121,6 +127,11 @@ impl Pcsc for Shelf {
         let gate = card.shelf.0.lock().unwrap().gate.take();
         if let Some(gate) = gate {
             gate.recv().unwrap();
+        }
+        let faults = &mut card.shelf.0.lock().unwrap().faults;
+        if *faults > 0 {
+            *faults -= 1;
+            return Err(Fault::Other);
         }
         match &card.content {
             Content::Nothing => Err(Fault::Other),
@@ -185,6 +196,30 @@ fn a_held_card_is_busy() {
 }
 
 #[test]
+fn the_time_of_a_held_card_starts_again_when_it_is_put_in_again() {
+    let shelf = Shelf::with(&[("a", ours())]);
+    shelf.reader(0, |reader| reader.holder = Holder::Shared);
+    let other = shelf.clone();
+    let user = std::thread::spawn(move || {
+        sleep(SECOND);
+        other.reader(0, |reader| reader.content = Content::Nothing);
+        sleep(3 * SECOND);
+        other.reader(0, |reader| reader.content = ours());
+        sleep(SECOND);
+        other.reader(0, |reader| reader.holder = Holder::Nobody);
+    });
+    assert!(shelf.find(60 * SECOND).is_ok());
+    user.join().unwrap();
+}
+
+#[test]
+fn a_card_that_fails_at_first_is_asked_again() {
+    let shelf = Shelf::with(&[("a", ours())]);
+    shelf.0.lock().unwrap().faults = 1;
+    assert!(shelf.find(60 * SECOND).is_ok());
+}
+
+#[test]
 fn a_card_can_come_late_and_others_are_asked_once() {
     let shelf = Shelf::with(&[("a", Content::Foreign), ("b", Content::Nothing)]);
     assert_eq!(error(shelf.find(SECOND)), "ABSENT");
@@ -204,11 +239,9 @@ fn a_card_can_come_late_and_others_are_asked_once() {
 
 #[test]
 fn a_card_without_nfc_says_so() {
-    let card = Applet::new("a");
-    let card = shared(card);
-    card.lock().unwrap().contactless = true;
-    card.lock().unwrap().policies[0] = 1;
-    let shelf = Shelf::with(&[("a", Content::Ours(card))]);
+    let mut card = Applet::new("a");
+    (card.contactless, card.policies[0]) = (true, 1);
+    let shelf = Shelf::with(&[("a", Content::Ours(shared(card)))]);
     assert_eq!(error(shelf.find(60 * SECOND)), "NFC_OFF");
 }
 
@@ -222,14 +255,6 @@ async fn nothing_works_without_the_service() {
     let result = desktop.connect("", SECOND, &CancellationToken::new()).await;
     assert_eq!(result.map(drop), Err("DISABLED".into()));
     assert_eq!(error(shelf.find(SECOND)), "DISABLED");
-
-    let hanging = Desktop::new(|| -> Result<Shelf, Fault> {
-        loop {
-            sleep(SECOND)
-        }
-    });
-    let available = timeout(10 * SECOND, hanging.available()).await.unwrap();
-    assert!(!available.enabled);
 }
 
 #[tokio::test]

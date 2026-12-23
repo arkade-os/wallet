@@ -40,15 +40,20 @@ const SECURED: u8 = 0x82;
 /// The key that `DERIVE_KEY` made last.
 const DERIVED: u8 = 0xFF;
 
-const COMMAND_LIMIT: Duration = Duration::from_secs(5);
-const SETUP_LIMIT: Duration = Duration::from_secs(10);
+/// A card computes a Schnorr signature in several slow steps, and over NFC it gets little power.
+const LIMIT: Duration = Duration::from_secs(10);
 const PIN_TRIES: u8 = 5;
 const RECOVERY_TRIES: u8 = 3;
 
-/// The answer to SELECT when NFC is switched off on the card. Many cards replace the word of the
-/// application by their own.
-pub fn is_nfc_off(status: u16) -> bool {
-    matches!(status, 0x9C48 | 0x6999)
+/// Reads the answer to SELECT.
+pub fn has_application(status: u16) -> Result<bool, String> {
+    match status {
+        0x9000 => Ok(true),
+        // Without NFC the application refuses to be selected. The second word is that of the
+        // system of the card for this case.
+        0x9C48 | 0x6999 => Err("NFC_OFF".into()),
+        _ => Ok(false),
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -96,7 +101,7 @@ pub async fn open<C: Card>(
     pin: Option<Zeroizing<String>>,
     last_try: bool,
 ) -> Result<(Satochip<C>, Opened), String> {
-    let (mut channel, status) = Channel::open(card, COMMAND_LIMIT).await?;
+    let (mut channel, status) = Channel::open(card).await?;
     if expected_identity.is_some_and(|expected| expected != x(&channel.identity)) {
         return Err("OTHER_CARD".into());
     }
@@ -114,7 +119,7 @@ pub async fn setup<C: Card>(
     new: NewKeys,
     memory: &Memory,
 ) -> Result<(Satochip<C>, Opened), String> {
-    let (mut channel, status) = Channel::open(card, SETUP_LIMIT).await?;
+    let (mut channel, status) = Channel::open(card).await?;
     status.usable()?;
     let identity = x(&channel.identity);
     let recovery_code = Some(Sha256::digest(new.recovery_code.as_bytes()).into());
@@ -152,8 +157,7 @@ pub async fn setup<C: Card>(
         let reply = channel.command(IMPORT_SEED, size, 0, &new.seed).await?;
         check_vouched(&reply, &identity, &channel.identity)?;
     }
-    let (mut card, mut opened) = channel.load_key(status.version).await?;
-    card.channel.limit = COMMAND_LIMIT;
+    let (card, mut opened) = channel.load_key(status.version).await?;
     opened.kept_code = Some(kept_code);
     Ok((card, opened))
 }
@@ -189,23 +193,21 @@ impl<C: Card> Satochip<C> {
 /// The encrypted connection to a card. Only the status and the exchange of keys go in clear.
 struct Channel<C> {
     card: C,
-    limit: Duration,
     identity: VerifyingKey,
     keys: ChannelKeys,
 }
 
 impl<C: Card> Channel<C> {
-    async fn open(mut card: C, limit: Duration) -> Result<(Self, Status), String> {
-        let status = send(&mut card, limit, apdu(STATUS, 0, 0, &[])).await?;
+    async fn open(mut card: C) -> Result<(Self, Status), String> {
+        let status = send(&mut card, apdu(STATUS, 0, 0, &[])).await?;
         let status = Status::read(&status)?;
         let secret = EphemeralSecret::random(&mut OsRng);
         let ours = VerifyingKey::from(secret.public_key()).to_encoded_point(false);
-        let reply = send(&mut card, limit, apdu(OPEN_CHANNEL, 0, 0, ours.as_bytes())).await?;
+        let reply = send(&mut card, apdu(OPEN_CHANNEL, 0, 0, ours.as_bytes())).await?;
         let (theirs, identity) = read_exchange(&reply)?;
         let shared = secret.diffie_hellman(&theirs.into());
         let channel = Self {
             card,
-            limit,
             identity,
             keys: ChannelKeys::new(shared.raw_secret_bytes()),
         };
@@ -223,7 +225,7 @@ impl<C: Card> Channel<C> {
         let mut random = [0; 12];
         OsRng.fill_bytes(&mut random);
         let sealed = apdu(SECURED, 0, 0, &self.keys.seal(&plain, random));
-        let reply = send(&mut self.card, self.limit, sealed).await?;
+        let reply = send(&mut self.card, sealed).await?;
         if reply.is_empty() {
             return Ok(Zeroizing::default());
         }
@@ -361,8 +363,8 @@ fn apdu(instruction: u8, p1: u8, p2: u8, data: &[u8]) -> Vec<u8> {
 
 /// Sends a command exactly once. A second PIN command would cost a try, and a second sealed
 /// command would close the channel.
-async fn send(card: &mut impl Card, limit: Duration, command: Vec<u8>) -> Result<Vec<u8>, String> {
-    let reply = timeout(limit, card.transmit(command)).await;
+async fn send(card: &mut impl Card, command: Vec<u8>) -> Result<Vec<u8>, String> {
+    let reply = timeout(LIMIT, card.transmit(command)).await;
     let reply = reply.map_err(|_| "ABSENT")??;
     match reply.status {
         0x9000 => Ok(reply.data),

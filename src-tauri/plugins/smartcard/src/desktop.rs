@@ -16,7 +16,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    satochip::{is_nfc_off, APPLICATION},
+    satochip::{has_application, APPLICATION},
     transport::{Availability, Card, Device, Reply, BAD_RESPONSE},
 };
 
@@ -25,8 +25,8 @@ use crate::{
 mod native;
 
 const PAUSE: Duration = Duration::from_millis(200);
-/// How long to wait for the service, and for other programs that look at a new card for a moment.
-const LIMIT: Duration = Duration::from_secs(3);
+/// Other programs look at a card for a moment when it is put in.
+const TAKEN_LIMIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq)]
 pub enum Fault {
@@ -76,10 +76,10 @@ impl<P: Pcsc> Device for Desktop<P> {
 
     async fn available(&self) -> Availability {
         let establish = self.establish.clone();
-        let established = spawn_blocking(move || establish().is_ok());
+        let established = spawn_blocking(move || establish().is_ok()).await;
         Availability {
             transport: Some("smartcard"),
-            enabled: matches!(timeout(LIMIT, established).await, Ok(Ok(true))),
+            enabled: established.unwrap_or(false),
         }
     }
 
@@ -190,11 +190,11 @@ fn find<P: Pcsc>(
                 Ok(mut card) => {
                     let status = select::<P>(&mut card);
                     P::disconnect(card, false);
-                    match status {
-                        Ok(0x9000) => ours.push(reader),
-                        Ok(status) if is_nfc_off(status) => return Err("NFC_OFF".into()),
-                        Ok(_) => foreign.push(reader),
-                        Err(_) => {}
+                    let Ok(status) = status else { continue };
+                    if has_application(status)? {
+                        ours.push(reader);
+                    } else {
+                        foreign.push(reader);
                     }
                 }
                 Err(fault) => taken |= fault == Fault::Taken,
@@ -212,7 +212,7 @@ fn find<P: Pcsc>(
                 Err(Fault::Taken) => {
                     taken = true;
                     let since = ours_taken_since.get_or_insert_with(Instant::now);
-                    if since.elapsed() >= LIMIT {
+                    if since.elapsed() >= TAKEN_LIMIT {
                         return Err("BUSY".into());
                     }
                 }

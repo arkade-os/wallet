@@ -27,10 +27,47 @@ and it cannot name an application, a key slot or another key path.
 A card proves only that it holds its identity key. A fake card that the user connects first cannot
 be recognised here.
 
+## Phones
+
+Kotlin (`io.arkade.smartcard.SmartcardPlugin`) and Swift (`init_plugin_smartcard`) only connect to a
+card and move bytes. They do not read commands or replies and never log them. **Both are not written
+yet, and the phone apps do not start without them.** The folders go into `build.rs` with
+`.android_path("android")` and `.ios_path("ios")`.
+
+Rust calls these methods. The page cannot, because no permission names them.
+
+| Method       | Arguments                                   | Result                                                         |
+| ------------ | ------------------------------------------- | -------------------------------------------------------------- |
+| `nfcStatus`  |                                             | `{ supported, enabled }`, two booleans                         |
+| `connect`    | `application` (hex), `message`, `timeoutMs` | `{ reply }`: the answer to SELECT, hex with its status word    |
+| `transmit`   | `command` (hex)                             | `{ reply }`: hex with its status word                          |
+| `show`       | `message`                                   | nothing. Changes the text of the NFC sheet                     |
+| `disconnect` | `message` or null, `success`                | nothing. The sheet ends with the text as a success or an error |
+
+They reject with the codes `USER_CANCELLED`, `ABSENT`, `UNAVAILABLE`, `DISABLED`, `BUSY`, `MULTIPLE`
+and `FAILED`. A detail must not repeat a command or a reply. Android has no sheet and ignores the
+texts.
+
+- `connect` sends `00 A4 04 00 <size> <application>` to each card. `9000` settles it at once. After
+  another answer it leaves the card and waits for the next one. When the time is over it settles
+  with the last such answer, or rejects with `ABSENT` when no card came. An iPhone selects the
+  application itself, so Swift compares `initialSelectedAID` and answers `9000`.
+- `timeoutMs` stops to count when a card is found. Rust gives up 15 seconds after it.
+- `transmit` sends a command once, never twice. Rust waits 10 seconds for the reply, so `IsoDep` gets
+  the same limit before the first command.
+- `disconnect` works at any time and settles within 3 seconds. A `connect` or `transmit` that still
+  waits settles too. A new `connect` ends an older one.
+- After a rejected `connect` no card stays connected and the reader mode of Android ends. The sheet
+  of an iPhone stays until `disconnect`, which brings the text for the user.
+- After the user closed the sheet `transmit` rejects with `USER_CANCELLED` until the next `connect`.
+  After a lost card, a time limit of the system or the end of the activity it rejects with `ABSENT`.
+
 ## Readers of a computer
 
 Windows and macOS have PC/SC. On Linux the plugin loads `libpcsclite.so.1` when it needs it, so the
-app starts without it. The user needs `pcscd`, which the Debian package recommends.
+app starts without it. The user needs `pcscd`, which the Debian package recommends. Without the
+library or the service `available` answers `enabled: false`. Windows runs its service only while a
+reader is plugged in, so `enabled` can change at any time.
 
 Other cards stay as they are: each one is asked once, over a shared connection, for the Satochip
 application. Only the card that has it is taken for this app alone, and it is reset at the end.

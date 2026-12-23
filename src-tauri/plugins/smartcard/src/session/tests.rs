@@ -34,9 +34,7 @@ struct SlowTap {
 impl Card for SlowTap {
     async fn transmit(&mut self, command: Vec<u8>) -> Result<Reply, String> {
         sleep(self.field.pace).await;
-        if *self.field.hangs.lock().unwrap() {
-            pending::<()>().await;
-        }
+        self.field.hang().await;
         self.tap.transmit(command).await
     }
 }
@@ -45,7 +43,11 @@ impl Device for Arc<Field> {
     type Card = SlowTap;
 
     async fn available(&self) -> Availability {
-        unreachable!()
+        self.hang().await;
+        Availability {
+            transport: Some("nfc"),
+            enabled: true,
+        }
     }
 
     async fn connect(
@@ -55,9 +57,7 @@ impl Device for Arc<Field> {
         _: &CancellationToken,
     ) -> Result<SlowTap, String> {
         self.note(format!("connect {message}"));
-        if *self.hangs.lock().unwrap() {
-            pending::<()>().await;
-        }
+        self.hang().await;
         let card = async {
             loop {
                 let put_in = self.put_in.notified();
@@ -78,17 +78,23 @@ impl Device for Arc<Field> {
 
     async fn show(&self, message: &str) {
         self.note(format!("show {message}"));
+        self.hang().await;
     }
 
     async fn disconnect(&self, message: Option<&str>, success: bool) {
         self.note(format!("disconnect {} {success}", message.unwrap_or("-")));
-        if *self.hangs.lock().unwrap() {
-            pending::<()>().await;
-        }
+        self.hang().await;
     }
 }
 
 impl Field {
+    async fn hang(&self) {
+        let hangs = *self.hangs.lock().unwrap();
+        if hangs {
+            pending::<()>().await;
+        }
+    }
+
     fn note(&self, line: String) {
         self.log.lock().unwrap().push(line);
     }
@@ -215,29 +221,27 @@ async fn the_wait_ends_when_a_card_is_connected() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_command_and_a_close_have_a_time_limit() {
+async fn everything_ends_when_the_device_hangs() {
     let sessions = sessions(Some(ready()), 0);
+    assert!(sessions.available().await.enabled);
     open(&sessions, "a").await.await.unwrap().unwrap();
     *sessions.device.hangs.lock().unwrap() = true;
     let start = Instant::now();
+    let seconds = || start.elapsed().as_secs();
+    // 3 seconds for the message and 10 for the signature.
     assert_eq!(sign(&sessions, "a").await, absent());
-    assert_eq!(start.elapsed().as_secs(), 5);
+    assert_eq!(seconds(), 13);
     assert_eq!(sign(&sessions, "a").await, absent());
-    assert_eq!(start.elapsed().as_secs(), 5);
+    assert_eq!(seconds(), 13);
     sessions.close("a", None, false).await;
-    assert_eq!(start.elapsed().as_secs(), 8);
+    assert_eq!(seconds(), 16);
     sessions.close("a", None, false).await;
-    assert_eq!(start.elapsed().as_secs(), 8);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_open_ends_when_the_device_hangs() {
-    let sessions = sessions(Some(ready()), 0);
-    *sessions.device.hangs.lock().unwrap() = true;
-    let start = Instant::now();
-    let result = open(&sessions, "a").await.await.unwrap();
+    assert_eq!(seconds(), 16);
+    assert!(!sessions.available().await.enabled);
+    assert_eq!(seconds(), 19);
+    let result = open(&sessions, "b").await.await.unwrap();
     assert_eq!(result.map(drop), absent());
-    assert_eq!(start.elapsed().as_secs(), 60 + 15);
+    assert_eq!(seconds(), 19 + 60 + 15);
 }
 
 #[tokio::test(start_paused = true)]

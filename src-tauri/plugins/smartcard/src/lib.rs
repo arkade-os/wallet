@@ -4,6 +4,8 @@ use tauri::{plugin::TauriPlugin, Runtime};
 pub mod desktop;
 #[cfg(test)]
 mod fake;
+#[cfg(mobile)]
+pub mod phone;
 pub mod satochip;
 pub mod session;
 pub mod transport;
