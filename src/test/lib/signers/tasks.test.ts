@@ -416,6 +416,16 @@ describe('a new key of the operator', () => {
     expect(await tasks()).toEqual([])
   })
 
+  it('gets nothing on a phone when a deposit arrived after the list was read', async () => {
+    const oldAddress = await wallet.getBoardingAddress()
+    world.replaceOperatorKey()
+    await restart()
+    const [task] = await tasks(false)
+    world.deposit(oldAddress, 5000, 2)
+    await expect(task.run()).rejects.toMatchObject({ kind: 'failed' })
+    expect(world.calls).toEqual([])
+  })
+
   it('gets the coins on a phone, too, when no deposit under the old one can be moved any more', async () => {
     world.deposit(await wallet.getBoardingAddress(), 400, 100)
     world.replaceOperatorKey()

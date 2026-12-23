@@ -188,7 +188,8 @@ async function findOldOperatorKey(wallet: ForegroundWallet, joinsBatchSwap: bool
   const manager = await wallet.getVtxoManager()
   const reports = (await manager.getDeprecatedSignerStatus()).filter(({ status }) => isCooperativelyMigratable(status))
   if (!reports.length) return
-  const deposits = await depositsUnder(wallet, new Set(reports.map(({ signerPubKey }) => signerPubKey)))
+  const keys = new Set(reports.map(({ signerPubKey }) => signerPubKey))
+  const deposits = await depositsUnder(wallet, keys)
   const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
   const inCoins = sum(reports.map(({ totalValue }) => totalValue))
   if (inCoins < wallet.dustAmount && sum(deposits.map(({ value }) => value)) < wallet.dustAmount) return
@@ -196,6 +197,8 @@ async function findOldOperatorKey(wallet: ForegroundWallet, joinsBatchSwap: bool
   if (deposits.length && !joinsBatchSwap) return
   const run = async () => {
     await assertNoInterruptedSend(wallet)
+    // One may have arrived since this was offered.
+    if (!joinsBatchSwap && (await depositsUnder(wallet, keys)).length) throw new SignerError('failed')
     const { vtxos, boarding } = await manager.migrateDeprecatedSignerVtxos()
     const error = vtxos?.error ?? boarding?.error
     if (error) throw errorOf(error)
