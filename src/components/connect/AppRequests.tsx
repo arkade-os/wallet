@@ -48,9 +48,10 @@ export default function AppRequests() {
   const approved = Boolean(opened && answers[opened.id])
 
   const phase = ((): RequestPhase => {
-    if (!live) return approved && opened?.kind === 'payment' ? 'unknown' : 'ended'
-    if (live.phase !== 'asking') return live.phase
-    return approved ? 'working' : left ? 'asking' : 'ended'
+    const given = live?.phase ?? 'ended'
+    if (given === 'asking') return approved ? 'working' : left ? 'asking' : 'ended'
+    // After a yes, nobody can say that nothing happened
+    return given === 'ended' && approved ? 'unknown' : given
   })()
 
   // While the sheet slides away it keeps what it showed: by then the request is answered or gone

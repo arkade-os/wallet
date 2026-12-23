@@ -49,9 +49,11 @@ export interface AppPayment {
   createdAt: number
 }
 
+/** Only a request without an answer is `ended`. After a yes it is `paid`, `signed`, `not-sent` or `unknown`. */
 export type RequestPhase = 'asking' | 'working' | 'paid' | 'signed' | 'not-sent' | 'unknown' | 'ended'
 
 interface RequestBase {
+  /** Never used twice, also not when an app asks for the same payment again: the screens remember answers by it. */
   id: string
   app: AppConnection
   expiresAt: number

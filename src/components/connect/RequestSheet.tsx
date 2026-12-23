@@ -56,7 +56,9 @@ export default function RequestSheet({
       case 'signed':
         return [t('connect.signed'), t('connect.backToApp')]
       case 'unknown':
-        return [t('connect.unknownTitle'), t('connect.unknownText')]
+        return payment
+          ? [t('connect.unknownTitle'), t('connect.unknownText')]
+          : [t('connect.endedTitle'), t('connect.askAgain')]
       case 'not-sent':
         return [nothing, t('connect.askAgain')]
       case 'ended':
@@ -92,7 +94,7 @@ export default function RequestSheet({
       const done = phase === 'paid' || phase === 'signed'
       return (
         <>
-          {phase === 'unknown' ? (
+          {payment && phase === 'unknown' ? (
             <Button key='payments' {...button} label={t('connect.seePayments')} onClick={onPayments} />
           ) : null}
           <Button

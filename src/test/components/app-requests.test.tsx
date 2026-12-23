@@ -765,13 +765,27 @@ describe('results', () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
-  it('treat an approved payment that vanished as unknown', () => {
+  it('treat an approved payment that vanished or ended without a result as unknown', () => {
     const update = show([mockPayment()])
     review()
     settle()
     fireEvent.click(button('Pay 250 sats'))
+    for (const requests of [[], [mockPayment({ phase: 'ended' })]]) {
+      update(requests)
+      expect(sheet()).toHaveTextContent("We don't know yet if this was sent")
+      expect(sheet()).not.toHaveTextContent('Nothing was sent')
+    }
+  })
+
+  it('do not claim that nothing was signed when an approved signature vanished', () => {
+    const update = show([mockSignature()])
+    review()
+    settle()
+    fireEvent.click(button('Sign message'))
     update([])
-    expect(sheet()).toHaveTextContent("We don't know yet if this was sent")
+    expect(sheet()).toHaveTextContent('This request has ended')
+    expect(sheet()).not.toHaveTextContent('Nothing was signed')
+    expect(within(sheet()).getAllByRole('button')).toEqual([button('Close')])
   })
 
   it('say when nothing was sent or signed', () => {
