@@ -277,7 +277,7 @@ export const openInstalledApp = (
   return 'opened'
 }
 
-const stripProtocolIntentHash = (): void => {
+export const stripProtocolIntentHash = (): void => {
   const url = new URL(window.location.href)
   if (!url.hash) return
   window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`)
