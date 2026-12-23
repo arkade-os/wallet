@@ -91,6 +91,7 @@ export default function Signer({ link, record }: SignerProps) {
               <h2 className='settings-section-label'>{t('signer.key')}</h2>
               <button
                 type='button'
+                aria-label={`${t('common.copy')} ${record.publicKey}`}
                 className='flex items-center gap-3 text-left text-sm'
                 onClick={() => copyToClipboard(record.publicKey)}
               >

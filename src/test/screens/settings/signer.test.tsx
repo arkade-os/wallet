@@ -33,7 +33,7 @@ describe('Settings: hardware wallet', () => {
   it('shows the whole key and copies it', async () => {
     const user = userEvent.setup()
     show()
-    await user.click(screen.getByRole('button', { name: fakeRecord.publicKey }))
+    await user.click(screen.getByRole('button', { name: `Copy ${fakeRecord.publicKey}` }))
     expect(await navigator.clipboard.readText()).toBe(fakeRecord.publicKey)
   })
 
