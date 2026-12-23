@@ -160,6 +160,7 @@ describe('software credentials in the native wallet host', () => {
     await setMnemonic(mnemonic, 'fixture password')
     mount()
     await act(() => context.initWallet({ mnemonic, walletMode: 'hd' }))
+    await passwordCheck()
     expect(mocks.open).toHaveBeenCalledWith(
       expect.objectContaining({ walletMode: 'hd', identity: expect.any(MnemonicIdentity) }),
     )
@@ -188,6 +189,7 @@ describe('software credentials in the native wallet host', () => {
     await setPrivateKey(privateKey, 'key password')
     mount()
     await act(() => context.initWallet({ privateKey, walletMode: 'hd' }))
+    await passwordCheck()
     expect(mocks.open).toHaveBeenCalledWith(
       expect.objectContaining({ walletMode: 'static', identity: expect.any(SingleKey) }),
     )
