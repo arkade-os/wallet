@@ -1,5 +1,6 @@
 use std::{future::Future, time::Duration};
 
+use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 pub const BAD_RESPONSE: &str = "BAD_RESPONSE";
@@ -28,9 +29,17 @@ pub trait Card: Send {
     fn transmit(&mut self, command: Vec<u8>) -> impl Future<Output = Result<Reply, String>> + Send;
 }
 
-/// The reader of a computer or the NFC part of a phone.
+#[derive(Serialize)]
+pub struct Availability {
+    pub transport: Option<&'static str>,
+    pub enabled: bool,
+}
+
+/// The readers of a computer or the NFC part of a phone.
 pub trait Device: Send + Sync + 'static {
     type Card: Card + 'static;
+
+    fn available(&self) -> impl Future<Output = Availability> + Send;
 
     /// Waits for a card at most as long as `wait`. A dropped call can go on in the background, so
     /// `ended` tells it to stop.

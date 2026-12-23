@@ -4,7 +4,12 @@
     "targets": ["deb", "appimage"],
     "linux": {
       "deb": {
-        "recommends": ["gnome-keyring", "xdg-desktop-portal", "xdg-desktop-portal-gtk | xdg-desktop-portal-kde"]
+        "recommends": [
+          "gnome-keyring",
+          "pcscd",
+          "xdg-desktop-portal",
+          "xdg-desktop-portal-gtk | xdg-desktop-portal-kde"
+        ]
       }
     }
   }

@@ -38,7 +38,8 @@ Other failures remain errors; no Windows policy is changed.
 Build on the matching desktop OS using `pnpm native:linux:build` or
 `pnpm native:macos:build`. Linux requires Tauri's WebKitGTK prerequisites, a Secret
 Service provider for protected credentials, and XDG Desktop Portal with a GTK/KDE
-backend for backup pickers. The Debian package recommends those runtime services.
+backend for backup pickers. Smart card readers need `pcscd`. The Debian package
+recommends those runtime services.
 macOS uses the system Keychain and requires Xcode tools.
 
 macOS commands generate the bundled ICNS icon from `public/arkade-icon-512.png`.

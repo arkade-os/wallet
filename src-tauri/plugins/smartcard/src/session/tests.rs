@@ -9,7 +9,7 @@ use tokio::{
 use super::*;
 use crate::{
     fake::{shared, Applet, Loss, Shared, Tap},
-    transport::{Card, Reply},
+    transport::{Availability, Card, Reply},
 };
 
 const PIN: &str = "135790";
@@ -44,6 +44,10 @@ impl Card for SlowTap {
 impl Device for Arc<Field> {
     type Card = SlowTap;
 
+    async fn available(&self) -> Availability {
+        unreachable!()
+    }
+
     async fn connect(
         &self,
         message: &str,
@@ -51,6 +55,9 @@ impl Device for Arc<Field> {
         _: &CancellationToken,
     ) -> Result<SlowTap, String> {
         self.note(format!("connect {message}"));
+        if *self.hangs.lock().unwrap() {
+            pending::<()>().await;
+        }
         let card = async {
             loop {
                 let put_in = self.put_in.notified();
@@ -221,6 +228,16 @@ async fn a_command_and_a_close_have_a_time_limit() {
     assert_eq!(start.elapsed().as_secs(), 8);
     sessions.close("a", None, false).await;
     assert_eq!(start.elapsed().as_secs(), 8);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_ends_when_the_device_hangs() {
+    let sessions = sessions(Some(ready()), 0);
+    *sessions.device.hangs.lock().unwrap() = true;
+    let start = Instant::now();
+    let result = open(&sessions, "a").await.await.unwrap();
+    assert_eq!(result.map(drop), absent());
+    assert_eq!(start.elapsed().as_secs(), 60 + 15);
 }
 
 #[tokio::test(start_paused = true)]

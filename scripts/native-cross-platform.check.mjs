@@ -54,6 +54,7 @@ test('platform overrides retain software-wallet services without external helper
   assert.equal(base.bundle.externalBin, undefined)
   assert.equal(linux.bundle.linux.deb.depends, undefined)
   assert.ok(linux.bundle.linux.deb.recommends.includes('gnome-keyring'))
+  assert.ok(linux.bundle.linux.deb.recommends.includes('pcscd'))
   assert.ok(linux.bundle.linux.deb.recommends.includes('xdg-desktop-portal'))
   assert.deepEqual(ios.bundle.iOS.frameworks, ['AVFoundation'])
   assert.equal(mac.bundle.macOS.hardenedRuntime, true)

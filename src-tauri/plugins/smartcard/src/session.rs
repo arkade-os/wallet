@@ -17,6 +17,8 @@ use crate::{
 };
 
 const CLOSE_LIMIT: Duration = Duration::from_secs(3);
+/// A device may still connect to a card that it found at the end of the wait.
+const CONNECT_LIMIT: Duration = Duration::from_secs(15);
 
 struct Session<C> {
     id: String,
@@ -113,8 +115,9 @@ impl<D: Device> Sessions<D> {
             self.end(&old, None, false).await;
         }
         let opening = async {
-            let connected = self.device.connect(message, wait, &session.ended).await?;
-            work(connected).await
+            let connecting = self.device.connect(message, wait, &session.ended);
+            let connected = timeout(wait + CONNECT_LIMIT, connecting).await;
+            work(connected.map_err(|_| "ABSENT")??).await
         };
         let opening = session.ended.run_until_cancelled(opening).await;
         let (satochip, opened) = opening.ok_or("USER_CANCELLED")??;

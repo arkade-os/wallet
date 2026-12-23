@@ -1,5 +1,7 @@
 use tauri::{plugin::TauriPlugin, Runtime};
 
+#[cfg(desktop)]
+pub mod desktop;
 #[cfg(test)]
 mod fake;
 pub mod satochip;

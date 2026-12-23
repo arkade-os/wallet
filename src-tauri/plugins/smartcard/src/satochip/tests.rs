@@ -150,12 +150,15 @@ async fn a_card_that_cannot_be_used_gets_no_pin() {
         (empty().with_pin(PIN, CODE), "EMPTY"),
     ] {
         let card = shared(applet);
-        let setup_works = expected == "EMPTY";
         assert_eq!(error(open_tap(Tap::new(&card)).await), expected);
         assert!(!seen(&card).contains(&VERIFY_PIN));
         let result = setup(Tap::new(&card), new_keys(), &Memory::default()).await;
-        assert_eq!(result.is_ok(), setup_works, "{expected}");
-        assert_eq!(seen(&card).contains(&VERIFY_PIN), setup_works);
+        if expected == "EMPTY" {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(error(result), expected);
+            assert!(!seen(&card).contains(&VERIFY_PIN));
+        }
     }
     // Policies for contactless use and for features of others do not matter here.
     for applet in [version([0, 16, 0, 2]), policies([1, 0, 0, 1, 1, 1])] {
@@ -397,6 +400,8 @@ async fn no_part_of_a_reply_can_be_missing_or_wrong() {
     for (instruction, value) in [(COPY_KEY, copied.as_bytes()), (IMPORT_SEED, &x(&identity))] {
         let reply = reply_to(instruction).await;
         check_vouched(&reply, value, &identity).unwrap();
+        let other_value = check_vouched(&reply, &[4; 65], &identity);
+        assert_eq!(error(other_value), "BAD_RESPONSE");
         for reply in broken(&reply) {
             assert_eq!(
                 error(check_vouched(&reply, value, &identity)),

@@ -45,6 +45,12 @@ const SETUP_LIMIT: Duration = Duration::from_secs(10);
 const PIN_TRIES: u8 = 5;
 const RECOVERY_TRIES: u8 = 3;
 
+/// The answer to SELECT when NFC is switched off on the card. Many cards replace the word of the
+/// application by their own.
+pub fn is_nfc_off(status: u16) -> bool {
+    matches!(status, 0x9C48 | 0x6999)
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Algorithm {
