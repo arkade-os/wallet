@@ -76,8 +76,8 @@ fn hmac_sha512(key: &[u8], data: &[u8]) -> ([u8; 32], [u8; 32]) {
 }
 
 fn point(key: &SecretKey) -> Vec<u8> {
-    use k256::elliptic_curve::sec1::ToEncodedPoint;
-    key.public_key().to_encoded_point(false).as_bytes().to_vec()
+    use k256::elliptic_curve::sec1::ToSec1Point;
+    key.public_key().to_sec1_point(false).as_bytes().to_vec()
 }
 
 fn code_size(size: u8) -> Result<(), u16> {
@@ -136,7 +136,7 @@ impl Applet {
     }
 
     pub fn identity(&self) -> [u8; 32] {
-        let point = self.identity.verifying_key().to_encoded_point(false);
+        let point = self.identity.verifying_key().to_sec1_point(false);
         point.as_bytes()[1..33].try_into().unwrap()
     }
 
@@ -186,7 +186,7 @@ impl Applet {
         let signature = if self.drawn.is_multiple_of(2) {
             low
         } else {
-            Signature::from_scalars(low.r().to_bytes(), (-*low.s()).to_bytes()).unwrap()
+            Signature::from_scalars(low.r().to_bytes(), (-low.s()).to_bytes()).unwrap()
         };
         signature.to_der().as_bytes().to_vec()
     }

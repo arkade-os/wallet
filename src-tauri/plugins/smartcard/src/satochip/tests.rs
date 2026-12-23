@@ -79,7 +79,7 @@ fn the_channel_is_the_one_of_the_vendors_client() {
     let identity = SigningKey::from_slice(&[vec![0; 31], vec![4]].concat()).unwrap();
     let last = [&[0, 32][..], &x(identity.verifying_key())].concat();
     let (card, identity) = read_exchange(&[field("initProof"), last].concat()).unwrap();
-    let public = |key: &VerifyingKey| key.to_encoded_point(false).as_bytes().to_vec();
+    let public = |key: &VerifyingKey| key.to_sec1_point(false).as_bytes().to_vec();
     assert_eq!(public(&card), field("parsedInitPublic"));
     let key = read_key(&reply, &identity).unwrap();
     assert_eq!(public(&key), field("parsedDerivedPublic"));
@@ -99,12 +99,12 @@ async fn an_open_card_signs_in_both_ways() {
     for digest in (0..4).map(|index| hash(&[&[index]])) {
         let signature = satochip.sign(Algorithm::Schnorr, &digest).await.unwrap();
         let signature = schnorr::Signature::try_from(&signature[..]).unwrap();
-        let schnorr_key = schnorr::VerifyingKey::from_bytes(&x(&key)).unwrap();
+        let schnorr_key = schnorr::VerifyingKey::from_slice(&x(&key)).unwrap();
         schnorr_key.verify_raw(&digest, &signature).unwrap();
 
         let signature = satochip.sign(Algorithm::Ecdsa, &digest).await.unwrap();
         let signature = Signature::from_slice(&signature).unwrap();
-        assert!(signature.normalize_s().is_none());
+        assert_eq!(signature.normalize_s(), signature);
         key.verify_prehash(&digest, &signature).unwrap();
     }
     let signing = [SIGN_SCHNORR, SIGN_ECDSA].repeat(4);
@@ -396,7 +396,7 @@ async fn no_part_of_a_reply_can_be_missing_or_wrong() {
     for reply in broken(&derived) {
         assert_eq!(error(read_key(&reply, &identity)), "BAD_RESPONSE");
     }
-    let copied = key.to_encoded_point(false);
+    let copied = key.to_sec1_point(false);
     for (instruction, value) in [(COPY_KEY, copied.as_bytes()), (IMPORT_SEED, &x(&identity))] {
         let reply = reply_to(instruction).await;
         check_vouched(&reply, value, &identity).unwrap();

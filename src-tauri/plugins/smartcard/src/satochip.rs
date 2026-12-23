@@ -11,9 +11,9 @@ use hmac::{Hmac, Mac};
 use k256::{
     ecdh::EphemeralSecret,
     ecdsa::{signature::hazmat::PrehashVerifier, Signature, VerifyingKey},
+    elliptic_curve::Generate,
     schnorr,
 };
-use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -172,8 +172,8 @@ impl<C: Card> Satochip<C> {
             Algorithm::Schnorr => {
                 let reply = self.channel.command(SIGN_SCHNORR, 0, 0, digest).await?;
                 let bytes: [u8; 64] = reply[..].try_into().map_err(|_| BAD_RESPONSE)?;
-                let signature = schnorr::Signature::try_from(&bytes[..]);
-                let key = schnorr::VerifyingKey::from_bytes(&x(&self.key));
+                let signature = schnorr::Signature::from_bytes(&bytes);
+                let key = schnorr::VerifyingKey::from_slice(&x(&self.key));
                 key.and_then(|key| key.verify_raw(digest, &signature?))
                     .map_err(|_| BAD_RESPONSE)?;
                 Ok(bytes)
@@ -201,8 +201,8 @@ impl<C: Card> Channel<C> {
     async fn open(mut card: C) -> Result<(Self, Status), String> {
         let status = send(&mut card, apdu(STATUS, 0, 0, &[])).await?;
         let status = Status::read(&status)?;
-        let secret = EphemeralSecret::random(&mut OsRng);
-        let ours = VerifyingKey::from(secret.public_key()).to_encoded_point(false);
+        let secret = EphemeralSecret::generate();
+        let ours = VerifyingKey::from(secret.public_key()).to_sec1_point(false);
         let reply = send(&mut card, apdu(OPEN_CHANNEL, 0, 0, ours.as_bytes())).await?;
         let (theirs, identity) = read_exchange(&reply)?;
         let shared = secret.diffie_hellman(&theirs.into());
@@ -222,8 +222,7 @@ impl<C: Card> Channel<C> {
         data: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>, String> {
         let plain = Zeroizing::new(apdu(instruction, p1, p2, data));
-        let mut random = [0; 12];
-        OsRng.fill_bytes(&mut random);
+        let random = <[u8; 12]>::generate();
         let sealed = apdu(SECURED, 0, 0, &self.keys.seal(&plain, random));
         let reply = send(&mut self.card, sealed).await?;
         if reply.is_empty() {
@@ -249,10 +248,10 @@ impl<C: Card> Channel<C> {
         let key = read_key(&reply, &self.identity)?;
         // Schnorr signatures need a second place for the key. 1 copies it without a tweak.
         let reply = self.command(COPY_KEY, DERIVED, 1, &[]).await?;
-        let copied = key.to_encoded_point(false);
+        let copied = key.to_sec1_point(false);
         check_vouched(&reply, copied.as_bytes(), &self.identity)?;
         let opened = Opened {
-            public_key: hex::encode(key.to_encoded_point(true)),
+            public_key: hex::encode(key.to_sec1_point(true)),
             identity: hex::encode(x(&self.identity)),
             version,
             kept_code: None,
@@ -427,11 +426,11 @@ impl Signed<'_> {
 
 fn low_s(der: &[u8]) -> Result<Signature, String> {
     let signature = Signature::from_der(der).map_err(|_| BAD_RESPONSE)?;
-    Ok(signature.normalize_s().unwrap_or(signature))
+    Ok(signature.normalize_s())
 }
 
 fn x(key: &VerifyingKey) -> [u8; 32] {
-    let point = key.to_encoded_point(true);
+    let point = key.to_sec1_point(true);
     point.as_bytes()[1..].try_into().expect("a compressed key")
 }
 
