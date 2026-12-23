@@ -85,6 +85,19 @@ fn the_channel_is_the_one_of_the_vendors_client() {
     assert_eq!(public(&key), field("parsedDerivedPublic"));
 }
 
+#[test]
+fn a_refused_selection_is_not_a_foreign_card() {
+    let refused = || Err("NFC_OFF".to_owned());
+    for (status, expected) in [
+        (0x9000, Ok(true)),
+        (0x6A82, Ok(false)),
+        (0x9C48, refused()),
+        (0x6999, refused()),
+    ] {
+        assert_eq!(has_application(status), expected);
+    }
+}
+
 #[tokio::test]
 async fn an_open_card_signs_in_both_ways() {
     let card = shared(ready());
