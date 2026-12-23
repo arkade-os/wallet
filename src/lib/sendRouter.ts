@@ -275,7 +275,8 @@ export const previewOnchainCost = async (
 }
 
 /** The most a payout can fall short of `quote.amount`. Only the Executor's exit can: it takes its actual fee out of
- *  what was funded, up to twice the quoted fee or 500 sats over it, as the SDK's `collabExitRail` allows. */
+ *  what was funded, up to twice the quoted fee or 500 sats over it, as the SDK's `collabExitRail` allows. The 500 is
+ *  its `MIN_FEE_HEADROOM`, not exported as of 0.5.25: check it when bumping the SDK. */
 export const payoutShortfall = (railId: string | undefined, fee: number): number =>
   railId === COLLAB_EXIT_RAIL ? Math.max(fee, 500) : 0
 

@@ -86,6 +86,13 @@ describe('pendingCollabExitSats', () => {
     expect(pendingCollabExitSats(coins, readAllTransactionActivityMetadata())).toBe(10_200)
   })
 
+  it.each(['garbage', '', undefined as never])('skips a corrupt stored address (%s), keeping the others', (address) => {
+    pending('funding')
+    saveTransactionActivityMetadata('corrupt', { collabExit: { address, status: 'pending' } })
+    const coins = [coin('corrupt', SCRIPT, 700), coin('funding', SCRIPT, 10_200)]
+    expect(pendingCollabExitSats(coins, readAllTransactionActivityMetadata())).toBe(10_200)
+  })
+
   it('counts nothing once the coin is gone or the exit ended', () => {
     pending('funding')
     expect(pendingCollabExitSats([], readAllTransactionActivityMetadata())).toBe(0)

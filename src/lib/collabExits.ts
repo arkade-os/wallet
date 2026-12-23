@@ -54,7 +54,12 @@ export const refreshCollabExits = async (wallet: Pick<ServiceWorkerWallet, 'getE
 export const pendingCollabExitSats = (vtxos: Vtxo[], metadata: Metadata): number => {
   const scripts = new Map<string, string>()
   for (const [fundingTxid, { address }] of pendingExits(metadata)) {
-    scripts.set(fundingTxid, hex.encode(ArkAddress.decode(address).pkScript))
+    try {
+      scripts.set(fundingTxid, hex.encode(ArkAddress.decode(address).pkScript))
+    } catch (err) {
+      // Stored on the device, so it can be corrupt: that must not fail every reload.
+      consoleError(err, `error decoding the contract of the collaborative exit ${fundingTxid}`)
+    }
   }
   // By script too: the wallet's own change shares the funding txid.
   return vtxos.reduce((sum, { txid, script, value }) => (script && scripts.get(txid) === script ? sum + value : sum), 0)
