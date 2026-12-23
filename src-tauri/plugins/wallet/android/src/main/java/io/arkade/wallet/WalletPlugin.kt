@@ -68,11 +68,14 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     private val background by lazy { WalletBackground(context) }
     private val pickerBusy = AtomicBoolean(false)
     private var current: AppCompatActivity? = null
-    private var pendingIntent: String? = intentUrl(activity.intent)
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             trigger("back", JSObject())
         }
+    }
+
+    init {
+        PaymentLinks.arrived = { trigger("intent", JSObject()) }
     }
 
     override fun load(webView: WebView) {
@@ -158,9 +161,7 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
 
     @Command
     fun pendingIntents(invoke: Invoke) = attempt(invoke) {
-        val urls = JSONArray(listOfNotNull(pendingIntent))
-        pendingIntent = null
-        invoke.resolve(JSObject().put("urls", urls))
+        invoke.resolve(JSObject().put("urls", JSONArray(PaymentLinks.take())))
     }
 
     @Command
@@ -254,11 +255,6 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
         JSObject().put("contents", BackupPolicy.decode(content.toByteArray()))
     }
 
-    override fun onNewIntent(intent: Intent) {
-        pendingIntent = intentUrl(intent) ?: return
-        trigger("intent", JSObject())
-    }
-
     override fun onPause(activity: AppCompatActivity) {
         trigger("lifecycle", JSObject().put("state", "paused"))
     }
@@ -287,7 +283,4 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
         val content = activity.window.findViewById<ViewGroup>(android.R.id.content) ?: return emptyList()
         return (0 until content.childCount).mapNotNull { content.getChildAt(it) as? WebView }
     }
-
-    private fun intentUrl(intent: Intent?): String? = intent?.takeIf { it.action == Intent.ACTION_VIEW }
-        ?.dataString?.takeIf { WalletPolicy.allowedIntent(it) }
 }

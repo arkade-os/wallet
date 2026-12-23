@@ -24,9 +24,9 @@ generate and prepare the local Android project, then `pnpm native:android` or
 `pnpm native:android:build --debug --apk --target aarch64`.
 
 Shared preparation and packaging scripts live in `android/`. They configure SDK 36,
-AndroidX, optional camera support, notification permission, payment links and OS backup
-exclusions. Existing Android project changes are retained and incompatible templates
-fail before building. Camera permission is requested through the normal runtime prompt.
+AndroidX, optional camera support, notification permission and OS backup exclusions.
+Existing Android project changes are retained and incompatible templates fail before
+building. Camera permission is requested through the normal runtime prompt.
 
 On Windows without symbolic-link privileges, the packaging script handles only Tauri's
 specific failure after a successful Rust debug build. It verifies the reported library

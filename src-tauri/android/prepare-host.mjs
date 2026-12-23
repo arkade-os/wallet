@@ -66,21 +66,6 @@ export async function prepareAndroidHost(projectDirectory) {
       }),
     )
     .replace(mainActivity, (opening) => setAttributes(opening, { configChanges }))
-  if (!preparedManifest.includes('android:scheme="web+arkade"')) {
-    const filter = `
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="bitcoin" />
-                <data android:scheme="lightning" />
-                <data android:scheme="arkade" />
-                <data android:scheme="web+arkade" />
-            </intent-filter>
-`
-    preparedManifest = preparedManifest.replace(/(<activity\b[^>]*android:name="\.MainActivity"[^>]*>)([\s\S]*?)(<\/activity>)/,
-      (_, opening, contents, ending) => `${opening}${contents}${filter}${ending}`)
-  }
   const preparedGradle = gradle.replace(/\b(compileSdk|targetSdk)\s*=\s*37\b/g, '$1 = 36')
   const preparedProperties = /^android\.useAndroidX=/m.test(properties)
     ? properties.replace(/^android\.useAndroidX=.*$/m, 'android.useAndroidX=true')
