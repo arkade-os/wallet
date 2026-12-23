@@ -59,7 +59,8 @@ describe('SignerPrompt', () => {
     expect(pinField()).toHaveAttribute('autocomplete', 'off')
     expect(pinField()).not.toHaveAttribute('inputmode')
 
-    await user.type(pinField(), '123')
+    await user.type(pinField(), '123{Enter}')
+    expect(submit).not.toHaveBeenCalled()
     expect(button('Continue')).toBeDisabled()
     await user.type(pinField(), '4{Enter}')
     expect(submit).toHaveBeenCalledExactlyOnceWith('1234')
@@ -108,12 +109,12 @@ describe('SignerPrompt', () => {
   it('says progress in quarters, however many signatures there are', () => {
     render(<SignerPrompt link={link} />)
     const heard = new Set<string>()
-    for (let done = 0; done <= 24; done++) {
-      show({ title, kind: 'signing', message: `Signing ${Math.min(done + 1, 24)} of 24.`, done, total: 24 })
+    for (let done = 0; done <= 22; done++) {
+      show({ title, kind: 'signing', message: `Signing ${Math.min(done + 1, 22)} of 22.`, done, total: 22 })
       heard.add(screen.getByRole('status').textContent!)
     }
-    expect([...heard]).toEqual([0, 6, 12, 18, 24].map((done) => `${done} of 24 signed`))
-    expect(screen.getByText('Signing 24 of 24.')).toBeVisible()
+    expect([...heard]).toEqual([0, 6, 12, 18, 22].map((done) => `${done} of 22 signed`))
+    expect(screen.getByText('Signing 22 of 22.')).toBeVisible()
   })
 
   it.each([
@@ -174,10 +175,13 @@ describe('SignerPrompt', () => {
     expect(closeSheet).not.toHaveBeenCalled()
   })
 
-  it('does not put the focus on Cancel', async () => {
+  it('does not put the focus on Cancel, and does not take it away from there', async () => {
     render(<SignerPrompt link={link} />)
     show({ title, kind: 'present', message: 'Hold the card.' })
     await waitFor(() => expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement))
     expect(button('Cancel')).not.toHaveFocus()
+    button('Cancel').focus()
+    show({ title, kind: 'signing', message: 'Signing 1 of 2.', done: 0, total: 2 })
+    expect(button('Cancel')).toHaveFocus()
   })
 })

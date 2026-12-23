@@ -66,16 +66,25 @@ describe('Settings: hardware wallet', () => {
     expect(proveSigner).toHaveBeenCalledExactlyOnceWith(link, hex.decode(fakeRecord.publicKey))
   })
 
-  it('shows why a check failed, until the next one', async () => {
+  it('shows only what the last check found, and nothing while one runs', async () => {
+    let finish: (record: SignerRecordV1) => void = () => {}
     show()
     vi.mocked(proveSigner).mockRejectedValueOnce(new SignerError('wrong-signer', 'This is another card.'))
     await userEvent.click(check())
     expect(await screen.findByText('This is another card.')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('This is another card.')
+
+    vi.mocked(proveSigner).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    await userEvent.click(check())
+    expect(check()).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+    await act(async () => finish(fakeRecord))
+    expect(screen.getByRole('status')).toHaveTextContent('It works and belongs to this wallet.')
+
     vi.mocked(proveSigner).mockRejectedValueOnce(new SignerError('cancelled'))
     await userEvent.click(check())
-    await waitFor(() => expect(screen.getByRole('alert')).toBeEmptyDOMElement())
-    expect(check()).not.toHaveAttribute('aria-busy')
-    expect(screen.queryByText('It works and belongs to this wallet.')).toBeNull()
+    await waitFor(() => expect(check()).not.toHaveAttribute('aria-busy'))
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
   })
 })

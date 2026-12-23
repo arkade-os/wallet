@@ -71,6 +71,7 @@ const toNewWords = async (user: User) => {
 }
 const toPin = async (user: User) => {
   const words = await toNewWords(user)
+  expect(button('Continue')).toBeDisabled()
   await user.click(screen.getByText('I wrote down all the words in this order.'))
   await user.click(button('Continue'))
   await page('Choose a PIN for the card')
@@ -118,7 +119,11 @@ describe('the choice of a hardware wallet', () => {
   it('has only what this network and this host can use', async () => {
     offer(
       card,
-      fakeDriver({ id: 'two', label: 'Reader', transports: async () => [transport({ id: 'smartcard' })] }),
+      fakeDriver({
+        id: 'two',
+        label: 'Reader',
+        transports: async () => [transport({ enabled: false }), transport({ id: 'smartcard' })],
+      }),
       fakeDriver({ id: 'three', label: 'Mainnet card', networks: ['bitcoin'] }),
       fakeDriver({ id: 'four', label: 'No reader', transports: async () => [] }),
       fakeDriver({ id: 'five', label: 'Broken', transports: () => Promise.reject(new Error('No plugin')) }),
@@ -143,9 +148,11 @@ describe('the choice of a hardware wallet', () => {
     offer(card, fakeDriver({ id: 'two', label: 'Reader' }))
     const eager = new MutationObserver(() => screen.queryByRole('button', { name: /^Reader/ })?.click())
     eager.observe(document.body, { childList: true, subtree: true })
-    start()
-    expect(await screen.findByRole('heading', { name: 'Connect Reader' })).toBeInTheDocument()
+    const { user } = start()
+    await page('Connect Reader')
     eager.disconnect()
+    await user.click(button('Go back'))
+    expect(await screen.findByRole('button', { name: /^Card/ })).toBeInTheDocument()
   })
 
   it('says what to switch on, and looks again when the app is back in front', async () => {
@@ -276,6 +283,7 @@ describe('a new card', () => {
       await user.clear(field(/^Recovery words/))
       await user.click(field(/^Recovery words/))
       await user.paste(text)
+      expect(screen.queryByText(/^This recovery phrase doesn’t validate/)).toBeNull()
       await user.keyboard('{Enter}')
     }
     await enter('0123456789abcdef'.repeat(4))
@@ -354,6 +362,8 @@ describe('a new card', () => {
     await user.keyboard('{Escape}')
     expect(wordsOnScreen()).toEqual(words)
     expect(screen.getByRole('checkbox')).toBeChecked()
+    await user.click(screen.getByText('I wrote down all the words in this order.'))
+    expect(button('Continue')).toBeDisabled()
     act(() => void handleNativeBack())
     await page('Choose the recovery words')
     await user.click(button(/^Make new words/))
@@ -487,6 +497,15 @@ describe('a new card', () => {
     expect(onClose).not.toHaveBeenCalled()
     await user.click(button('Continue'))
     await waitFor(() => expect(onConnected).toHaveBeenCalledOnce())
+  })
+
+  it('is checked when it is written', async () => {
+    world.prove.mockImplementation(forever)
+    const { user } = start()
+    await toCode(user)
+    await user.click(button('Set up the card'))
+    expect(await page('Checking your hardware wallet')).toBeInTheDocument()
+    expect(onConnected).not.toHaveBeenCalled()
   })
 
   it('wipes the seed as soon as the card has it', async () => {
