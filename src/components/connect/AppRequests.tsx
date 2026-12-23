@@ -210,12 +210,13 @@ export default function AppRequests() {
           onPayments={seePayments}
         />
       ) : null}
-      {/* Right before the page and the toasts, which make room for the bar */}
+      {/* Right before the page and the toasts, which make room for the bar. So far down, a toast would cover the title
+          of an open sheet. */}
       <div
         role='status'
         className={cn(
-          next &&
-            '[&+.page]:top-[calc(env(safe-area-inset-top,0px)+4rem)]! [&~section_[data-sonner-toaster]]:top-[calc(env(safe-area-inset-top,0px)+5rem)]!',
+          next && '[&+.page]:top-[calc(env(safe-area-inset-top,0px)+4rem)]!',
+          next && !open && '[&~section_[data-sonner-toaster]]:top-[calc(env(safe-area-inset-top,0px)+5rem)]!',
         )}
       >
         {next ? (

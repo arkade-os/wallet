@@ -115,6 +115,16 @@ describe('the bar', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('moves the toasts down, but not onto the title of an open sheet', () => {
+    show([mockPayment()])
+    const bar = screen.getByRole('status')
+    expect(bar.className).toContain('sonner-toaster')
+    review()
+    expect(bar.className).not.toContain('sonner-toaster')
+    fireEvent.click(button('Decline'))
+    expect(bar.className).toBe('')
+  })
+
   it('goes away when the time is over, even if the provider is late', () => {
     show([mockPayment({ expiresAt: Date.now() + 1500 })])
     expect(button('Review')).toBeInTheDocument()
