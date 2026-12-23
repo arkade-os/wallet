@@ -68,18 +68,19 @@ describe('connectLink', () => {
 })
 
 describe('launch link', () => {
-  it.each([`/link?uri=${encodeURIComponent(WRAPPED)}`, `/?dev=true#${encodeURIComponent(WRAPPED)}`])(
-    'leaves the URL and waits for the provider: %s',
-    (url) => {
-      open(url)
-      takeLaunchLink()
+  it.each([
+    [`/link?uri=${encodeURIComponent(WRAPPED)}`, '/'],
+    [`/link?uri=${encodeURIComponent(WRAPPED)}&dev=false`, '/?dev=false'],
+    [`/?dev=true#${encodeURIComponent(WRAPPED)}`, '/?dev=true'],
+  ])('leaves the URL and waits for the provider: %s', (url, rest) => {
+    open(url)
+    takeLaunchLink()
 
-      expect(isOpen()).toBe('/')
-      expect(pendingLink()).toBe(LINK)
-      clearPendingLink()
-      expect(pendingLink()).toBeUndefined()
-    },
-  )
+    expect(isOpen()).toBe(rest)
+    expect(pendingLink()).toBe(LINK)
+    clearPendingLink()
+    expect(pendingLink()).toBeUndefined()
+  })
 
   it.each(['/?action=connect&callback=https%3A%2F%2Farkade.trade', `/#${NOTE}`, '/#arkadecash1voucher', '/#localhost'])(
     'leaves other launch URLs to their owners: %s',

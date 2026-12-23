@@ -33,7 +33,9 @@ export const connectLink = (text: string): string | undefined => {
 const takeLink = (): string | undefined => {
   const link = connectLink(window.location.href)
   if (!link) return undefined
-  window.history.replaceState(window.history.state, '', '/')
+  // DevModeProvider reads and removes this one.
+  const dev = new URLSearchParams(window.location.search).get('dev')
+  window.history.replaceState(window.history.state, '', dev ? `/?${new URLSearchParams({ dev })}` : '/')
   sessionStorage.setItem(STORAGE_KEY, link)
   return link
 }
