@@ -297,7 +297,11 @@ describe('connected', () => {
   it('shows the whole address to compare, and ends with Done', () => {
     connected()
     expect(heading()).toBe('Check the address in the app')
-    expect(screen.getByText(ADDRESS.slice(4, 8)).parentElement!.textContent).toBe(ADDRESS)
+    const address = screen.getByText(ADDRESS.slice(4, 8)).parentElement!
+    expect(address.textContent).toBe(ADDRESS)
+    // Below the app it would be cut on a small phone
+    const [app] = screen.getAllByText('“Skyvault”')
+    expect(address.compareDocumentPosition(app)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     tap('Done')
     expect(leavePairing).toHaveBeenCalledTimes(1)
     expect(goBack).toHaveBeenCalledTimes(1)

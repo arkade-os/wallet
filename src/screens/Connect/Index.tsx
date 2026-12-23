@@ -122,10 +122,10 @@ function Steps({ gone, pairing, onLeave }: { gone: boolean; pairing: Pairing; on
       return [
         t('connect.checkTitle'),
         <>
-          <AppCard app={connection} />
           <p>{t('connect.checkText')}</p>
           <WholeAddress address={connection.binding.payoutAddress} />
           <p>{t('connect.checkOther')}</p>
+          <AppCard app={connection} />
         </>,
         <>
           <Button key='done' className={TAP_TARGET} label={t('connect.done')} onClick={onLeave} />
