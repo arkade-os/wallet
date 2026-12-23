@@ -7,6 +7,8 @@ import {
   createWallet,
   dismissPaymentSuccess,
   navigateHome,
+  navigateToActivity,
+  prePay,
   prepareWalletPage,
   receiveOffchain,
   receiveOnchain,
@@ -108,6 +110,12 @@ async function onchainBalance(address: string): Promise<number> {
   return JSON.parse(stdout).total_amount
 }
 
+/** A fresh segwit v0 address of the regtest node: the solver rail refuses it, so the Executor's exit is first. */
+async function newOnchainAddress(): Promise<string> {
+  const { stdout } = await execFileAsync('node', ['regtest/regtest.mjs', 'rpc', 'getnewaddress', '', 'bech32'])
+  return stdout.trim().replace(/"/g, '')
+}
+
 async function regtest(...args: string[]): Promise<void> {
   await execFileAsync('node', ['regtest/regtest.mjs', ...args])
 }
@@ -181,5 +189,51 @@ test('boards an on-chain deposit while the wallet is offline', async ({ browser 
     await expect(pageB.getByText(tr.transaction.received)).toBeVisible()
   } finally {
     await ctxB.close()
+  }
+})
+
+test('pays an on-chain address through the Executor while the wallet is offline', async ({ browser }, testInfo) => {
+  test.skip(testInfo.project.name !== 'Google Chrome', 'viewport independent: run on desktop only')
+  test.setTimeout(240_000)
+
+  // An unset intent fee parses as NaN, which makes Tap to Sign a silent no-op.
+  await execFileAsync('docker', ['exec', 'arkd', 'arkd', 'fees', 'intent', '--onchain-output', '200.0'])
+  try {
+    const { context: ctxA, page, after } = await createExecutorWallet(browser)
+    await faucetOffchain(after.ark, 10_000)
+    await waitForPaymentReceived(page)
+
+    const recipient = await newOnchainAddress()
+    await prePay(page, recipient, false, 5_000)
+    await page.getByText(tr.send.tapToSign).click()
+    await page.waitForSelector(`text=${tr.send.paymentOnTheWay}`, { timeout: 60_000 })
+    await dismissPaymentSuccess(page)
+    // Funded, not paid: the coin sits in the exit's contract until the Executor's batch, and has left the balance.
+    await expect(page.getByTestId('main-balance')).toContainText('4,800', { timeout: 30_000 })
+    const state = await ctxA.storageState({ indexedDB: true })
+    await ctxA.close()
+
+    // Nobody else can spend the contract, so the payout proves the Executor exited it.
+    await expect
+      .poll(
+        async () => {
+          await regtest('mine', '1')
+          return onchainBalance(recipient)
+        },
+        { timeout: 120_000, intervals: [2_000], message: 'the Executor never exited the coin' },
+      )
+      .toBeGreaterThan(0)
+
+    const ctxB = await openExecutorWallet(browser, state)
+    try {
+      const pageB = ctxB.pages()[0]
+      await navigateToActivity(pageB)
+      await expect(pageB.getByText(tr.transaction.sent, { exact: true })).toBeVisible({ timeout: 60_000 })
+      await expect(pageB.getByText(tr.transaction.sendPending, { exact: true })).toHaveCount(0)
+    } finally {
+      await ctxB.close()
+    }
+  } finally {
+    await execFileAsync('docker', ['exec', 'arkd', 'arkd', 'fees', 'clear'])
   }
 })

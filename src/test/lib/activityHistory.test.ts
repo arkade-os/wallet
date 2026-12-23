@@ -746,6 +746,37 @@ describe('lightning receive activities', () => {
   // upstream of the row builder and cannot be asserted here.
 })
 
+describe('collaborative exits through the Executor', () => {
+  const sent = activity('funding', [arkTx('funding', { type: 'SENT' as TxType, amount: 10_200 })])
+  const rowsWith = (
+    collabExit: { status: 'pending' | 'exited' | 'returned'; txid?: string },
+    others: Activity[] = [],
+  ) =>
+    activitiesToTxs([sent, ...others], {
+      swaps: [],
+      metadata: { funding: { collabExit: { address: 'tark1contract', ...collabExit }, savedAt: 1 } },
+    })
+
+  it.each([{ status: 'pending' as const }, { status: 'exited' as const, txid: 'batch' }])(
+    'carries the outcome of the exit on its send ($status)',
+    (exit) => {
+      const [row] = rowsWith(exit)
+      expect(row.collabExit).toMatchObject(exit)
+    },
+  )
+
+  it('ties the coin the wallet took back to the send that failed, and no other receive', () => {
+    const rows = rowsWith({ status: 'returned', txid: 'return' }, [
+      activity('return', [arkTx('return', { amount: 10_200 })]),
+      activity('payment', [arkTx('payment', { amount: 10_200 })]),
+    ])
+    const exitOf = (txid: string) => rows.find((row) => row.redeemTxid === txid)?.collabExit?.status
+    expect(exitOf('funding')).toBe('returned')
+    expect(exitOf('return')).toBe('returned')
+    expect(exitOf('payment')).toBeUndefined()
+  })
+})
+
 describe('unilateral exits', () => {
   const exit = (over: Partial<ExitRecord> = {}): ExitRecord => ({
     txid: 'exit-txid',

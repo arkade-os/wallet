@@ -149,16 +149,12 @@ export const createSendRouter = (deps: SendRouterDeps): PaymentRouter => {
   if (deps.client && deps.claimFeeRateSatVb) {
     router.use(onchainSwapRail(deps.client, { claimFeeRateSatVb: deps.claimFeeRateSatVb }))
   }
-  if (deps.intentFee) {
-    const { intentFee } = deps
-    // Drops itself when the wallet has no Executor or the Executor lists no collab_exit template.
-    router.use(
-      collabExitRail({
-        feeInfo: async () => ({ intentFee: intentFee() ?? {}, txFeeRate: '0' }),
-        executor: async () => (deps.wallet as Partial<Pick<Wallet, 'getExecutorManager'>>).getExecutorManager?.(),
-      }),
-    )
-  }
+  // Drops itself when the wallet has no Executor or the Executor lists no collab_exit template.
+  router.use(
+    collabExitRail({
+      executor: async () => (deps.wallet as Partial<Pick<Wallet, 'getExecutorManager'>>).getExecutorManager?.(),
+    }),
+  )
   if (deps.outputFee) {
     // Refused at wiring rather than dropped: without them an exit underpays or emits a change arkd refuses.
     if (!deps.intentFee || !deps.dust) {
@@ -261,13 +257,14 @@ export const previewOnchainCost = async (
   address: string,
   amount: number,
   railId?: string,
-): Promise<Pick<RouteQuote, 'amount' | 'fee' | 'total'> | undefined> => {
+): Promise<Pick<RouteQuote, 'railId' | 'amount' | 'fee' | 'total'> | undefined> => {
   for (const option of await router.options({ raw: address, amount })) {
     if (railId && option.railId !== railId) continue
     try {
       const quote = await option.quote()
       // A rail paying something else is not the one being priced.
-      if (quote.amount === amount) return { amount: quote.amount, fee: quote.fee, total: quote.total }
+      if (quote.amount === amount)
+        return { railId: option.railId, amount: quote.amount, fee: quote.fee, total: quote.total }
     } catch (err) {
       // Not left to the spend: it can reach a different answer, and then the
       // screen is committed to this pass's price with nobody having logged why.
@@ -276,6 +273,11 @@ export const previewOnchainCost = async (
   }
   return undefined
 }
+
+/** The most a payout can fall short of `quote.amount`. Only the Executor's exit can: it takes its actual fee out of
+ *  what was funded, up to twice the quoted fee or 500 sats over it, as the SDK's `collabExitRail` allows. */
+export const payoutShortfall = (railId: string | undefined, fee: number): number =>
+  railId === COLLAB_EXIT_RAIL ? Math.max(fee, 500) : 0
 
 /** `options()` drops a rail that refuses, nothing bounds one that never answers,
  *  and this runs BEFORE Tap to Sign appears — the RFQ's deadline is 30s. Expiring

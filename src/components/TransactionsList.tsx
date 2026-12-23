@@ -76,10 +76,11 @@ const TransactionLine = ({
         burn ||
           swapStatus === 'failed' ||
           swapStatus === 'cancelled' ||
+          (tx.collabExit?.status === 'returned' && tx.type === 'sent') ||
           lnSwapOutcome === 'failed' ||
           lnSwapOutcome === 'lost'
         ? 'burn'
-        : swapStatus === 'pending' || lnSwapOutcome === 'pending'
+        : swapStatus === 'pending' || lnSwapOutcome === 'pending' || tx.collabExit?.status === 'pending'
           ? 'pending'
           : 'default'
   const Icon = () => {
@@ -114,7 +115,18 @@ const TransactionLine = ({
 
   const kind = tx.cash ? (tx.cash.direction === 'issued' ? t('cash.cashIssued') : t('cash.cashClaimed')) : undefined
 
+  // Ahead of the contact: "Sent to Alice" would hide that Alice was not paid.
+  const collabExitLabel =
+    tx.collabExit?.status === 'returned'
+      ? tx.type === 'sent'
+        ? t('transaction.sendFailed')
+        : t('transaction.sendReturned')
+      : tx.collabExit?.status === 'pending'
+        ? t('transaction.sendPending')
+        : undefined
+
   const kindLabel =
+    collabExitLabel ??
     (contactName ? t('settings.contactSent', { name: contactName }) : undefined) ??
     lnSwapKind ??
     lnurlLabel(tx, t) ??
