@@ -69,6 +69,19 @@ const firstFocus = async () => {
   wait(50)
 }
 const sheet = () => screen.getByRole('dialog')
+/** 100 px of the sheet are visible, and each of the rows is as high as that. Returns a way to scroll. */
+const smallScreen = (rows: string) => {
+  let scrolled = 0
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('[data-sheet-body]')) return new DOMRect(0, 0, 300, 100)
+    const place = Array.from(document.querySelectorAll(rows)).indexOf(this)
+    return place < 0 ? new DOMRect() : new DOMRect(0, place * 100 - scrolled, 300, 100)
+  })
+  return (to: number) => {
+    scrolled = to
+    fireEvent.scroll(document.querySelector('[data-sheet-body]')!)
+  }
+}
 const closedSheet = () => {
   wait(1000)
   return screen.queryByRole('dialog')
@@ -129,7 +142,9 @@ describe('the approve button', () => {
 
   it('stays off while the sheet moves', () => {
     let top = 0
-    const place = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, top++))
+    const place = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.closest('[data-sheet-body]') ? new DOMRect() : new DOMRect(0, top++)
+    })
     show([mockPayment()])
     review()
     wait(3000)
@@ -474,6 +489,33 @@ describe('a payment', () => {
     )
   })
 
+  it('can only be approved after the address and the app were on the screen', () => {
+    const scroll = smallScreen('[data-sheet-body] > :first-child, section')
+    show([mockPayment()])
+    review()
+    wait(1000)
+    expect(sheet()).toHaveTextContent('Scroll down to check the address and the app.')
+    expect(button('Pay 250 sats')).toBeDisabled()
+
+    scroll(100)
+    wait(1000)
+    expect(button('Pay 250 sats')).toBeDisabled()
+
+    scroll(200)
+    wait(1000)
+    expect(sheet()).not.toHaveTextContent('Scroll down')
+    expect(button('Pay 250 sats')).toBeEnabled()
+  })
+
+  it('does not ask to scroll while the app cannot be reached', () => {
+    smallScreen('section')
+    show([mockPayment()], { online: new Set() })
+    review()
+    wait(1000)
+    expect(sheet()).toHaveTextContent('You are offline.')
+    expect(sheet()).not.toHaveTextContent('Scroll down')
+  })
+
   it('shows exact sats with fiat as a second line, also when the balance is hidden', () => {
     show([mockPayment({ amount: 1_234_567, available: 2_000_000 })], {}, false)
     review()
@@ -647,29 +689,20 @@ describe('a message signature', () => {
   })
 
   it('can only be signed after the user reached the end of the list', () => {
-    let scrolled = 0
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      if (this.matches('[data-sheet-body]')) return new DOMRect(0, 0, 300, 100)
-      const place = Array.from(this.parentElement?.children ?? []).indexOf(this)
-      return this.matches('li') ? new DOMRect(0, place * 50 - scrolled, 300, 50) : new DOMRect()
-    })
+    const scroll = smallScreen('li')
     show([mockSignature()])
     review()
     wait(1000)
-    expect(sheet()).toHaveTextContent('2 more below. Scroll to the end to sign.')
+    expect(sheet()).toHaveTextContent('3 more below. Scroll to the end to sign.')
     expect(button('Sign message')).toBeDisabled()
 
-    const area = document.querySelector('[data-sheet-body]')!
-    scrolled = 50
-    fireEvent.scroll(area)
+    scroll(200)
     expect(sheet()).toHaveTextContent('1 more below.')
-    scrolled = 100
-    fireEvent.scroll(area)
+    scroll(300)
     expect(sheet()).not.toHaveTextContent('more below')
     expect(button('Sign message')).toBeEnabled()
 
-    scrolled = 0
-    fireEvent.scroll(area)
+    scroll(0)
     expect(button('Sign message')).toBeEnabled()
   })
 })

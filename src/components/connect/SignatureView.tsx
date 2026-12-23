@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
+import { useBelow } from '../../hooks/useBelow'
 import type { SignatureField, SignatureRequest } from '../../lib/connect/types'
 import { prettyDate, prettyNumber } from '../../lib/format'
 import { useTranslation } from '../../providers/language'
@@ -18,22 +19,7 @@ export default function SignatureView({ request, onBelow }: SignatureViewProps) 
   // Names may repeat, so the place in the message is the key
   const fields = Array.from(request.fields.entries())
 
-  useEffect(() => {
-    const area = list.current?.closest('[data-sheet-body]')
-    if (!area) return
-    const measure = () => {
-      const edge = area.getBoundingClientRect().bottom + 1
-      const rows = Array.from(list.current?.children ?? [])
-      onBelow(rows.filter((row) => row.getBoundingClientRect().bottom > edge).length)
-    }
-    measure()
-    area.addEventListener('scroll', measure, { passive: true })
-    window.addEventListener('resize', measure)
-    return () => {
-      area.removeEventListener('scroll', measure)
-      window.removeEventListener('resize', measure)
-    }
-  }, [])
+  useBelow(list, onBelow)
 
   const meaning = ({ format, own, value }: SignatureField): [string, string?] => {
     switch (format) {

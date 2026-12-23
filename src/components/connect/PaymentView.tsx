@@ -1,4 +1,5 @@
-import { useContext } from 'react'
+import { useContext, useRef } from 'react'
+import { useBelow } from '../../hooks/useBelow'
 import type { PaymentRequest } from '../../lib/connect/types'
 import { canConvertCurrency, prettyBitcoinAmount, prettyFiatAmount, prettyHide } from '../../lib/format'
 import { Unit } from '../../lib/types'
@@ -13,11 +14,20 @@ import WholeAddress from './WholeAddress'
 /** Always the exact sats, whatever the user chose for the rest of the wallet. */
 export const exactSats = (sats: number): string => prettyBitcoinAmount(sats, Unit.SATS)
 
-export default function PaymentView({ request }: { request: PaymentRequest }) {
+interface PaymentViewProps {
+  request: PaymentRequest
+  /** Reports how much of what the user has to check is still below the visible part. */
+  onBelow: (parts: number) => void
+}
+
+export default function PaymentView({ request, onBelow }: PaymentViewProps) {
   const { config } = useContext(ConfigContext)
   const { fromFiat, toFiat } = useContext(FiatContext)
   const { t } = useTranslation()
   const { address, amount, app, available, fee, label, recipient } = request
+  const parties = useRef<HTMLDivElement>(null)
+
+  useBelow(parties, onBelow)
 
   const known =
     recipient.is === 'contact'
@@ -44,13 +54,15 @@ export default function PaymentView({ request }: { request: PaymentRequest }) {
           </p>
         ) : null}
       </div>
-      <SheetSection title={t('connect.to')}>
-        <p className='font-medium [overflow-wrap:anywhere]'>{known}</p>
-        <WholeAddress address={address} />
-      </SheetSection>
-      <SheetSection title={t('connect.askedBy')}>
-        <AppRow name={app.name} />
-      </SheetSection>
+      <div ref={parties} className='flex flex-col gap-5'>
+        <SheetSection title={t('connect.to')}>
+          <p className='font-medium [overflow-wrap:anywhere]'>{known}</p>
+          <WholeAddress address={address} />
+        </SheetSection>
+        <SheetSection title={t('connect.askedBy')}>
+          <AppRow name={app.name} />
+        </SheetSection>
+      </div>
       {label ? (
         <SheetSection title={t('connect.appSays')}>
           <AppText>{label}</AppText>

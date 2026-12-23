@@ -37,7 +37,8 @@ export default function RequestSheet({
   const { t } = useTranslation()
   // The first tap on a payment that may repeat an earlier one only opens the question about it
   const [repeating, setRepeating] = useState(false)
-  const [below, setBelow] = useState(request.kind === 'signature' ? request.fields.length : 0)
+  // How much of what the user has to see never was on the screen. Unknown until the view has measured it.
+  const [below, setBelow] = useState(Infinity)
   const late = useMemo(() => Date.now() > request.expiresAt, [phase])
 
   const payment = request.kind === 'payment' ? request : undefined
@@ -105,6 +106,13 @@ export default function RequestSheet({
       )
     }
     const disabled = !ready || !reachable || below > 0
+    const hint = !reachable
+      ? t('connect.offlineNotice')
+      : !below || below === Infinity
+        ? ''
+        : payment
+          ? t('connect.addressBelow')
+          : t('connect.moreBelow', { count: below })
     const earlier = payment?.earlier
     const yes = repeating ? (
       <Button
@@ -141,13 +149,13 @@ export default function RequestSheet({
         <p className='text-center text-muted-foreground tabular-nums'>
           <span role='timer'>{t('connect.endsIn', { time: prettyTimeLeft(left) })}</span>
         </p>
-        {reachable ? null : <p className='text-center'>{t('connect.offlineNotice')}</p>}
-        {below > 0 ? <p className='text-center'>{t('connect.moreBelow', { count: below })}</p> : null}
+        {hint ? <p className='text-center'>{hint}</p> : null}
         {repeating ? [no, yes] : [yes, no]}
       </>
     )
   }
 
+  const onBelow = (count: number) => setBelow((before) => Math.min(before, count))
   const [title, text] = words()
 
   return (
@@ -164,9 +172,9 @@ export default function RequestSheet({
           <AppCard app={request.app} />
         </SheetSection>
       ) : payment ? (
-        <PaymentView request={payment} />
+        <PaymentView request={payment} onBelow={onBelow} />
       ) : request.kind === 'signature' ? (
-        <SignatureView request={request} onBelow={(fields) => setBelow((before) => Math.min(before, fields))} />
+        <SignatureView request={request} onBelow={onBelow} />
       ) : null}
     </Sheet>
   )
