@@ -5,16 +5,18 @@ import { fileURLToPath } from 'node:url'
 
 // Path prefixes that need a native build. Other web code is covered by `pnpm native:frontend` in ci.yml.
 const nativePaths = [
+  '.gitattributes',
   '.github/workflows/native-platforms.yml',
   '.nvmrc',
   'index.html',
   'package.json',
+  'plugins/',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
   'public/arkade-icon-512.png',
   'public/favicon.ico',
   'rust-toolchain.toml',
-  'scripts/native-',
+  'scripts/',
   'src-tauri/',
   'src/components/Native',
   'src/hooks/useNative',
