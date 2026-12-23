@@ -16,6 +16,8 @@ const REPEAT_MS = 10 * 60_000
 /** For a submission that was on its way when the deadline passed. The SDK sets no time limit for it, so a slow one can
  * arrive minutes later. */
 const MARGIN_MS = 15 * 60_000
+/** The operator refuses an Arkade transaction above 40,000 weight units. 92 coins fit, or 80 with 20 kinds of assets. */
+const MAX_COINS = 80
 /** The SDK throws these before the operator sees anything. Only the name survives the service worker. */
 const NOT_SENT = ['SendDeadlineExceededError', 'VtxoReservedError']
 
@@ -46,12 +48,14 @@ const report = (err: unknown, msg: string) => {
 }
 
 const select = (coins: ExtendedVirtualCoin[], target: number) => {
-  if (coins.reduce((sum, { value }) => sum + value, 0) < target) return undefined
-  const { inputs, changeAmount } = selectVirtualCoins(coins, target)
+  const largest = [...coins].sort((a, b) => b.value - a.value).slice(0, MAX_COINS)
+  if (largest.reduce((sum, { value }) => sum + value, 0) < target) return undefined
+  const selected = selectVirtualCoins(coins, target)
+  const { inputs, changeAmount } = selected.inputs.length > MAX_COINS ? selectVirtualCoins(largest, target) : selected
   return { coins: inputs, change: Number(changeAmount) }
 }
 
-/** Chooses coins that the SDK will accept as they are. Undefined: the money is not there.
+/** Chooses coins that the SDK will accept as they are. Undefined: the money is not there, or in too many coins.
  * The amount must be above 0, because the SDK pays dust for 0. */
 export const planPayment = async (
   wallet: Pick<IWallet, 'getSpendableVtxos'>,

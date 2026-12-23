@@ -101,6 +101,15 @@ describe('planPayment', () => {
     expect(await pay1000(coins)).toBeUndefined()
   })
 
+  it('takes no more coins than the operator accepts in one transaction', async () => {
+    const small = Array.from({ length: 200 }, (_, vout) => coin(A, 10, { vout, expiresAt: new Date(NOW) }))
+    const chosen = await pay1000([...small, coin(B, 5000)])
+
+    expect(chosen?.coins).toHaveLength(80)
+    expect(chosen?.coins).toContain(B)
+    expect(await pay1000(small)).toBeUndefined()
+  })
+
   it('keeps small change if the operator accepts it, but not with assets', async () => {
     expect(await pay1000([coin(A, 1001)], 1n)).toEqual({ coins: [A], fee: 0 })
     expect(await pay1000([withAsset(A, 1329)], 1n)).toBeUndefined()
