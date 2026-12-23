@@ -160,6 +160,10 @@ async sign(job, { signal }) {
 }
 ```
 
+If such a driver also claims `ecdsa`, it gets slots without a `source`. They are hashes and
+belong to no PSBT. The driver has to sign them on their own, and gives only the other slots
+to `signaturesFromPsbts`.
+
 Every driver must keep these rules:
 
 - Return the key that the device itself reports, with 33 bytes.

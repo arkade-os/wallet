@@ -123,9 +123,10 @@ describe('the samples', () => {
 describe('refused is', () => {
   it.each(needed)('a device without %s, before it signs anything', async (missing) => {
     const capabilities = needed.filter((capability) => capability !== missing)
-    const { device, pair } = setup({ capabilities })
+    const { device, pair } = setup({ capabilities, approval: 'session' })
     await expect(pair()).rejects.toMatchObject({ kind: 'unsupported', message: cannotSignAll })
     expect(device.log).not.toContain('sign')
+    expect(device.sessions).toBe(0)
   })
 
   it.each([
@@ -156,6 +157,15 @@ describe('refused is', () => {
     const { device, pair } = setup({ signs: 'bundle' })
     device.signTx = () => Promise.reject(new SignerError('unsupported', 'Update your hardware wallet.'))
     await expect(pair()).rejects.toMatchObject({ kind: 'unsupported', message: 'Update your hardware wallet.' })
+  })
+
+  it('a card in a reader only once: the next card has to answer for itself', async () => {
+    const { device, link, pair } = setup({ approval: 'session' })
+    const key = secp256k1.getPublicKey(secretOf(2))
+    await expect(pair(key)).rejects.toMatchObject({ kind: 'wrong-signer', message: otherKey })
+    expect(link.getSnapshot().connected).toBe(false)
+    device.card = fakeCard({ identity: 'second card', secret: secretOf(2) })
+    await expect(pair(key)).resolves.toMatchObject({ publicKey: hex.encode(key) })
   })
 
   it('work that no action of the user covers', async () => {

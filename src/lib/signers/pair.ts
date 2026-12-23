@@ -74,13 +74,20 @@ function sampleJob({ signs }: SignerDriver, publicKey: Uint8Array): { slots: Sig
   return prepareSigning(requests, publicKey).job
 }
 
+/** A card that stays in a reader must not answer for the next one. */
+async function refuse(link: SignerLink, reason: SignerError): Promise<never> {
+  await link.close()
+  throw reason
+}
+
 /** Runs inside `link.run`. With `expectedKey` (33 bytes) it accepts only that key. */
 export async function proveSigner(link: SignerLink, expectedKey?: Uint8Array): Promise<SignerRecordV1> {
   const { publicKey, capabilities, driverState } = await link.connect()
-  if (expectedKey && !equalBytes(publicKey, expectedKey)) throw new SignerError('wrong-signer', t('smartcard.otherKey'))
+  if (expectedKey && !equalBytes(publicKey, expectedKey))
+    return refuse(link, new SignerError('wrong-signer', t('smartcard.otherKey')))
   const proved: SignerCapability[] = ['tapscript', 'ownership-proof']
   if (!proved.every((needed) => capabilities.includes(needed)))
-    throw new SignerError('unsupported', t('smartcard.cannotSignAll'))
+    return refuse(link, new SignerError('unsupported', t('smartcard.cannotSignAll')))
 
   const job = sampleJob(link.driver, publicKey)
   if (capabilities.includes('ecdsa')) {
