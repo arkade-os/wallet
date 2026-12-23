@@ -26,7 +26,7 @@
  * opened beside it. No transport either — the client opens the card's own Nostr
  * rendezvous, which is the only shipped transport that can attest who answered.
  */
-import { RestExecutorProvider, type NetworkName } from '@arkade-os/sdk'
+import { RestExecutorProvider, type Identity, type NetworkName, type Wallet } from '@arkade-os/sdk'
 import { createSwapClient, type SwapClient, type SwapClientConfig } from '@arkade-os/swap'
 import { getEmulatorPubkeyOverrideForNetwork } from './constants'
 import { electrumProvider } from './electrum'
@@ -38,6 +38,7 @@ import { effectiveSolverRouting } from './solverRouting'
 import { solverHealth } from './solverHealth'
 import { getActiveLanguage } from './language'
 import { translations } from './i18n'
+import { guardSwapAccept, guardSwapOperator, InterruptedSendError, swapWallet } from './signers/swaps'
 
 export class SwapsHeldElsewhere extends Error {
   constructor() {
@@ -51,10 +52,13 @@ export const makeSwapClient = (
   wallet: SwapClientConfig['wallet'],
   network: NetworkName,
   executorUrl?: string,
+  /** Signs what the client does on its own, for a signer that can refuse. Only a wallet in this page has one. */
+  signer?: Identity,
 ): SwapClient => {
   // createSwapClient is inert; preference callbacks run lazily after this assignment.
   const client: SwapClient = createSwapClient({
-    wallet,
+    wallet: signer ? swapWallet(wallet as Wallet, signer) : wallet,
+    ...(signer ? { operator: guardSwapOperator(wallet) } : {}),
     repository: assetSwapRepository,
     discovery: discoveryOptions(network),
     policy: {
@@ -101,5 +105,9 @@ export const makeSwapClient = (
     // is what keeps a second tab from arming a second drive over one repository.
   })
 
+  if (signer)
+    guardSwapAccept(client, assetSwapRepository, () => {
+      if ((wallet as Wallet).hasDeferredPendingTxRecovery) throw new InterruptedSendError()
+    })
   return client
 }
