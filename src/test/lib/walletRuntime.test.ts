@@ -1,26 +1,42 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import {
+  ArkAddress,
   ArkadeCash,
   arkadeCashId,
+  FetchError,
   InMemoryContractRepository,
   InMemoryWalletRepository,
   MnemonicIdentity,
   RestOperatorProvider,
   SingleKey,
   TxType,
+  Wallet,
   type ArkadeCashRecord,
   type OperatorInfo,
 } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
+import { issue } from '../../lib/arkadeCash'
 import { ForegroundWallet, watchWalletPayments } from '../../lib/walletRuntime'
 
-const mocks = vi.hoisted(() => ({ open: vi.fn(), wipe: vi.fn(async () => {}), consoleError: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  open: vi.fn(),
+  wipe: vi.fn(async () => {}),
+  consoleError: vi.fn(),
+  chain: {
+    getCoins: (async () => []) as (address: string) => Promise<unknown[]>,
+    getTransactions: (async () => []) as (address: string) => Promise<unknown[]>,
+    getTxOutspends: async () => [{ spent: false }],
+    getChainTip: async () => ({ height: 1, time: 1, hash: '' }),
+    watchAddresses: async () => () => {},
+  },
+}))
 vi.mock('../../lib/nativeRepositories', () => ({
   openNativeRepositories: mocks.open,
   clearNativeRepositories: mocks.wipe,
 }))
 vi.mock('../../lib/logs', () => ({ consoleError: mocks.consoleError }))
+vi.mock('../../lib/electrum', () => ({ electrumProvider: () => mocks.chain }))
 
 const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
 const operatorUrl = 'http://localhost:7070'
@@ -51,15 +67,17 @@ const operatorInfo = {
 } as unknown as OperatorInfo
 
 let walletRepository: InMemoryWalletRepository
+let coins: Record<string, unknown>[]
 let getInfo: MockInstance<RestOperatorProvider['getInfo']>
 let unsubscribe: ReturnType<typeof vi.fn>
 let notify: Parameters<ForegroundWallet['notifyIncomingFunds']>[0] | undefined
 
 beforeEach(() => {
+  coins = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) =>
-      Response.json(String(url).startsWith(operatorUrl) ? { vtxos: [], subscriptionId: 'fixture' } : []),
+      Response.json({ vtxos: coins.filter(({ script }) => url.includes(script as string)), subscriptionId: 'fixture' }),
     ),
   )
   vi.stubGlobal(
@@ -71,10 +89,8 @@ beforeEach(() => {
     },
   )
   walletRepository = new InMemoryWalletRepository()
-  mocks.open.mockImplementation(async () => ({
-    walletRepository,
-    contractRepository: new InMemoryContractRepository(),
-  }))
+  const contractRepository = new InMemoryContractRepository()
+  mocks.open.mockImplementation(async () => ({ walletRepository, contractRepository }))
   getInfo = vi.spyOn(RestOperatorProvider.prototype, 'getInfo').mockResolvedValue(operatorInfo)
   notify = undefined
   unsubscribe = vi.fn()
@@ -84,7 +100,11 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
+  const closed = ForegroundWallet.close()
+  // Closing waits for the requests in flight, and these for the time of their next attempt.
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(10_000)
+  await closed
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -101,6 +121,11 @@ const open = (options: Partial<Parameters<typeof ForegroundWallet.open>[0]> = {}
     walletMode: 'static',
     settlementConfig: false,
     ...options,
+  })
+
+const collect = (wallet: ForegroundWallet, posted: unknown[]) =>
+  watchWalletPayments(wallet, ({ data }) => {
+    if (data.type !== 'CONTRACT_EVENT') posted.push(data)
   })
 
 describe('opening and closing', () => {
@@ -135,20 +160,86 @@ describe('opening and closing', () => {
     expect(mocks.wipe.mock.calls).toEqual(mocks.open.mock.calls)
   })
 
-  it('closes again when the operator serves another network', async () => {
-    const dispose = vi.spyOn(ForegroundWallet.prototype, 'dispose')
+  it('refuses an operator of another network before it writes to the database', async () => {
+    const save = vi.spyOn(walletRepository, 'saveWalletState')
     await expect(open({ network: 'bitcoin' })).rejects.toThrow('network differs')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('reads the chain where the service worker does', async () => {
+    expect((await open()).onchainProvider).toBe(mocks.chain)
+  })
+
+  it.each(['getVtxoManager', 'deferPendingTxRecovery'] as const)('closes again when %s fails', async (step) => {
+    const dispose = vi.spyOn(Wallet.prototype, 'dispose')
+    vi.spyOn(Wallet.prototype, step).mockRejectedValueOnce(new Error('start failed'))
+    await expect(open()).rejects.toThrow('start failed')
     expect(dispose).toHaveBeenCalledTimes(1)
+    expect(await (await open()).getStatus()).toMatchObject({ walletInitialized: true })
+  })
+
+  it('starts no contract manager again after it closed, but keeps it for the work in flight', async () => {
+    const wallet = await open()
+    const contracts = await wallet.getContractManager()
+    let finishWork!: () => void
+    const { dispose } = Wallet.prototype
+    vi.spyOn(Wallet.prototype, 'dispose').mockImplementation(async function (this: Wallet) {
+      await new Promise<void>((resolve) => (finishWork = resolve))
+      await dispose.call(this)
+    })
+    const closed = wallet.clear()
+    expect(await wallet.getContractManager()).toBe(contracts)
+    finishWork()
+    await closed
+    await expect(wallet.getContractManager()).rejects.toThrow('locked')
+    await expect(wallet.getVtxoManager()).rejects.toThrow('locked')
+  })
+})
+
+describe('one database', () => {
+  let events: string[]
+  beforeEach(() => {
+    events = []
+    const { dispose } = Wallet.prototype
+    vi.spyOn(Wallet.prototype, 'dispose').mockImplementation(async function (this: Wallet) {
+      await dispose.call(this)
+      events.push('closed')
+    })
+    const openRepositories = mocks.open.getMockImplementation()!
+    mocks.open.mockImplementation(async () => {
+      events.push('opening')
+      return openRepositories()
+    })
+    mocks.wipe.mockImplementationOnce(async () => void events.push('wiped'))
+  })
+
+  it('never serves two wallets, not even when a second start begins while the first is opening', async () => {
+    const [first, second] = await Promise.all([open(), open()])
+    expect(events).toEqual(['opening', 'closed', 'opening'])
+    expect(await first.getStatus()).toMatchObject({ walletInitialized: false })
+    expect(await second.getStatus()).toMatchObject({ walletInitialized: true })
+  })
+
+  it('closes a wallet that is still opening', async () => {
+    const opening = open()
+    await ForegroundWallet.close()
+    expect(events).toEqual(['opening', 'closed'])
+    expect(await (await opening).getStatus()).toMatchObject({ walletInitialized: false })
+  })
+
+  it('is wiped only after the wallet closed', async () => {
+    const wallet = await open()
+    await wallet.clearStorage()
+    expect(events).toEqual(['opening', 'closed', 'wiped'])
   })
 })
 
 describe('incoming payments', () => {
   it('posts the messages a service worker would, until the listener or the wallet stops', async () => {
+    vi.spyOn(mocks.chain, 'getCoins').mockRejectedValue(new Error('no chain'))
     const wallet = await open()
     const posted: unknown[] = []
-    const stop = watchWalletPayments(wallet, ({ data }) => {
-      if (data.type !== 'CONTRACT_EVENT') posted.push(data)
-    })
+    const stop = collect(wallet, posted)
     await vi.waitFor(() => expect(notify).toBeDefined())
     notify!({ type: 'vtxo', newVtxos: [], spentVtxos: [] })
     notify!({ type: 'utxo', coins: [] })
@@ -158,8 +249,10 @@ describe('incoming payments', () => {
     ])
     stop()
     notify!({ type: 'utxo', coins: [] })
-    expect(posted).toHaveLength(2)
+    collect(wallet, posted)
     await wallet.clear()
+    notify!({ type: 'utxo', coins: [] })
+    expect(posted).toHaveLength(2)
     expect(unsubscribe).toHaveBeenCalledTimes(1)
   })
 
@@ -177,20 +270,120 @@ describe('incoming payments', () => {
   })
 })
 
+describe('what the screen reads', () => {
+  const outage = {
+    operator: () => {
+      getInfo.mockRejectedValue(new FetchError('offline', {}))
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
+    },
+    chain: () => {
+      vi.mocked(mocks.chain.getCoins).mockRejectedValue(new Error('no chain'))
+      vi.mocked(mocks.chain.getTransactions).mockRejectedValue(new Error('no chain'))
+    },
+  }
+  const amounts = async (reader: ForegroundWallet) => (await reader.getActivityHistory()).map(({ amount }) => amount)
+  let coin: Record<string, unknown>
+
+  beforeEach(async () => {
+    const wallet = await open()
+    const boarding = await wallet.getBoardingAddress()
+    const deposit = {
+      txid: 'b'.repeat(64),
+      status: { confirmed: true, block_height: 1, block_hash: '', block_time: 50 },
+    }
+    vi.spyOn(mocks.chain, 'getCoins').mockImplementation(async (address) =>
+      address === boarding ? [{ ...deposit, vout: 0, value: 3000 }] : [],
+    )
+    vi.spyOn(mocks.chain, 'getTransactions').mockImplementation(async (address) =>
+      address === boarding ? [{ ...deposit, vout: [{ scriptpubkey_address: boarding, value: 3000 }] }] : [],
+    )
+    coin = {
+      outpoint: { txid: 'a'.repeat(64), vout: 0 },
+      amount: '5000',
+      script: hex.encode(ArkAddress.decode(await wallet.getAddress()).pkScript),
+      createdAt: '100',
+      expiresAt: '4102444800',
+      isPreconfirmed: true,
+      isSwept: false,
+      isUnrolled: false,
+      isSpent: false,
+      commitmentTxids: ['c'.repeat(64)],
+    }
+    coins = [coin]
+    await wallet.reload()
+    await wallet.clear()
+  })
+
+  it.each([
+    ['operator', true, [5000, 3000]],
+    ['chain', false, [5000]],
+  ] as const)('is the stored money while the %s is away', async (away, loaded, history) => {
+    outage[away]()
+    const wallet = await open()
+    const reader = await wallet.reader()
+    expect(await reader.getVtxos()).toMatchObject([{ value: 5000 }])
+    await vi.waitFor(async () =>
+      expect(await reader.getBalance()).toMatchObject({ total: 8000, boarding: { total: 3000, loaded } }),
+    )
+    expect(await amounts(reader)).toEqual(history)
+    if (away === 'chain') await expect(wallet.getBalance()).rejects.toThrow('no chain')
+  })
+
+  it('includes a coin that the operator listed only after it had announced it', async () => {
+    const wallet = await open()
+    await (await wallet.getContractManager()).whenBooted?.()
+    coins.push({ ...coin, outpoint: { txid: 'd'.repeat(64), vout: 0 } })
+    expect(await (await wallet.reader()).getVtxos()).toHaveLength(2)
+  })
+
+  it('does not wait long for an operator that never answers', async () => {
+    Object.assign(coin, { isSpent: true, arkTxid: 'e'.repeat(64) })
+    const wallet = await open()
+    expect(await amounts(await wallet.reader())).toEqual([-5000, 5000, 3000])
+    vi.useFakeTimers()
+    let giveUp!: (reason: Error) => void
+    const silence = new Promise<never>((_, reject) => (giveUp = reject))
+    vi.stubGlobal('fetch', () => silence)
+    const reading = wallet.reader().then(amounts)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await reading).toEqual([-5000, 5000, 3000])
+    giveUp(new TypeError('offline'))
+  })
+
+  it('is announced as complete once the chain answers', async () => {
+    vi.useFakeTimers()
+    outage.chain()
+    const wallet = await open()
+    const posted: unknown[] = []
+    collect(wallet, posted)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(posted).toEqual([])
+    expect(mocks.consoleError.mock.calls).toEqual([[new Error('no chain'), 'Unable to read the on-chain coins']])
+
+    vi.mocked(mocks.chain.getCoins).mockResolvedValue([])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(posted).toEqual([{ type: 'UTXO_UPDATE', payload: { coins: [] } }])
+    expect(await (await wallet.reader()).getBalance()).toMatchObject({ boarding: { loaded: true } })
+  })
+})
+
 describe('an interrupted send', () => {
-  it('blocks new sends and is retried until the operator answers', async () => {
+  it.each([
+    ['an outage', new FetchError('offline', {}), 0],
+    ['another failure, which it logs once', new Error('refused'), 1],
+  ])('blocks new sends and is retried after %s', async (_, failure, logged) => {
     vi.useFakeTimers()
     await walletRepository.saveWalletState({ settings: { hasPendingTx: true } })
-    getInfo.mockResolvedValueOnce(operatorInfo).mockRejectedValue(new TypeError('fetch failed'))
+    getInfo.mockResolvedValueOnce(operatorInfo).mockRejectedValue(failure)
     const wallet = await open()
     const submit = await wallet.getSubmitProvider()
-    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(10_000)
     await expect(submit.submitTx('', [])).rejects.toThrow('recovery is required')
 
     getInfo.mockResolvedValue(operatorInfo)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(wallet.hasDeferredPendingTxRecovery).toBe(false)
-    expect(mocks.consoleError).not.toHaveBeenCalled()
+    expect(mocks.consoleError).toHaveBeenCalledTimes(logged)
     await wallet.clear()
   })
 })
@@ -220,6 +413,15 @@ describe('Arkade Cash requests', () => {
       cashId: arkadeCashId(ArkadeCash.fromString(token)),
     })
     await wallet.clear()
+  })
+
+  it('hands over the voucher of a failed payment, because the money may have arrived there', async () => {
+    const wallet = await open()
+    const send = vi.spyOn(wallet, 'send').mockRejectedValue(new Error('no answer'))
+    const { token, status } = await issue(wallet, 700)
+    const { address } = send.mock.lastCall![0] as { address: string }
+    expect(ArkadeCash.fromString(token!).address('tark').encode()).toBe(address)
+    expect(status).toBe('unissued')
   })
 
   it('lists the vouchers the app knows and the ones the wallet recovered itself', async () => {

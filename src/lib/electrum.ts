@@ -1,5 +1,7 @@
 import { ELECTRUM_WS_URL, ElectrumOnchainProvider, getNetwork, type NetworkName } from '@arkade-os/sdk'
 import { ElectrumWS } from 'ws-electrumx-client'
+import { isNativeHost } from './nativeBridge'
+import { NativeElectrumProvider } from './nativeElectrum'
 
 const providers = new Map<NetworkName, ElectrumOnchainProvider>()
 
@@ -8,7 +10,11 @@ const providers = new Map<NetworkName, ElectrumOnchainProvider>()
 export const electrumProvider = (network: NetworkName): ElectrumOnchainProvider => {
   let provider = providers.get(network)
   if (!provider) {
-    provider = new ElectrumOnchainProvider(new ElectrumWS(ELECTRUM_WS_URL[network]), getNetwork(network))
+    const url = ELECTRUM_WS_URL[network]
+    provider =
+      typeof window !== 'undefined' && isNativeHost()
+        ? new NativeElectrumProvider(url, getNetwork(network))
+        : new ElectrumOnchainProvider(new ElectrumWS(url), getNetwork(network))
     providers.set(network, provider)
   }
   return provider

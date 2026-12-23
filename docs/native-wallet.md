@@ -19,8 +19,22 @@ wallet.
 
 Browser wallets retain `ServiceWorkerWallet`. Tauri uses `ForegroundWallet` around
 the same SDK wallet. Clearing the runtime disposes subscriptions without deleting
-repositories. Backgrounding pauses the payment driver; foreground return can resume
-it. Backup export pauses and drains processing before taking the snapshot.
+repositories. Only one runtime is open at a time: a start, a backup export and a wipe
+wait until the running one has closed. A start that fails closes what it opened and
+returns to the unlock screen. If the first start of a wallet fails, its key leaves the vault
+again, and so do the rows of a newly created wallet. A reset wipes the databases before the
+wallet record, so an interrupted one can be repeated; if it fails, the wallet opens again.
+Backgrounding pauses the payment driver; foreground return can resume it.
+
+Both runtimes and the swap client read the chain through the SDK's Electrum servers. The
+native app uses one connection for everything, tries it again after a start without a
+network, and shares one watch per address, because Electrum lets a second watch replace
+the first.
+
+The screens read the database, as in the browser app, so the wallet also opens and shows
+its coins and history while the operator or the chain is away. Two things then wait for
+the chain: the rows of on-chain deposits, and the balance, which is unknown until the
+chain has answered once. Whatever spends asks the operator for the coins.
 
 Password-encrypted credentials receive an additional Android Keystore, Windows
 Credential Manager, macOS Keychain or Linux Secret Service layer. iOS items are
@@ -67,7 +81,9 @@ Linux needs a desktop notification service.
 Export an encrypted state backup from native wallet settings. Preserve its password,
 the original wallet password and recovery phrase. A phrase alone does not reconstruct
 unfinished swap records and their recovery information, contacts or Arkade Cash
-vouchers.
+vouchers. The export drains and pauses payments and closes the wallet runtime, so that
+nothing changes while it collects the data. Afterwards, also after a cancel or an error,
+the wallet opens again without an unlock. A wallet without a password can be exported too.
 
 An empty profile restores through **Restore wallet → Restore encrypted wallet
 backup**. The SQLite part records its own table definitions, so a backup of an older

@@ -14,7 +14,6 @@ import CenterScreen from '../../components/CenterScreen'
 import FlexCol from '../../components/FlexCol'
 import { useTranslation } from '../../providers/language'
 import { SwapsContext } from '../../providers/swaps'
-import { isNativeHost } from '../../lib/nativeBridge'
 
 export default function Reset() {
   const { resetWallet } = useContext(WalletContext)
@@ -33,8 +32,11 @@ export default function Reset() {
     setError('')
     setLoading(true)
     try {
-      if (isNativeHost()) await pauseForBackup()
-      await resetWallet()
+      const resumePayments = await pauseForBackup()
+      await resetWallet().catch((error) => {
+        resumePayments()
+        throw error
+      })
       location.reload()
     } catch (err) {
       consoleError(err, 'error resetting wallet')
