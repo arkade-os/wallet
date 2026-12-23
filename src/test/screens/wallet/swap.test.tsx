@@ -29,7 +29,7 @@ import {
   mockNavigationContextValue,
   mockWalletContextValue,
 } from '../mocks'
-import { btcDepix, btcUsdt, DEPIX_ID, MARAT_ID, maratNapo, USDT_ID } from '../../lib/swapFixtures'
+import { btcDepix, btcUsdt, btcUsdtOneWay, DEPIX_ID, MARAT_ID, maratNapo, USDT_ID } from '../../lib/swapFixtures'
 
 const fetchMocker = createFetchMock(vi)
 fetchMocker.enableMocks()
@@ -1026,6 +1026,25 @@ describe('Wallet swap flow', () => {
     await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledOnce())
     expect((quoteExchange.mock.calls[0][0].market as { source?: string }).source).toBe('precision-good')
     expect(quoteExchange.mock.calls[0][0].deposit.atomic).toBe(1_000n)
+  })
+
+  it.each([
+    { give: 'BTC', from: 'btc', receive: /USD/i, keys: '10000', row: btcUsdtOneWay[0], currency: Currencies.BTC },
+    { give: 'USDT', from: USDT_ID, receive: /Bitcoin/i, keys: '10', row: btcUsdtOneWay[1], currency: Currencies.USD },
+  ])('swaps $give on a solver listing one row per direction', async ({ from, receive, keys, row, currency }) => {
+    fetchMocker.mockResponse(JSON.stringify({ bid: 99_000, ask: 101_000 }))
+    renderSwap({
+      config: { currency, unit: Unit.SATS },
+      flow: { swapFromAssetId: from, setSwapFromAssetId: vi.fn() },
+      swap: { markets: btcUsdtOneWay },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    fireEvent.click(screen.getByRole('button', { name: receive }))
+    for (const key of keys) fireEvent.click(screen.getByRole('button', { name: key }))
+    await openSmartRoutingReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm swap' }))
+    await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledOnce())
+    expect(quoteExchange.mock.calls[0][0].market).toEqual(row)
   })
 
   it('refuses target precision disagreement even when the source atomic amount matches', async () => {

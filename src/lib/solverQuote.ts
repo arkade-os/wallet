@@ -1,4 +1,5 @@
 import {
+  LIMIT_KEYS,
   quoteOffer,
   orderSolverMarkets,
   rankSolverMarkets,
@@ -26,6 +27,15 @@ export class SolverAmountUnavailable extends SolverDirectionUnavailable {
     const lang = getActiveLanguage()
     super(translations[lang].solvers.outOfBounds)
   }
+}
+
+/** `validatePlan`, for solvers that list each direction as its own row. `0/0` marks the side a row never
+ * pays out, so depositing it is all that row serves, but the SDK refuses it as a disabled side. */
+export const validateSwapPlan: typeof validatePlan = (plan, giveBalance, dust) => {
+  const { min, max } = LIMIT_KEYS[plan.give]
+  if (plan.market[min] !== '0' || plan.market[max] !== '0') return validatePlan(plan, giveBalance, dust)
+  const market = { ...plan.market, [min]: '1', [max]: plan.deposit.atomic.toString() }
+  return validatePlan({ ...plan, market }, giveBalance, dust)
 }
 
 export const previewSolverQuote = async (
@@ -90,7 +100,7 @@ export const previewSolverQuote = async (
         ...QUOTE_OPTIONS,
       })
       // A falsy violation means bounds and dust pass; the composer checks the actual wallet balance.
-      if (!validatePlan(plan, plan.deposit.atomic, dust)) return plan
+      if (!validateSwapPlan(plan, plan.deposit.atomic, dust)) return plan
       invalidPlan ??= plan
       lastError = new Error('Amount outside solver bounds')
     } catch (error) {

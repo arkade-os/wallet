@@ -33,7 +33,8 @@ import { extractError } from '../../../lib/error'
 import { formatFiatAmountParts, normalizeBitcoinUnit, prettyFiatAmount, prettyNumber } from '../../../lib/format'
 import { hapticLight, hapticSubtle, hapticTap } from '../../../lib/haptics'
 import { swapRouteTicker } from '../../../lib/swapDisplay'
-import { BTC_ASSET_ID, findMarket, l1ScriptForAddress, validatePlan } from '@arkade-os/swap/protocol'
+import { BTC_ASSET_ID, findMarket, l1ScriptForAddress } from '@arkade-os/swap/protocol'
+import { validateSwapPlan } from '../../../lib/solverQuote'
 import { marketLegId, preFeeDisplayRate, swapAssetId } from '../../../lib/swapMarkets'
 import { type AssetSwapQuoteSnapshot } from '../../../lib/swapRepository'
 import { Currencies, Unit } from '../../../lib/types'
@@ -346,7 +347,7 @@ export default function WalletSwap() {
   const currentPlan = status === 'success' && planMatchesAssetAmount ? plan : null
   const quoteStale = Boolean(toAsset && Number(assetAmount) > 0 && !currentPlan)
   const planError = currentPlan
-    ? validatePlan(currentPlan, assetBalanceAtomic(fromAsset), operatorInfo.dust)
+    ? validateSwapPlan(currentPlan, assetBalanceAtomic(fromAsset), operatorInfo.dust)
     : undefined
   const inputKey = `${operatorInfo.network}:${fromAsset.assetId}:${fromAsset.decimals}:${toAsset?.assetId}:${toAsset?.decimals}:${amountAtomic}:${destination}`
   const chosen = selectedOffer?.inputKey === inputKey ? selectedOffer : undefined
@@ -1965,7 +1966,7 @@ function swapValidationMessage({
   fromAsset: SwapAsset
   pairAvailable: boolean | undefined
   plan: OfferPlan | null
-  planError: ReturnType<typeof validatePlan>
+  planError: ReturnType<typeof validateSwapPlan>
   solvable: boolean | undefined
   status: string
 }): string {
