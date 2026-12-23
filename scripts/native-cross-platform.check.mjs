@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
@@ -65,18 +65,24 @@ test('override fields exist in the installed Tauri configuration schema', () => 
   for (const field of ['depends', 'recommends']) assert.ok(schema.definitions.DebConfig.properties[field])
 })
 
-test('macOS bundle selects a valid ICNS produced from the wallet icon', () => {
+test('the wallet icon becomes a valid ICNS and fills the Android and iOS projects', () => {
   const base = json('../src-tauri/tauri.conf.json')
   const mac = json('../src-tauri/tauri.macos.conf.json')
   const icons = mac.bundle.icon ?? base.bundle.icon
   const icns = icons.find((path) => path.endsWith('.icns'))
   assert.ok(icns, 'macOS bundling requires an ICNS icon')
-  const output = mkdtempSync(join(tmpdir(), 'arkade-icons-'))
+  assert.match(json('../package.json').scripts['native:android:init'],
+    /^tauri android init && tauri icon public\/arkade-icon-512\.png --output src-tauri\/icons && /)
+  const host = mkdtempSync(join(tmpdir(), 'arkade-icons-'))
+  const output = join(host, 'icons')
+  const android = join(host, 'gen/android/app/src/main/res')
+  const ios = join(host, 'gen/apple/Assets.xcassets/AppIcon.appiconset')
   try {
+    for (const project of [android, ios]) mkdirSync(project, { recursive: true })
     const cli = fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js', import.meta.url))
     const source = fileURLToPath(new URL('../public/arkade-icon-512.png', import.meta.url))
     const result = spawnSync(process.execPath, [cli, 'icon', source, '--output', output], {
-      cwd: output, encoding: 'utf8',
+      cwd: host, encoding: 'utf8',
     })
     assert.equal(result.error, undefined)
     assert.equal(result.status, 0, result.stdout + result.stderr)
@@ -84,8 +90,10 @@ test('macOS bundle selects a valid ICNS produced from the wallet icon', () => {
     assert.equal(data.subarray(0, 4).toString(), 'icns')
     assert.equal(data.readUInt32BE(4), data.length)
     assert.ok(data.length > 8)
+    assert.ok(existsSync(join(android, 'mipmap-xxxhdpi/ic_launcher.png')))
+    assert.ok(existsSync(join(ios, 'AppIcon-512@2x.png')))
   } finally {
-    rmSync(output, { recursive: true, force: true })
+    rmSync(host, { recursive: true, force: true })
   }
 })
 

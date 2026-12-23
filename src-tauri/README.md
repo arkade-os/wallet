@@ -16,6 +16,8 @@ pnpm native:dev
 ```
 
 `pnpm native:build` builds the shared wallet frontend and packages an NSIS installer.
+On every platform, a build without `--debug` needs the operator URL. See
+[Deployment values](../docs/native-wallet.md#deployment-values).
 
 ## Android
 
@@ -41,8 +43,9 @@ Service provider for protected credentials, and XDG Desktop Portal with a GTK/KD
 backend for backup pickers. The Debian package recommends those runtime services.
 macOS uses the system Keychain and requires Xcode tools.
 
-macOS commands generate the bundled ICNS icon from `public/arkade-icon-512.png`.
-Generated icons remain under the ignored `src-tauri/icons/` directory.
+The macOS commands and the `init` commands for Android and iOS generate their icons
+from `public/arkade-icon-512.png`. The generated files stay in the ignored directories
+`src-tauri/icons/` and `src-tauri/gen/`.
 
 On macOS with Xcode, `pnpm native:ios:init` generates and prepares the iOS project.
 `pnpm native:ios:prepare --check` verifies metadata without rewriting it, and
@@ -62,5 +65,6 @@ flow. Background reminders store public expiry deadlines and do not sign transac
 
 Run `pnpm test:native`, `pnpm test:native:platforms` and
 `cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked` for host checks.
+The Rust build embeds `dist`, so run `pnpm native:frontend` before `cargo test`.
 Build and simulator results do not establish installed-app, camera, OS association or
 distribution-signing behavior on a physical device.
