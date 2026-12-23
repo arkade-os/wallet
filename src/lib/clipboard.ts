@@ -2,10 +2,11 @@ import { consoleError } from './logs'
 import { isNativeHost } from './nativeBridge'
 import { invokeWalletHost } from './nativePlatform'
 
-export const copyToClipboard = async (text: string): Promise<boolean> => {
+/** `sensitive` keeps a secret out of clipboard histories and removes it after a minute. Native apps only. */
+export const copyToClipboard = async (text: string, sensitive = false): Promise<boolean> => {
   if (isNativeHost()) {
     try {
-      await invokeWalletHost('clipboard_write', { text })
+      await invokeWalletHost('clipboard_write', { text, sensitive })
       return true
     } catch {
       return false

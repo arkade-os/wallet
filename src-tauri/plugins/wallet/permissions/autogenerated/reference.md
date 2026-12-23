@@ -192,32 +192,6 @@ Denies the import_backup command without any pre-configured scope.
 <tr>
 <td>
 
-`wallet:allow-initial-intent`
-
-</td>
-<td>
-
-Enables the initial_intent command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`wallet:deny-initial-intent`
-
-</td>
-<td>
-
-Denies the initial_intent command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `wallet:allow-pending-intents`
 
 </td>

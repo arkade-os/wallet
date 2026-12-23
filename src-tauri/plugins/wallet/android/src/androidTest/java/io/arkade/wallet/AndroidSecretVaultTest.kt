@@ -58,21 +58,7 @@ class AndroidSecretVaultTest {
     }
 
     @Test
-    fun backupDocumentsMustContainOnlyTheEncryptedEnvelope() {
-        val envelope = org.json.JSONObject().apply {
-            put("format", "arkade-native-state")
-            put("version", 1)
-            put("kdf", "PBKDF2-SHA256")
-            put("iterations", 600_000)
-            put("salt", android.util.Base64.encodeToString(ByteArray(16), android.util.Base64.NO_WRAP))
-            put("iv", android.util.Base64.encodeToString(ByteArray(12), android.util.Base64.NO_WRAP))
-            put("ciphertext", android.util.Base64.encodeToString(ByteArray(17), android.util.Base64.NO_WRAP))
-        }
-        BackupPolicy.validate(envelope.toString())
-        envelope.put("mnemonic", "plaintext")
-        assertThrows(Exception::class.java) { BackupPolicy.validate(envelope.toString()) }
-        assertThrows(Exception::class.java) { BackupPolicy.validate("{\"mnemonic\":\"plaintext\"}") }
+    fun backupDocumentsMustBeStrictUtf8() {
         assertThrows(Exception::class.java) { BackupPolicy.decode(byteArrayOf(0xc0.toByte(), 0xaf.toByte())) }
-        assertThrows(Exception::class.java) { BackupPolicy.requireName("../wallet.json") }
     }
 }

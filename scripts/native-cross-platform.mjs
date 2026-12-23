@@ -23,9 +23,11 @@ export function tauriArguments(platform, action, args = []) {
     throw new Error('Use dev/build for desktop, or init/prepare/dev/build for iOS')
   }
   if (platform === 'ios' && action === 'prepare') return null
+  // The host trusts only the bundled origin, so the page must not come from the web server of the CLI.
+  const command = action === 'dev' ? ['dev', '--no-dev-server'] : [action]
   return platform === 'windows'
-    ? [action, ...args]
-    : [...(platform === 'ios' ? ['ios'] : []), action, '--config', `src-tauri/tauri.${platform}.conf.json`, ...args]
+    ? [...command, ...args]
+    : [...(platform === 'ios' ? ['ios'] : []), ...command, '--config', `src-tauri/tauri.${platform}.conf.json`, ...args]
 }
 
 function run(command, args) {

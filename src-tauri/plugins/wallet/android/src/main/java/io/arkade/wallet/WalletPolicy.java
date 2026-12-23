@@ -19,22 +19,6 @@ public final class WalletPolicy {
         }
     }
 
-    public static boolean trustedOrigin(String raw, boolean debug) {
-        try {
-            URI url = new URI(raw);
-            if (url.getRawUserInfo() != null) return false;
-            String scheme = url.getScheme();
-            String host = url.getHost();
-            boolean local = url.getPort() == -1
-                && (("tauri".equals(scheme) && "localhost".equals(host))
-                    || (("http".equals(scheme) || "https".equals(scheme)) && "tauri.localhost".equals(host)));
-            return local || (debug && "http".equals(scheme) && url.getPort() == 3002
-                && ("localhost".equals(host) || "127.0.0.1".equals(host)));
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
     public static boolean allowedIntent(String raw) {
         if (raw == null || raw.isEmpty() || raw.length() > 6000 || raw.chars().anyMatch(c -> c <= 32 || c == 127)) return false;
         try {
