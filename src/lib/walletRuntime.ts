@@ -36,7 +36,7 @@ export class ForegroundWallet extends Wallet {
   readonly messages = new EventTarget()
   /** Wipes the stored data, which `clear()` keeps. */
   clearStorage: () => Promise<void> = async () => {}
-  private closing?: Promise<void>
+  closing?: Promise<void>
   private pendingSendTimer?: ReturnType<typeof setTimeout>
   private subscriptions: (() => void)[] = []
 
