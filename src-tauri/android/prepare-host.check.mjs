@@ -14,7 +14,7 @@ async function fixture(run) {
   )
   await writeFile(
     resolve(directory, 'app/src/main/AndroidManifest.xml'),
-    '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><activity android:name=".MainActivity"></activity></application></manifest>',
+    '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><activity\n    android:configChanges="orientation|locale"\n    android:name=".MainActivity"></activity></application></manifest>',
   )
   await writeFile(resolve(directory, 'gradle.properties'), 'org.gradle.configuration-cache=true\n')
   try {
@@ -34,6 +34,9 @@ test('prepares the generated host idempotently with optional QR camera permissio
     assert.match(first, /android:allowBackup="false"/)
     assert.match(first, /android:fullBackupContent="false"/)
     assert.match(first, /android:dataExtractionRules="@xml\/wallet_data_extraction_rules"/)
+    const [, configChanges] = first.match(/<activity\s+android:name=".MainActivity" android:configChanges="([^"]*)">/)
+    for (const change of ['locale', 'layoutDirection', 'navigation', 'density', 'fontScale', 'fontWeightAdjustment'])
+      assert.ok(configChanges.split('|').includes(change), change)
     assert.equal((first.match(/android.intent.action.VIEW/g) ?? []).length, 1)
     for (const scheme of ['bitcoin', 'lightning', 'arkade', 'web+arkade'])
       assert.ok(first.includes(`android:scheme="${scheme}"`))

@@ -6,9 +6,10 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.PersistableBundle
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
@@ -21,6 +22,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.io.ByteArrayOutputStream
@@ -56,14 +58,16 @@ class BackupArgs {
     var fileName: String = ""
 }
 
+/** Tauri keeps this object for the whole process, but Android can replace the activity at any time. */
 @TauriPlugin
-class WalletPlugin(private val activity: Activity) : Plugin(activity) {
-    private val main = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor()
-    private val vault = AndroidSecretVault(activity)
-    private val background by lazy { WalletBackground(activity) }
+class WalletPlugin(activity: Activity) : Plugin(activity) {
+    private val context = activity.applicationContext
+    private val vaultQueue = Executors.newSingleThreadExecutor()
+    private val fileQueue = Executors.newSingleThreadExecutor()
+    private val vault = AndroidSecretVault(context)
+    private val background by lazy { WalletBackground(context) }
     private val pickerBusy = AtomicBoolean(false)
-    private lateinit var webView: WebView
+    private var current: AppCompatActivity? = null
     private var pendingIntent: String? = intentUrl(activity.intent)
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -72,43 +76,38 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun load(webView: WebView) {
-        this.webView = webView
+        (webView.context as? AppCompatActivity)?.let(::attach)
+    }
+
+    private fun attach(activity: AppCompatActivity) {
+        if (activity === current) return
+        current = activity
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        main.post {
-            (activity as? AppCompatActivity)?.let { it.onBackPressedDispatcher.addCallback(it, backCallback) }
+        backCallback.remove()
+        activity.onBackPressedDispatcher.addCallback(activity, backCallback)
+    }
+
+    /** Commands arrive on the main thread. */
+    private fun attempt(invoke: Invoke, operation: () -> Unit) {
+        try {
+            operation()
+        } catch (error: Exception) {
+            // Only the class name leaves, because the message of a parser repeats the arguments.
+            invoke.reject(error.javaClass.simpleName, "UNAVAILABLE")
         }
     }
 
-    private fun trusted(): Boolean = ::webView.isInitialized && WalletPolicy.trustedOrigin(webView.url)
-
-    private fun ui(invoke: Invoke, operation: () -> Unit) {
-        main.post {
-            if (!trusted()) {
-                invoke.reject("Native access is restricted to the bundled wallet.")
-                return@post
-            }
-            try { operation() } catch (_: Exception) { invoke.reject("Native wallet operation unavailable.") }
-        }
-    }
-
-    private fun worker(invoke: Invoke, error: String, operation: () -> Unit) {
-        ui(invoke) {
-            executor.execute {
-                try { operation() } catch (_: Exception) { invoke.reject(error) }
-            }
-        }
-    }
-
-    private fun secret(invoke: Invoke, operation: () -> Unit) = worker(invoke, "Secure storage unavailable.", operation)
+    private fun Executor.attempt(invoke: Invoke, operation: () -> Unit) =
+        execute { this@WalletPlugin.attempt(invoke, operation) }
 
     @Command
-    fun secretGet(invoke: Invoke) = secret(invoke) {
+    fun secretGet(invoke: Invoke) = vaultQueue.attempt(invoke) {
         val args = invoke.parseArgs(SecretArgs::class.java)
-        invoke.resolve(JSObject().put("value", vault.get(args.key) ?: JSONObject.NULL) as JSObject)
+        invoke.resolve(JSObject().put("value", vault.get(args.key) ?: JSONObject.NULL))
     }
 
     @Command
-    fun secretSet(invoke: Invoke) = secret(invoke) {
+    fun secretSet(invoke: Invoke) = vaultQueue.attempt(invoke) {
         val args = invoke.parseArgs(SecretArgs::class.java)
         vault.set(args.key, args.value)
         args.value = ""
@@ -116,25 +115,25 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
-    fun secretRemove(invoke: Invoke) = secret(invoke) {
+    fun secretRemove(invoke: Invoke) = vaultQueue.attempt(invoke) {
         val args = invoke.parseArgs(SecretArgs::class.java)
         vault.remove(args.key)
         invoke.resolve()
     }
 
     @Command
-    fun clipboardRead(invoke: Invoke) = ui(invoke) {
-        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    fun clipboardRead(invoke: Invoke) = attempt(invoke) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() ?: ""
         check(text.length <= 1_000_000)
-        invoke.resolve(JSObject().put("text", text) as JSObject)
+        invoke.resolve(JSObject().put("text", text))
     }
 
     @Command
-    fun clipboardWrite(invoke: Invoke) = ui(invoke) {
+    fun clipboardWrite(invoke: Invoke) = attempt(invoke) {
         val args = invoke.parseArgs(TextArgs::class.java)
         check(args.text.length <= 1_000_000 && !args.text.contains('\u0000'))
-        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = ClipData.newPlainText("Arkade", args.text).apply {
             description.extras = PersistableBundle().apply {
                 putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -145,7 +144,7 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
-    fun shareText(invoke: Invoke) = ui(invoke) {
+    fun shareText(invoke: Invoke) = attempt(invoke) {
         val args = invoke.parseArgs(TextArgs::class.java)
         check(args.text.length <= 64_000 && (args.title?.length ?: 0) <= 200)
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -153,133 +152,106 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
             putExtra(Intent.EXTRA_TEXT, args.text)
             args.title?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
         }
-        activity.startActivity(Intent.createChooser(intent, "Share from Arkade"))
+        checkNotNull(current).startActivity(Intent.createChooser(intent, "Share from Arkade"))
         invoke.resolve()
     }
 
     @Command
-    fun pendingIntents(invoke: Invoke) = ui(invoke) {
+    fun pendingIntents(invoke: Invoke) = attempt(invoke) {
         val urls = JSONArray(listOfNotNull(pendingIntent))
         pendingIntent = null
-        invoke.resolve(JSObject().put("urls", urls) as JSObject)
+        invoke.resolve(JSObject().put("urls", urls))
     }
 
     @Command
-    fun setBackHandler(invoke: Invoke) = ui(invoke) {
+    fun setBackHandler(invoke: Invoke) = attempt(invoke) {
         backCallback.isEnabled = invoke.parseArgs(BackArgs::class.java).enabled
         invoke.resolve()
     }
 
     @Command
-    fun backgroundStatus(invoke: Invoke) = worker(invoke, "Background reminders unavailable.") {
+    fun backgroundStatus(invoke: Invoke) = fileQueue.attempt(invoke) {
         invoke.resolve(background.status())
     }
 
     @Command
-    fun configureBackground(invoke: Invoke) = worker(invoke, "Background reminders unavailable.") {
+    fun configureBackground(invoke: Invoke) = fileQueue.attempt(invoke) {
         val args = invoke.parseArgs(BackgroundArgs::class.java)
         invoke.resolve(background.configure(args.enabled, args.nextExpiryMs))
     }
 
     @Command
-    fun clearBackground(invoke: Invoke) = worker(invoke, "Background reminders unavailable.") {
+    fun clearBackground(invoke: Invoke) = fileQueue.attempt(invoke) {
         background.clear()
         invoke.resolve()
     }
 
     @Command
-    fun exportBackup(invoke: Invoke) = ui(invoke) {
+    fun exportBackup(invoke: Invoke) = attempt(invoke) {
         val args = invoke.parseArgs(BackupArgs::class.java)
-        if (!pickerBusy.compareAndSet(false, true)) {
-            invoke.reject("Finish the open file picker first.")
-            return@ui
-        }
-        try {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, args.fileName)
-            }
-            startActivityForResult(invoke, intent, "backupExportResult")
-        } catch (_: Exception) {
-            pickerBusy.set(false)
-            invoke.reject("Backup file picker unavailable.")
-        }
+        pickFile(invoke, Intent(Intent.ACTION_CREATE_DOCUMENT).putExtra(Intent.EXTRA_TITLE, args.fileName), "backupExportResult")
     }
 
     @Command
-    fun importBackup(invoke: Invoke) = ui(invoke) {
+    fun importBackup(invoke: Invoke) = attempt(invoke) {
+        pickFile(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT), "backupImportResult")
+    }
+
+    private fun pickFile(invoke: Invoke, intent: Intent, callback: String) {
         if (!pickerBusy.compareAndSet(false, true)) {
-            invoke.reject("Finish the open file picker first.")
-            return@ui
+            invoke.reject("BUSY", "BUSY")
+            return
         }
         try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-            }
-            startActivityForResult(invoke, intent, "backupImportResult")
-        } catch (_: Exception) {
+            startActivityForResult(invoke, intent.addCategory(Intent.CATEGORY_OPENABLE).setType("application/json"), callback)
+        } catch (error: Exception) {
             pickerBusy.set(false)
-            invoke.reject("Backup file picker unavailable.")
+            throw error
+        }
+    }
+
+    private fun picked(invoke: Invoke, result: ActivityResult, operation: (Uri) -> JSObject) {
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+            pickerBusy.set(false)
+            invoke.reject("USER_CANCELLED", "USER_CANCELLED")
+            return
+        }
+        fileQueue.attempt(invoke) {
+            val answer = try {
+                check(uri.scheme == "content")
+                operation(uri)
+            } finally {
+                pickerBusy.set(false)
+            }
+            invoke.resolve(answer)
         }
     }
 
     @ActivityCallback
-    private fun backupExportResult(invoke: Invoke, result: ActivityResult) {
-        val uri = result.data?.data
-        if (result.resultCode != Activity.RESULT_OK || uri == null) {
-            pickerBusy.set(false)
-            invoke.reject("Backup export cancelled.", "USER_CANCELLED")
-            return
+    private fun backupExportResult(invoke: Invoke, result: ActivityResult) = picked(invoke, result) { uri ->
+        val args = invoke.parseArgs(BackupArgs::class.java)
+        context.contentResolver.openOutputStream(uri, "wt").use { output ->
+            check(output != null)
+            output.write(args.contents.toByteArray(Charsets.UTF_8))
         }
-        executor.execute {
-            try {
-                check(uri.scheme == "content")
-                val args = invoke.parseArgs(BackupArgs::class.java)
-                activity.contentResolver.openOutputStream(uri, "wt").use { output ->
-                    check(output != null)
-                    output.write(args.contents.toByteArray(Charsets.UTF_8))
-                    output.flush()
-                }
-                invoke.resolve()
-            } catch (_: Exception) {
-                invoke.reject("Backup export failed. Try saving another file.")
-            } finally {
-                pickerBusy.set(false)
-            }
-        }
+        JSObject()
     }
 
     @ActivityCallback
-    private fun backupImportResult(invoke: Invoke, result: ActivityResult) {
-        val uri = result.data?.data
-        if (result.resultCode != Activity.RESULT_OK || uri == null) {
-            pickerBusy.set(false)
-            invoke.reject("Backup import cancelled.", "USER_CANCELLED")
-            return
-        }
-        executor.execute {
-            try {
-                check(uri.scheme == "content")
-                val content = ByteArrayOutputStream()
-                activity.contentResolver.openInputStream(uri).use { input ->
-                    check(input != null)
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        check(content.size().toLong() + count <= BackupPolicy.MAX_BYTES)
-                        content.write(buffer, 0, count)
-                    }
-                }
-                invoke.resolve(JSObject().put("contents", BackupPolicy.decode(content.toByteArray())) as JSObject)
-            } catch (_: Exception) {
-                invoke.reject("Invalid encrypted backup or unreadable file.")
-            } finally {
-                pickerBusy.set(false)
+    private fun backupImportResult(invoke: Invoke, result: ActivityResult) = picked(invoke, result) { uri ->
+        val content = ByteArrayOutputStream()
+        context.contentResolver.openInputStream(uri).use { input ->
+            check(input != null)
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                check(content.size().toLong() + count <= BackupPolicy.MAX_BYTES)
+                content.write(buffer, 0, count)
             }
         }
+        JSObject().put("contents", BackupPolicy.decode(content.toByteArray()))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -288,17 +260,32 @@ class WalletPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun onPause(activity: AppCompatActivity) {
-        trigger("lifecycle", JSObject().put("state", "paused") as JSObject)
+        trigger("lifecycle", JSObject().put("state", "paused"))
     }
 
     override fun onResume(activity: AppCompatActivity) {
-        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        trigger("lifecycle", JSObject().put("state", "resumed") as JSObject)
+        attach(activity)
+        trigger("lifecycle", JSObject().put("state", "resumed"))
+    }
+
+    /** A running page does not follow the system text size by itself. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        current?.let(::pages)?.forEach { it.settings.textZoom = (newConfig.fontScale * 100).toInt() }
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
-        backCallback.remove()
-        executor.shutdown()
+        if (activity === current) current = null
+        if (!activity.isChangingConfigurations) return
+        // wry gives the next activity a new page and forgets this one, so its wallet would keep running.
+        for (page in pages(activity)) {
+            (page.parent as ViewGroup).removeView(page)
+            page.destroy()
+        }
+    }
+
+    private fun pages(activity: Activity): List<WebView> {
+        val content = activity.window.findViewById<ViewGroup>(android.R.id.content) ?: return emptyList()
+        return (0 until content.childCount).mapNotNull { content.getChildAt(it) as? WebView }
     }
 
     private fun intentUrl(intent: Intent?): String? = intent?.takeIf { it.action == Intent.ACTION_VIEW }

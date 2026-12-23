@@ -1,8 +1,6 @@
 package io.arkade.wallet
 
 import android.Manifest
-import android.app.Activity
-import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -41,12 +39,7 @@ class WalletBackgroundTest {
         val original = preferences.all
         assertTrue(original.keys.all { it in setOf(WalletBackground.ENABLED, WalletBackground.EXPIRY, WalletBackground.DELIVERED) })
         assertTrue(original.all { (key, value) -> if (key == WalletBackground.ENABLED) value is Boolean else value is Long })
-        val testApplicationContext = context.applicationContext
-        instrumentation.runOnMainSync {
-            background = WalletBackground(object : Activity() {
-                override fun getApplicationContext(): Context = testApplicationContext
-            })
-        }
+        background = WalletBackground(context)
         originalPreferences = original.toMap()
         prepared = true
     }

@@ -5,15 +5,6 @@ import static org.junit.Assert.*;
 
 public class WalletPolicyTest {
     @Test
-    public void onlyBundledOriginsHaveNativeAuthority() {
-        assertTrue(WalletPolicy.trustedOrigin("http://tauri.localhost/"));
-        assertTrue(WalletPolicy.trustedOrigin("tauri://localhost/"));
-        for (String url : new String[] {"https://arkade.money/", "https://wallet.arkade.money", "http://tauri.localhost:8080/", "http://user@tauri.localhost/", "https://tauri.localhost.evil.test/", "file:///wallet.html", "http://127.0.0.1:3002/"}) {
-            assertFalse(url, WalletPolicy.trustedOrigin(url));
-        }
-    }
-
-    @Test
     public void externalIntentsAreDataFromAnAllowlistedScheme() {
         for (String url : new String[] {"bitcoin:bc1qexample?amount=1", "lightning:lnbcexample", "web+arkade://connect?callback=https%3A%2F%2Fexample.com", "arkade://send?request=bitcoin%3Abc1example"}) {
             assertTrue(url, WalletPolicy.allowedIntent(url));

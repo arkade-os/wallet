@@ -2,7 +2,6 @@ package io.arkade.wallet
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -43,9 +42,7 @@ internal object ExpiryReminderPolicy {
     fun fingerprint(expiry: Long): String = "expiry-v1:$expiry"
 }
 
-class WalletBackground(activity: Activity) {
-    private val context = activity.applicationContext
-
+class WalletBackground(private val context: Context) {
     fun status(): JSObject = synchronized(lock) { snapshot() }
 
     fun configure(enabled: Boolean, nextExpiryMs: Long?): JSObject = synchronized(lock) {
