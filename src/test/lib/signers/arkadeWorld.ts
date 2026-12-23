@@ -9,25 +9,33 @@ import {
   asset,
   buildOffchainTx,
   ConditionWitness,
+  CosignerPublicKey,
   CSVMultisigTapscript,
   EsploraProvider,
   InMemoryContractRepository,
+  InMemoryIntentRepository,
   InMemoryWalletRepository,
+  networks,
   P2A,
   ProviderUnavailableError,
   RestIndexerProvider,
   RestOperatorProvider,
   setArkPsbtField,
+  SettlementEventType,
   SingleKey,
   Transaction,
   UnifiedHTLC,
   type arkade,
+  type Coin,
   type GetVtxosOptions,
   type Identity,
   type OperatorInfo,
+  type SettlementEvent,
   type SignRequest,
   type VirtualCoin,
 } from '@arkade-os/sdk'
+import { Address, OutScript, tapLeafHash } from '@scure/btc-signer/payment.js'
+import { keyAggregate } from '@scure/btc-signer/musig2.js'
 import type { SwapClientConfig } from '@arkade-os/swap'
 import {
   ASSET_SWAP_DIRECTED_NONCE_V2,
@@ -57,6 +65,10 @@ const seconds = (value: number) => ({ type: 'seconds' as const, value: BigInt(va
 const psbt = (tx: Transaction) => base64.encode(tx.toPSBT())
 const fromPsbt = (tx: string) => Transaction.fromPSBT(base64.decode(tx))
 const outpoint = (coin: { txid: string; vout: number }) => `${coin.txid}:${coin.vout}`
+const outpointOf = (tx: Transaction, input: number) => {
+  const { txid, index } = tx.getInput(input)
+  return `${hex.encode(txid!)}:${index}`
+}
 
 const operatorInfo = (): OperatorInfo =>
   ({
@@ -72,7 +84,7 @@ const operatorInfo = (): OperatorInfo =>
     deprecatedSigners: [],
     digest: '00'.repeat(32),
     fees: {
-      intentFee: { offchainInput: '0', offchainOutput: '0', onchainInput: '0', onchainOutput: '0' },
+      intentFee: { offchainInput: '0.0', offchainOutput: '0.0', onchainInput: '0.0', onchainOutput: '0.0' },
       txFeeRate: '0',
     },
     serviceStatus: {},
@@ -137,18 +149,21 @@ export const invoiceFor = (paymentHash: Uint8Array): string =>
 type Lockup = { script: InstanceType<typeof arkade.ArkadeProgramScript>; paymentHash: string; amount: number }
 type SubmitAnswer = Awaited<ReturnType<RestOperatorProvider['submitTx']>>
 type Update = { scripts: string[]; newVtxos: VirtualCoin[]; spentVtxos: VirtualCoin[]; sweptVtxos: VirtualCoin[] }
+type Registration = { proof: string; message: { cosigners_public_keys: string[] } }
 
 /** The operator, its indexer, the chain and a solver, in memory, behind the providers that the wallet app opens. */
 export class ArkadeWorld {
   readonly coins: VirtualCoin[] = []
+  readonly deposits = new Map<string, Coin & { address: string }>()
   readonly storage = {
     walletRepository: new InMemoryWalletRepository(),
     contractRepository: new InMemoryContractRepository(),
+    intentRepository: new InMemoryIntentRepository(),
   }
   /** Everything the operator was asked to do with money, in order. */
   readonly calls: string[] = []
   offline = false
-  /** The operator takes the next transaction, but its answer gets lost and the transaction stays pending. */
+  /** The operator takes the next transaction, but its answer gets lost and it waits for the checkpoints again. */
   losesAnswer = false
   /** Seconds that the time of the chain is behind the clock on the wall. */
   chainLag = HOUR
@@ -158,7 +173,8 @@ export class ArkadeWorld {
   private readonly pending = new Map<string, { answer: SubmitAnswer; outputs: () => void }>()
   private readonly txs = new Map<string, string>()
   private readonly listeners = new Set<(update: Update) => void>()
-  private readonly operatorKey = SingleKey.fromPrivateKey(secret(3))
+  private readonly operatorKeys = [SingleKey.fromPrivateKey(secret(3)), SingleKey.fromPrivateKey(secret(5))]
+  private register: (intent: Registration) => void = () => undefined
 
   constructor() {
     const answer = <T>(value: () => T | Promise<T>) => {
@@ -176,7 +192,18 @@ export class ArkadeWorld {
       submitTx: (tx: string, checkpoints: string[]) => this.submitTx(tx, checkpoints),
       finalizeTx: (arkTxid: string) => this.finalizeTx(arkTxid),
       getPendingTxs: () => [...this.pending.values()].map(({ answer }) => answer),
+      registerIntent: (intent: Registration) => {
+        this.calls.push('register')
+        this.register(intent)
+        return 'intent'
+      },
+      deleteIntent: () => undefined,
+      confirmRegistration: () => undefined,
+      submitTreeNonces: () => undefined,
+      submitTreeSignatures: () => undefined,
+      submitSignedForfeitTxs: () => void this.calls.push('commitment'),
     })
+    vi.spyOn(RestOperatorProvider.prototype, 'getEventStream').mockImplementation(() => this.batchSwap())
     replace(RestIndexerProvider.prototype, {
       getVtxos: ({ scripts, outpoints, pendingOnly }: GetVtxosOptions) => ({
         vtxos: this.coins
@@ -185,6 +212,7 @@ export class ArkadeWorld {
           .map((coin) => ({ ...coin })),
       }),
       getVirtualTxs: (ids: string[]) => ({ txs: ids.flatMap((id) => this.txs.get(id) ?? []) }),
+      getUtxos: () => ({ utxos: [] }),
       subscribeForScripts: () => 'subscription',
       unsubscribeForScripts: () => undefined,
     })
@@ -192,8 +220,10 @@ export class ArkadeWorld {
       this.subscription(signal),
     )
     replace(EsploraProvider.prototype, {
-      getChainTip: () => ({ height: 1000, time: now() - this.chainLag, hash: '00'.repeat(32) }),
-      getCoins: () => [],
+      getChainTip: () => ({ height: 1000, time: this.medianTime(1000), hash: '00'.repeat(32) }),
+      getMedianTimePast: (height: number) => this.medianTime(height),
+      getCoins: (address: string) => [...this.deposits.values()].filter((deposit) => deposit.address === address),
+      broadcastTransaction: (tx: string) => this.broadcast(Transaction.fromRaw(hex.decode(tx))),
       getTransactions: () => [],
       getTxOutspends: () => [],
       getFeeRate: () => 1,
@@ -247,30 +277,120 @@ export class ArkadeWorld {
     return created
   }
 
+  /** A block takes ten minutes. */
+  private medianTime = (height: number) => now() - this.chainLag - (1000 - height) * 600
+
+  /** Money on the Bitcoin chain, `blocks` old. After 14 blocks only the owner can take it, and only alone. */
+  deposit(
+    address: string,
+    value: number,
+    blocks: number,
+    txid = hex.encode(sha256(Uint8Array.of(this.deposits.size, 1))),
+  ) {
+    const status = { confirmed: true, block_height: 1000 - blocks, block_time: this.medianTime(1000 - blocks) }
+    this.deposits.set(`${txid}:0`, { address, txid, vout: 0, value, status } as Coin & { address: string })
+  }
+
+  private broadcast(tx: Transaction) {
+    this.calls.push('broadcast')
+    for (let input = 0; input < tx.inputsLength; input++) this.deposits.delete(outpointOf(tx, input))
+    const { script, amount } = tx.getOutput(0)
+    this.deposit(Address(networks.regtest).encode(OutScript.decode(script!)), Number(amount), 0, tx.id)
+    return tx.id
+  }
+
+  /** From now on the operator signs with another key, and takes coins of the old one for 30 more days. */
+  replaceOperatorKey = () => {
+    const { signerPubkey: pubkey } = this.info
+    const deprecatedSigners = [{ pubkey, cutoffDate: BigInt(now() + 30 * 24 * HOUR) }]
+    this.info = { ...this.info, signerPubkey: `02${hex.encode(xOnly(5))}`, deprecatedSigners, digest: '11'.repeat(32) }
+  }
+
+  /** Waits for one registration with one output. Its tree has one transaction, which only the wallet has to sign. */
+  private async *batchSwap(): AsyncIterableIterator<SettlementEvent> {
+    const { proof, message } = await new Promise<Registration>((resolve) => (this.register = resolve))
+    const id = 'batch'
+    const intent = fromPsbt(proof)
+    // The first input of a proof is the message.
+    const spent = Array.from({ length: intent.inputsLength - 1 }, (_, i) => outpointOf(intent, i + 1))
+    const output = intent.getOutput(0) as { script: Uint8Array; amount: bigint }
+    const cosigner = hex.decode(message.cosigners_public_keys[0])
+    const batchExpiry = 604_672n
+    const sweep = CSVMultisigTapscript.encode({ timelock: seconds(604_672), pubkeys: [key.operator] })
+    const { aggPublicKey } = keyAggregate([cosigner])
+    const tweak = schnorr.utils.taggedHash('TapTweak', aggPublicKey.toBytes(true).slice(1), tapLeafHash(sweep.script))
+    const shared = keyAggregate([cosigner], [tweak], [true]).aggPublicKey.toBytes(true).slice(1)
+
+    const commitment = new Transaction()
+    const inputs = spent.filter((coin) => this.deposits.has(coin))
+    for (let i = 1; i < intent.inputsLength; i++)
+      if (inputs.includes(spent[i - 1])) {
+        const { txid, index, witnessUtxo } = intent.getInput(i)
+        commitment.addInput({ txid, index, witnessUtxo })
+      }
+    if (!inputs.length) commitment.addInput({ txid: secret(99), index: 0 })
+    commitment.addOutput({ script: p2tr(shared), amount: output.amount })
+    const leaf = new Transaction()
+    leaf.addInput({ txid: commitment.id, index: 0 })
+    leaf.addOutput(output)
+    setArkPsbtField(leaf, 0, CosignerPublicKey, { index: 0, key: cosigner })
+    const chunk = { txid: leaf.id, tx: psbt(leaf), children: {} }
+
+    yield {
+      type: SettlementEventType.BatchStarted,
+      id,
+      intentIdHashes: [hex.encode(sha256(new TextEncoder().encode('intent')))],
+      batchExpiry,
+    }
+    yield { type: SettlementEventType.TreeTx, id, topic: [], batchIndex: 0, chunk }
+    yield {
+      type: SettlementEventType.TreeSigningStarted,
+      id,
+      cosignersPublicKeys: [hex.encode(cosigner)],
+      unsignedCommitmentTx: psbt(commitment),
+    }
+    yield { type: SettlementEventType.TreeNonces, id, topic: [], txid: leaf.id, nonces: new Map() }
+    yield { type: SettlementEventType.BatchFinalization, id, commitmentTx: psbt(commitment) }
+    const settled = this.coins.filter((coin) => spent.includes(outpoint(coin)))
+    for (const coin of settled) Object.assign(coin, { isSpent: true, settledBy: commitment.id })
+    for (const input of inputs) this.deposits.delete(input)
+    this.publish([], settled)
+    this.fund(hex.encode(output.script), Number(output.amount), { txid: leaf.id, commitmentTxIds: [commitment.id] })
+    yield { type: SettlementEventType.BatchFinalized, id, commitmentTxid: commitment.id }
+  }
+
+  /** With each key that the operator has or had. A key that is in no leaf signs nothing. */
+  private async cosign(tx: Transaction, inputs?: number[]) {
+    for (const operatorKey of this.operatorKeys) tx = await operatorKey.sign(tx, inputs).catch(() => tx)
+    return tx
+  }
+
   private async submitTx(encoded: string, encodedCheckpoints: string[]) {
     const tx = fromPsbt(encoded)
     const checkpoints = encodedCheckpoints.map(fromPsbt)
     this.calls.push('submit')
     const spent = checkpoints.map((checkpoint) => {
-      const input = checkpoint.getInput(0)
-      const coin = this.coins.find((coin) => outpoint(coin) === `${hex.encode(input.txid!)}:${input.index}`)
-      if (!input.tapScriptSig?.length) throw new Error('the operator got a checkpoint without a signature')
+      const coin = this.coins.find((coin) => outpoint(coin) === outpointOf(checkpoint, 0))
       if (!coin) throw new ArkError(1, 'vtxo not found', 'VTXO_NOT_FOUND')
       if (coin.isSpent) throw new ArkError(5, 'vtxo already spent', 'VTXO_ALREADY_SPENT')
       if (checkpoint.lockTime > now() - this.chainLag)
         throw new ArkError(24, 'closure is locked', 'FORFEIT_CLOSURE_LOCKED')
       return coin
     })
-    const signed = await this.operatorKey.sign(tx)
-    const signedCheckpoints = await Promise.all(checkpoints.map((checkpoint) => this.operatorKey.sign(checkpoint, [0])))
+    const signed = await this.cosign(tx)
+    const signedCheckpoints = await Promise.all(checkpoints.map((checkpoint) => this.cosign(checkpoint, [0])))
+    const finished = checkpoints.every((checkpoint) => checkpoint.getInput(0).tapScriptSig?.length)
     const answer = { arkTxid: tx.id, finalArkTx: psbt(signed), signedCheckpointTxs: signedCheckpoints.map(psbt) }
     this.spend(signed, signedCheckpoints, spent)
     this.pending.set(tx.id, { answer, outputs: () => this.createOutputs(signed) })
     if (this.losesAnswer) {
       this.losesAnswer = false
+      for (const checkpoint of checkpoints) checkpoint.updateInput(0, { tapScriptSig: undefined }, true)
+      const unfinished = await Promise.all(checkpoints.map((checkpoint) => this.cosign(checkpoint, [0])))
+      answer.signedCheckpointTxs = unfinished.map(psbt)
       throw new ProviderUnavailableError('arkade request timed out')
     }
-    this.finalizeTx(tx.id)
+    if (finished) this.finalizeTx(tx.id)
     return answer
   }
 

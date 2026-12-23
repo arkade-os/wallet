@@ -38,7 +38,7 @@ import { effectiveSolverRouting } from './solverRouting'
 import { solverHealth } from './solverHealth'
 import { getActiveLanguage } from './language'
 import { translations } from './i18n'
-import { guardSwapAccept, guardSwapOperator, InterruptedSendError, swapWallet } from './signers/swaps'
+import { assertNoInterruptedSend, guardSwapAccept, guardSwapOperator, swapWallet } from './signers/swaps'
 
 export class SwapsHeldElsewhere extends Error {
   constructor() {
@@ -105,9 +105,6 @@ export const makeSwapClient = (
     // is what keeps a second tab from arming a second drive over one repository.
   })
 
-  if (signer)
-    guardSwapAccept(client, assetSwapRepository, () => {
-      if ((wallet as Wallet).hasDeferredPendingTxRecovery) throw new InterruptedSendError()
-    })
+  if (signer) guardSwapAccept(client, assetSwapRepository, () => assertNoInterruptedSend(wallet as Wallet))
   return client
 }

@@ -1,98 +1,37 @@
 // @vitest-environment node
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  agree,
+  cancelled,
+  card,
+  client,
+  close,
+  connect,
+  LATE,
+  open,
+  optionsWithoutSigner,
+  OTHER_PREIMAGE,
+  outcomes,
+  payInvoice,
+  quoteDollars,
+  quoteInvoice,
+  refuseSwaps,
+  restart,
+  stored,
+  travelTo,
+  useWalletWithCard,
+  wallet,
+  world,
+} from './walletWithCard'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { ArkError, RestOperatorProvider } from '@arkade-os/sdk'
-import { QuoteExpired, type Outcome, type Quote, type SwapClient, type SwapClientConfig } from '@arkade-os/swap'
+import { QuoteExpired, type Outcome } from '@arkade-os/swap'
 import { InterruptedSendError, PaymentUnknownError, runSwapWork } from '../../../lib/signers/swaps'
 import { SignerError } from '../../../lib/signers/types'
 import { createSendRouter, fundedResult } from '../../../lib/sendRouter'
-import { ForegroundWallet } from '../../../lib/walletRuntime'
-import { ArkadeWorld, Card, HOUR, invoiceFor, markets, pass, PREIMAGE, REFUND_AFTER, START, USD } from './arkadeWorld'
+import { HOUR, invoiceFor, pass, PREIMAGE, START } from './arkadeWorld'
 
-const mocks = vi.hoisted(() => ({ open: vi.fn(), solver: {}, configs: [] as SwapClientConfig[] }))
-vi.mock('../../../lib/nativeRepositories', () => ({
-  openNativeRepositories: mocks.open,
-  clearNativeRepositories: async () => undefined,
-}))
-vi.mock('../../../lib/logs', () => ({ consoleError: vi.fn() }))
-vi.mock('../../../lib/electrum', () => ({ electrumProvider: () => ({}) }))
-vi.mock('../../../lib/swapMarkets', () => ({ discoveryOptions: () => ({ snapshot: markets }) }))
-vi.mock('@arkade-os/swap', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@arkade-os/swap')>()
-  return {
-    ...original,
-    IndexedDbAssetSwapRepository: original.InMemoryAssetSwapRepository,
-    createSwapClient: (config: SwapClientConfig) => {
-      mocks.configs.push(config)
-      return original.createSwapClient({ ...config, ...mocks.solver })
-    },
-  }
-})
-const { makeSwapClient } = await import('../../../lib/swapClient')
-const { assetSwapRepository } = await import('../../../lib/swapRepository')
-
-const OTHER_PREIMAGE = new Uint8Array(32).fill(9)
-const LATE = START + REFUND_AFTER + 3 * HOUR
-const cancelled = () => new SignerError('cancelled')
-const agree = () => undefined
-/** The link while the user started no action for swaps. */
-const refuseSwaps: Card['refuse'] = (_nth, by) => (by === 'swaps' ? new SignerError('refused') : undefined)
-
-let world: ArkadeWorld
-let card: Card
-let wallet: ForegroundWallet
-let client: SwapClient
-
-const open = async (inOneGo = true) => {
-  wallet = await ForegroundWallet.open({
-    identity: card.identity('wallet', inOneGo),
-    network: 'regtest',
-    operatorUrl: 'http://localhost:7070',
-    walletMode: 'static',
-    settlementConfig: false,
-  })
-  client = makeSwapClient(wallet, 'regtest', undefined, card.identity('swaps', inOneGo))
-}
-const close = async () => {
-  await client[Symbol.asyncDispose]()
-  await wallet.clear()
-}
-const restart = async (inOneGo?: boolean) => {
-  await close()
-  await open(inOneGo)
-}
-
-const quoteInvoice = (preimage: Uint8Array = PREIMAGE) => client.quote({ to: invoiceFor(sha256(preimage)) })
-const dollars = { give: 'arkade:regtest/slip44:1', take: `arkade:regtest/asset:${USD}`, amount: 5000n } as const
-const quoteDollars = () => client.quote({ ...dollars, amountOn: 'give' })
-const payInvoice = async (preimage?: Uint8Array) => client.accept(await quoteInvoice(preimage))
-const outcomes = async () => (await client.swaps()).map(({ outcome }) => outcome).sort()
-const stored = (quote: Quote) => assetSwapRepository.getSwapRecord(quote.id)
-/** Sets the clock, then lets the swap client work for a while. */
-const travelTo = async (time: number) => {
-  vi.setSystemTime(time * 1000)
-  await pass(20)
-}
-
-beforeEach(async () => {
-  vi.useFakeTimers({
-    now: START * 1000,
-    toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
-  })
-  world = new ArkadeWorld()
-  card = new Card()
-  mocks.open.mockImplementation(async () => world.storage)
-  mocks.solver = world.solver
-  await open()
-  for (let coins = 0; coins < 6; coins++) world.fund(wallet.defaultContractScript, 3000)
-})
-
-afterEach(async () => {
-  await close()
-  await assetSwapRepository.clear()
-  vi.useRealTimers()
-  vi.restoreAllMocks()
-})
+useWalletWithCard()
 
 describe('a payment', () => {
   it.each([
@@ -157,8 +96,7 @@ describe('a payment', () => {
     const quote = await quoteInvoice()
     const old = client
     card.refuse = async () => {
-      client = makeSwapClient(wallet, 'regtest', undefined, card.identity('swaps'))
-      await client.start()
+      await connect().start()
       return cancelled()
     }
     await expect(old.accept(quote)).rejects.toMatchObject({ kind: 'cancelled' })
@@ -226,8 +164,19 @@ describe('a payment', () => {
       await expect(client.accept(quote)).rejects.toThrow(PaymentUnknownError)
       expect(await stored(quote)).toMatchObject({ fundingSend: 'claimed' })
     }
+    await expect(payInvoice()).rejects.toThrow(InterruptedSendError)
     world.finishPending()
     expect((await client.accept(quote)).fundingTxid).toEqual(expect.any(String))
+    expect(world.calls).toEqual(['submit'])
+  })
+
+  it('is not called unsent when the card is asked after the operator got it', async () => {
+    await restart(false)
+    Object.defineProperty(wallet, 'oneShotSubmit', { value: false })
+    const quote = await quoteInvoice()
+    card.refuse = () => (world.calls.length ? cancelled() : undefined)
+    await expect(client.accept(quote)).rejects.toThrow(PaymentUnknownError)
+    expect(await stored(quote)).toMatchObject({ fundingSend: 'claimed' })
     expect(world.calls).toEqual(['submit'])
   })
 
@@ -355,8 +304,7 @@ describe('the waiting work', () => {
 
 describe('without a signer', () => {
   it('gives the SDK the same options as before', () => {
-    makeSwapClient(wallet, 'regtest')
-    const config = mocks.configs.at(-1)!
+    const config = optionsWithoutSigner()
     expect(config.wallet).toBe(wallet)
     expect(Object.keys(config)).toEqual(['wallet', 'repository', 'discovery', 'policy', 'corridors', 'emulatorPubkey'])
   })

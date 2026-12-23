@@ -18,6 +18,11 @@ export class InterruptedSendError extends Error {
   }
 }
 
+/** The SDK looks for an interrupted payment only when it starts. This also finds one that was interrupted since then. */
+export const assertNoInterruptedSend = async (wallet: Wallet): Promise<void> => {
+  if (await wallet.deferPendingTxRecovery()) throw new InterruptedSendError()
+}
+
 /** The money may be on its way. Accept the same quote again to find out, never a new one for the same payment. */
 export class PaymentUnknownError extends Error {
   constructor(cause?: unknown) {
@@ -40,14 +45,30 @@ const withMembers = <T extends object>(target: T, members: Partial<T>): T =>
  * The swap manager ends a refund for good when it fails more than two hours late, and a refund that waits for a
  * person is always late. Only "already spent" may end it, everything else has to be tried again.
  */
-async function retryable<T>(request: Promise<T>): Promise<T> {
+async function retryable<T>(request: () => Promise<T>): Promise<T> {
   try {
-    return await request
+    return await request()
   } catch (error) {
     if (isArkError(error, ArkErrorName.VTXO_ALREADY_SPENT)) throw error
     const message = error instanceof Error ? error.message : String(error)
     throw new RefundNotLocallyPossibleError('unsignable-wallet', message, { cause: error })
   }
+}
+
+/**
+ * A late refund that finds no coin counts as done. But without a network the stored coins may miss a payment, and the
+ * coin of an interrupted payment can still arrive.
+ */
+export const syncedContracts = async (wallet: Wallet) => {
+  const contracts = await wallet.getContractManager()
+  return withMembers(contracts, {
+    getContractsWithVtxos: (filter, pageSize, options) =>
+      retryable(async () => {
+        const rows = await contracts.getContractsWithVtxos(filter, pageSize, { ...options, requireSynced: true })
+        if (!rows.some(({ vtxos }) => vtxos.length)) await assertNoInterruptedSend(wallet)
+        return rows
+      }),
+  })
 }
 
 /** The wallet for the swap client, which signs with `identity`. `send` keeps the identity of the wallet. */
@@ -58,27 +79,24 @@ export const swapWallet = (wallet: Wallet, identity: Identity): Wallet =>
       await wallet.signerForDescriptor(descriptor)
       return identity
     },
-    getContractManager: async () => {
-      const contracts = await wallet.getContractManager()
-      return withMembers(contracts, {
-        // A late refund that finds no coin counts as done, and offline the stored coins may miss the payment.
-        getContractsWithVtxos: (filter, pageSize, options) =>
-          retryable(contracts.getContractsWithVtxos(filter, pageSize, { ...options, requireSynced: true })),
-      })
-    },
+    getContractManager: () => syncedContracts(wallet),
   })
 
 export const guardSwapOperator = (wallet: IWallet): NonNullable<SwapClientConfig['operator']> => ({
-  getInfo: () => retryable(wallet.getOperatorInfo({ requireLive: true })),
-  submitTx: (...args) => retryable(wallet.getSubmitProvider().then((operator) => operator.submitTx(...args))),
-  finalizeTx: (...args) => retryable(wallet.getSubmitProvider().then((operator) => operator.finalizeTx(...args))),
+  getInfo: () => retryable(() => wallet.getOperatorInfo({ requireLive: true })),
+  submitTx: (...args) => retryable(async () => (await wallet.getSubmitProvider()).submitTx(...args)),
+  finalizeTx: (...args) => retryable(async () => (await wallet.getSubmitProvider()).finalizeTx(...args)),
 })
 
 /**
- * Makes `client.accept` safe for a signer that can refuse. `beforeAccept` throws while nothing may be paid. After
+ * Makes `client.accept` safe for a signer that can refuse. `beforeAccept` throws while a payment is not finished. After
  * `PaymentUnknownError` the money may have left, after every other error it has not.
  */
-export function guardSwapAccept(client: SwapClient, repository: AssetSwapRepository, beforeAccept: () => void): void {
+export function guardSwapAccept(
+  client: SwapClient,
+  repository: AssetSwapRepository,
+  beforeAccept: () => Promise<void>,
+): void {
   const accept = client.accept.bind(client)
   const turns = new Map<string, Promise<unknown>>()
   /** The SDK queues only its own part, so a second tap could read the record before `explain` has changed it. */
@@ -88,11 +106,15 @@ export function guardSwapAccept(client: SwapClient, repository: AssetSwapReposit
     return turn
   }
 
-  /** The SDK marks the record `claimed` right before `wallet.send`, which makes every signature before it submits. */
+  /**
+   * The SDK marks the record `claimed` right before `wallet.send`, which makes every signature before it submits. If
+   * that ever changes, `beforeAccept` finds this payment and throws.
+   */
   const explain = async (quote: Quote, error: unknown): Promise<unknown> => {
     const record = await repository.getSwapRecord(quote.id)
     if (record?.fundingSend !== 'claimed' || record.fundingNotSubmitted) return error
     if (record.fundingTxid || !signerErrorOf(error)) return new PaymentUnknownError(error)
+    await beforeAccept()
     await repository.saveSwapRecord({ ...record, fundingSend: 'unsent' })
     setTimeout(() => void inTurn(quote, () => close(quote)), (quote.expiresAt + 1) * 1000 - Date.now())
     return error
@@ -106,7 +128,8 @@ export function guardSwapAccept(client: SwapClient, repository: AssetSwapReposit
 
   client.accept = (quote, options) =>
     inTurn(quote, async () => {
-      beforeAccept()
+      // The SDK never sends a claimed payment again, it only looks for it.
+      if ((await repository.getSwapRecord(quote.id))?.fundingSend !== 'claimed') await beforeAccept()
       const validUntil = options?.validUntil ?? quote.expiresAt
       const swap = await accept(quote, { ...options, validUntil }).catch(async (error) => {
         throw await explain(quote, error).catch(() => new PaymentUnknownError(error))
