@@ -71,6 +71,7 @@ export default function ConnectSigner({ network, onClose, onConnected }: Connect
   const [steps, setSteps] = useState<Step[]>([])
   const [draft, setDraft] = useState(nothing)
   const [busy, setBusy] = useState<Busy>()
+  const [runs, setRuns] = useState(0)
   const [error, setError] = useState('')
   const [connected, setConnected] = useState<ConnectedSigner>()
   const gone = useRef(false)
@@ -123,6 +124,7 @@ export default function ConnectSigner({ network, onClose, onConnected }: Connect
 
   /** One `run`: open or write the device, then check its key. */
   const pair = async (device: SignerLink, title: string, create?: NewSigner, expectedKey?: Uint8Array) => {
+    setRuns((count) => count + 1)
     let keptCode = false
     const action = async () => {
       keptCode = Boolean((await device.connect()).keptCode)
@@ -210,8 +212,10 @@ export default function ConnectSigner({ network, onClose, onConnected }: Connect
   }
 
   const driverPage = () => {
-    const none = offers?.length === 0
-    const off = none || offers?.some(({ transport }) => !transport.enabled)
+    // Nothing to press before the effect above has run: it would undo the choice.
+    const rows = step ? offers : undefined
+    const none = rows?.length === 0
+    const off = none || rows?.some(({ transport }) => !transport.enabled)
     return (
       <StepPage
         key='driver'
@@ -220,9 +224,9 @@ export default function ConnectSigner({ network, onClose, onConnected }: Connect
         text={none ? t('signer.noDevice') : t('signer.connectText')}
         buttons={off ? <Button label={t('common.tryAgain')} secondary onClick={readOffers} /> : null}
       >
-        {offers?.length ? (
+        {rows?.length ? (
           <div className='settings-row-group'>
-            {offers.map(({ driver, transport }) => (
+            {rows.map(({ driver, transport }) => (
               <Choice
                 key={driver.id}
                 label={driver.label}
@@ -351,7 +355,10 @@ export default function ConnectSigner({ network, onClose, onConnected }: Connect
   return (
     <>
       {page()}
-      {link ? <SignerPrompt link={link} pinText={busy === 'writing' ? t('signer.cardHasPin') : undefined} /> : null}
+      {link ? (
+        // A new one for each run: a PIN that was typed in the last run is not the one that the card refuses now.
+        <SignerPrompt key={runs} link={link} pinText={busy === 'writing' ? t('signer.cardHasPin') : undefined} />
+      ) : null}
     </>
   )
 }

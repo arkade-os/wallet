@@ -46,10 +46,13 @@ const page = async (name: string) => {
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const field = (name: RegExp) => screen.getByLabelText<HTMLInputElement>(name)
-const wordsOnScreen = () =>
-  within(screen.getByRole('list', { name: 'Recovery words' }))
-    .getAllByRole('listitem')
-    .map((item) => item.textContent!.replace(/^\d+/, ''))
+const wordsOnScreen = () => {
+  const items = within(screen.getByRole('list', { name: 'Recovery words' })).getAllByRole('listitem')
+  return items.map((item, index) => {
+    expect(item).toHaveTextContent(new RegExp(`^${index + 1}[a-z]+$`))
+    return item.textContent!.replace(/^\d+/, '')
+  })
+}
 
 const ask = (changes: { wrong: boolean; triesLeft?: number }) => {
   const rule = { min: 4, max: 16, digits: false }
@@ -134,6 +137,15 @@ describe('the choice of a hardware wallet', () => {
     await user.click(await screen.findByRole('button', { name: /^Card/ }))
     await page('Connect Card')
     expect(links[1].driver).toBe(card)
+  })
+
+  it('can be made in the very moment in which it appears', async () => {
+    offer(card, fakeDriver({ id: 'two', label: 'Reader' }))
+    const eager = new MutationObserver(() => screen.queryByRole('button', { name: /^Reader/ })?.click())
+    eager.observe(document.body, { childList: true, subtree: true })
+    start()
+    expect(await screen.findByRole('heading', { name: 'Connect Reader' })).toBeInTheDocument()
+    eager.disconnect()
   })
 
   it('says what to switch on, and looks again when the app is back in front', async () => {
@@ -288,23 +300,42 @@ describe('a new card', () => {
     expect(onConnected.mock.calls[0][0].restoring).toBe(true)
   })
 
+  it('blames no word that is still being typed', async () => {
+    const { user } = start()
+    await user.click(await screen.findByRole('button', { name: /^Set up a new card/ }))
+    await user.click(button(/^Use words I have/))
+    await page('Enter your recovery words')
+    await user.type(field(/^Recovery words/), 'legal')
+    expect(screen.getByText('1 word entered')).toBeInTheDocument()
+    await user.keyboard(' winnr')
+    expect(screen.getByText('2 words entered')).toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    expect(screen.getByText('Word 2 isn’t recognized. Check its spelling.')).toBeInTheDocument()
+    await user.keyboard('{Backspace}')
+    expect(screen.getByText('2 words entered')).toBeInTheDocument()
+    await user.keyboard(' thank')
+    expect(screen.getByText('Word 2 isn’t recognized. Check its spelling.')).toBeInTheDocument()
+  })
+
   it('needs the same PIN twice, by the rule of the driver', async () => {
     const { user } = start()
     await toPin(user)
     await waitFor(() => expect(field(/^New PIN/)).toHaveFocus())
     expect(field(/^New PIN/)).toHaveAccessibleName('New PIN (6 to 16 digits)')
-    for (const [first, second, ready] of [
+    for (const [first, second, differs] of [
       ['24681', '24681', false],
       ['24681a', '24681a', false],
-      ['246810', '246811', false],
-      ['246810', '246810', true],
+      ['246810', '24681', false],
+      ['246810', '246811', true],
     ] as const) {
       await user.clear(field(/^New PIN/))
       await user.clear(field(/^Repeat the PIN/))
-      await fillPin(user, first, second)
-      expect(button('Continue').hasAttribute('disabled')).toBe(!ready)
-      expect(screen.queryByText('The two PINs are not the same.') !== null).toBe(first !== second)
+      await fillPin(user, first, `${second}{Enter}`)
+      expect(button('Continue')).toBeDisabled()
+      expect(screen.queryByText('The two PINs are not the same.') !== null).toBe(differs)
     }
+    await user.keyboard('{Backspace}0{Enter}')
+    expect(await page('Write down the PIN recovery code')).toBeInTheDocument()
   })
 
   it('keeps everything while the user goes back and forth', async () => {
@@ -410,13 +441,20 @@ describe('a new card', () => {
     const { user } = start()
     await toCode(user)
     links[0].device = forever
-    await user.click(button('Set up the card'))
-    await page('Setting up your card')
-    ask({ wrong: true, triesLeft: 4 })
-    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(
-      'This card already has a PIN. Enter that PIN, not the new one.',
-    )
-    expect(screen.getByRole('alert')).toHaveTextContent(/^4 tries left\.$/)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await user.click(button('Set up the card'))
+      await page('Setting up your card')
+      ask({ wrong: true, triesLeft: 4 })
+      expect(screen.getByRole('dialog')).toHaveAccessibleDescription(
+        'This card already has a PIN. Enter that PIN, not the new one.',
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent(/^4 tries left\.$/)
+      await user.type(field(/^Your PIN/), 'old pin{Enter}')
+      ask({ wrong: true, triesLeft: 3 })
+      expect(screen.getByRole('alert')).toHaveTextContent('Wrong PIN.3 tries left.')
+      await user.click(button('Cancel'))
+      await page('Write down the PIN recovery code')
+    }
   })
 
   it.each([
