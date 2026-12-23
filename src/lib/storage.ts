@@ -1,7 +1,18 @@
+import type { RememberedTaxi } from '@arkade-taxi/client/wallet'
 import { AssetDetails } from '@arkade-os/sdk'
 import { Config, LnSendActivity, Wallet } from '../lib/types'
 import { consoleError } from './logs'
 import { isValidUrl } from './validators'
+
+export const browserStorage = {
+  get length() {
+    return localStorage.length
+  },
+  key: (index: number) => localStorage.key(index),
+  getItem: (key: string) => localStorage.getItem(key),
+  setItem: (key: string, value: string) => localStorage.setItem(key, value),
+  removeItem: (key: string) => localStorage.removeItem(key),
+}
 
 // clear localStorage but persist config (with asset data reset)
 export async function clearStorage(): Promise<void> {
@@ -29,11 +40,13 @@ const setStorageItem = (key: string, value: string): void => {
 
 /** For non-critical persistence where a failed write (quota, private mode)
  * should degrade silently rather than fail the caller. */
-export const setStorageItemSafely = (key: string, value: string, context: string): void => {
+export const setStorageItemSafely = (key: string, value: string, context: string): boolean => {
   try {
     setStorageItem(key, value)
+    return true
   } catch (err) {
     consoleError(err, context)
+    return false
   }
 }
 
@@ -117,6 +130,40 @@ export const readAllTransactionActivityMetadata = (): Record<string, Transaction
   getStorageItem<Record<string, TransactionActivityMetadata>>(TRANSACTION_ACTIVITY_METADATA_KEY, {}, (value) =>
     JSON.parse(value),
   )
+
+const RECEIVER_TAXIS_KEY = 'receiverTaxis'
+const RECEIVER_TAXIS_LIMIT = 16
+
+const isRememberedTaxi = (value: unknown): value is RememberedTaxi => {
+  const taxi = value as Partial<RememberedTaxi> | null
+  return (
+    typeof taxi?.network === 'string' &&
+    typeof taxi.url === 'string' &&
+    typeof taxi.operatorKey === 'string' &&
+    /^[0-9a-f]{64}$/.test(taxi.operatorKey)
+  )
+}
+
+export const readReceiverTaxis = (): RememberedTaxi[] => {
+  const stored = getStorageItem<unknown>(RECEIVER_TAXIS_KEY, [], (value) => JSON.parse(value))
+  return Array.isArray(stored)
+    ? stored.filter(isRememberedTaxi).map(({ network, url, operatorKey }) => ({ network, url, operatorKey }))
+    : []
+}
+
+/** Returns whether the Taxi was newly remembered and persisted. */
+export const rememberReceiverTaxi = (taxi: RememberedTaxi): boolean => {
+  const stored = readReceiverTaxis()
+  const same = (other: RememberedTaxi) =>
+    other.network === taxi.network && other.url === taxi.url && other.operatorKey === taxi.operatorKey
+  if (stored.some(same)) return false
+  const next = [...stored, { network: taxi.network, url: taxi.url, operatorKey: taxi.operatorKey }]
+  return setStorageItemSafely(
+    RECEIVER_TAXIS_KEY,
+    JSON.stringify(next.slice(-RECEIVER_TAXIS_LIMIT)),
+    'Failed to remember the receiver Taxi',
+  )
+}
 
 // local storage caches the asset details for 24 hours
 export const ASSET_METADATA_TTL_MS = 24 * 60 * 60 * 1000

@@ -1,9 +1,28 @@
+import { execFile } from 'node:child_process'
+import { resolve } from 'node:path'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
+
 export async function faucetOffchain(address: string, amount: number): Promise<void> {
-  // uses fulmine to fund wallets offchain, which is much faster
-  const response = await fetch('http://localhost:7011/api/v1/send/offchain', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ address, amount }),
+  await run(
+    process.execPath,
+    [
+      resolve('regtest/regtest.mjs'),
+      'ark',
+      '--env',
+      resolve(process.env.TAXI_REGTEST_ENV_FILE ?? '.env.regtest'),
+      'send',
+      '--to',
+      address,
+      '--amount',
+      String(amount),
+      '--password',
+      process.env.ARKD_PASSWORD ?? 'secret',
+    ],
+    { timeout: 90_000 },
+  ).catch((error: NodeJS.ErrnoException) => {
+    // execFile includes the password-bearing command line in its error.
+    throw new Error(`Regtest funding failed (exit ${error.code ?? 'unknown'})`)
   })
-  if (!response.ok) throw new Error(`faucet refused ${amount} sats to ${address}: ${await response.text()}`)
 }

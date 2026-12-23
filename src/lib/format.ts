@@ -272,8 +272,9 @@ export const isIssuance = (tx: Tx): boolean => {
   return tx.type === 'sent' && tx.amount === 0 && (tx.assets ?? []).some((a) => a.amount > 0)
 }
 
+// A Taxi send has the same shape, no sats out and the asset out, because Taxi carries the asset.
 export const isBurn = (tx: Tx): boolean => {
-  return tx.type === 'sent' && tx.amount === 0 && (tx.assets ?? []).some((a) => a.amount < 0)
+  return !tx.taxi && tx.type === 'sent' && tx.amount === 0 && (tx.assets ?? []).some((a) => a.amount < 0)
 }
 
 export const canConvertCurrency = (

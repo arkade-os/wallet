@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ContextType } from 'react'
 import userEvent from '@testing-library/user-event'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
@@ -23,9 +23,13 @@ import { NavigationContext } from '../../../providers/navigation'
 import { BackupContext } from '../../../providers/backup'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
-import { Currencies } from '../../../lib/types'
+import { Currencies, type Tx } from '../../../lib/types'
 import { AssetsContext } from '../../../providers/assets'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
+import { ReceiverClaimsContext } from '../../../providers/receiverClaims'
+import type { TaxiActivity } from '../../../lib/taxiActivity'
+import { truncatedAssetId } from '../../../lib/assets'
+import { prettyLongText } from '../../../lib/format'
 import { SwapsContext } from '../../../providers/swaps'
 import type { WalletAssetSwap as AssetSwap } from '../../../lib/swapRepository'
 import { readContacts, saveContact } from '../../../lib/contacts'
@@ -34,6 +38,68 @@ vi.mock('../../../components/SheetModal', () => ({
   default: ({ isOpen, children }: { isOpen: boolean; children?: React.ReactNode }) =>
     isOpen ? <div data-testid='sheet-modal'>{children}</div> : null,
 }))
+
+const mockClaims = {
+  remember: vi.fn(),
+  claimable: new Set<string>(),
+  openClaim: vi.fn(),
+  held: new Map(),
+  collect: vi.fn(),
+}
+
+const taxiRecord = (over: Partial<TaxiActivity>): TaxiActivity => ({
+  network: 'regtest',
+  taxiUrl: 'http://localhost:3001',
+  transferId: 'transfer',
+  role: 'receiver',
+  state: 'locked',
+  mode: 'recycle',
+  units: '10000',
+  createdAt: 1700000000,
+  updatedAt: 1700000000,
+  ...over,
+})
+
+const renderTx = (
+  txInfo: Tx,
+  {
+    showBalance = true,
+    isVerified = false,
+    assetMetadataCache = new Map(),
+    claims,
+  }: {
+    showBalance?: boolean
+    isVerified?: boolean
+    assetMetadataCache?: typeof mockWalletContextValue.assetMetadataCache
+    claims?: Partial<ContextType<typeof ReceiverClaimsContext>>
+  } = {},
+) =>
+  render(
+    <NavigationContext.Provider value={mockNavigationContextValue}>
+      <ConfigContext.Provider
+        value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, showBalance } }}
+      >
+        <OperatorContext.Provider value={mockOperatorContextValue}>
+          <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo }}>
+            <WalletContext.Provider
+              value={{
+                ...mockWalletContextValue,
+                txs: [txInfo],
+                isVerifiedAsset: () => isVerified,
+                assetMetadataCache,
+              }}
+            >
+              <ReceiverClaimsContext.Provider value={{ ...mockClaims, ...claims }}>
+                <LimitsContext.Provider value={mockLimitsContextValue}>
+                  <Transaction />
+                </LimitsContext.Provider>
+              </ReceiverClaimsContext.Provider>
+            </WalletContext.Provider>
+          </FlowContext.Provider>
+        </OperatorContext.Provider>
+      </ConfigContext.Provider>
+    </NavigationContext.Provider>,
+  )
 
 const pendingSwapTx = {
   ...mockTxInfo,
@@ -489,6 +555,29 @@ describe('Transaction screen', () => {
 
     expect(screen.getByText('Amount burned')).toBeInTheDocument()
     expect(screen.queryByText('Direction')).not.toBeInTheDocument()
+  })
+
+  it('labels a Taxi asset send as sent to its receiver, not burned', () => {
+    const assetId = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd'
+    const taxi = taxiRecord({
+      transferId: 'paid',
+      role: 'sender',
+      assetId,
+      units: '5000',
+      lockupTxid: 'lockup',
+    })
+    const txInfo = {
+      ...mockIssuanceTxInfo,
+      assets: [{ assetId, amount: BigInt(-5_000) }],
+      destination: 'tark1taxireceiver',
+      taxi,
+    } satisfies Tx
+
+    renderTx(txInfo)
+
+    expect(screen.getByText('Amount sent')).toBeInTheDocument()
+    expect(screen.queryByText('Amount burned')).not.toBeInTheDocument()
+    expect(screen.getByText('Destination')).toBeInTheDocument()
   })
 
   it('labels a persisted reissue with the exact action', () => {
@@ -958,3 +1047,161 @@ describe('Transaction screen', () => {
     expect(screen.queryByText('€100.00')).not.toBeInTheDocument()
   })
 })
+
+it.each([
+  { verified: true, showBalance: true, currency: 'asset', expected: '0.1 USD' },
+  {
+    verified: false,
+    showBalance: true,
+    currency: 'asset',
+    expected: `0.1 ${truncatedAssetId(MUTINYNET_USDT_ASSET_ID)}`,
+  },
+  { verified: true, showBalance: false, currency: 'asset', expected: '········ USD' },
+  { verified: false, showBalance: true, currency: 'sats', expected: '1,000 sats' },
+] as const)(
+  'displays the Taxi $currency fare with verified=$verified and showBalance=$showBalance',
+  ({ verified, showBalance, currency, expected }) => {
+    const txInfo = {
+      ...mockTxInfo,
+      type: 'received',
+      taxi: taxiRecord({
+        transferId: 'receipt',
+        state: 'claimed',
+        assetId: MUTINYNET_USDT_ASSET_ID,
+        fare: { currency, units: '1000' },
+      }),
+    } satisfies Tx
+    renderTx(txInfo, {
+      showBalance,
+      isVerified: verified,
+      assetMetadataCache: new Map([
+        [
+          MUTINYNET_USDT_ASSET_ID,
+          { assetId: MUTINYNET_USDT_ASSET_ID, cachedAt: 0, supply: 10000n, metadata: { ticker: 'USD', decimals: 4 } },
+        ],
+      ]),
+    })
+    const fare = screen.getByTestId('Taxi service fee')
+    expect(fare).toHaveTextContent(prettyLongText(expected))
+    expect(fare.closest('[aria-label]')).toHaveAttribute('aria-label', expect.stringContaining(expected))
+  },
+)
+
+it('offers a verified receiver delivery claim without offering swap cancellation', async () => {
+  const taxi = taxiRecord({ transferId: 'ready', units: '1000' })
+  const txInfo = {
+    ...mockTxInfo,
+    taxi,
+    type: 'received',
+    redeemTxid: '',
+    boardingTxid: '',
+    roundTxid: '',
+    settled: true,
+  } satisfies Tx
+  const openClaim = vi.fn()
+  renderTx(txInfo, { claims: { claimable: new Set(['http://localhost:3001 ready']), openClaim } })
+  await userEvent.click(await screen.findByText('Claim'))
+  expect(openClaim).toHaveBeenCalledWith('http://localhost:3001 ready')
+  expect(screen.queryByText('Cancel swap')).not.toBeInTheDocument()
+  expect(screen.getByText('This delivery is waiting for you. Claim it to add it to your balance.')).toBeInTheDocument()
+})
+
+it.each([
+  ['a fare', '10', true, 'Collecting it costs 10 sats.', true],
+  ['no fare', '0', true, undefined, false],
+  [
+    'a fare but no coin to carry it',
+    '10',
+    false,
+    'To collect it, your wallet needs a coin of at least 500 sats.',
+    false,
+  ],
+] as const)('offers to collect a held send with %s only on a tap', async (_, fareSats, coin, note, action) => {
+  const taxi = taxiRecord({
+    transferId: 'held',
+    role: 'sender',
+    state: 'recovered',
+    units: '100',
+    lockupTxid: 'aa'.repeat(32),
+  })
+  const txInfo = {
+    ...mockTxInfo,
+    taxi,
+    type: 'sent',
+    redeemTxid: '',
+    boardingTxid: '',
+    roundTxid: '',
+    settled: true,
+  } satisfies Tx
+  const entry = {
+    transferId: 'held',
+    owner: 'sender',
+    ownerKey: '07'.repeat(32),
+    state: 'held',
+    owedSats: '100',
+    fareSats,
+    neededSats: '500',
+    collectable: true,
+    expiresAt: 2_000_000_000,
+    updatedAt: 1,
+  } as const
+  const collect = vi.fn()
+  renderTx(txInfo, {
+    claims: {
+      held: new Map([['http://localhost:3001 held', { url: 'http://localhost:3001', entry, busy: false, coin }]]),
+      collect,
+    },
+  })
+  expect(
+    await screen.findByText("It wasn't claimed in time. The Taxi holds it for you until it's collected."),
+  ).toBeVisible()
+  if (note) expect(screen.getByText(note)).toBeInTheDocument()
+  if (!action) {
+    expect(screen.queryByText('Collect')).not.toBeInTheDocument()
+    return
+  }
+  expect(collect).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByText('Collect'))
+  expect(collect).toHaveBeenCalledWith('http://localhost:3001 held', entry)
+})
+
+it.each([
+  ['recycle', '331', 'sats', '7', 'Borrowed 331 sats', undefined, '7 sats'],
+  [
+    'purchase',
+    '331',
+    'asset',
+    '18446744073709551615',
+    undefined,
+    '331 sats',
+    `18446744073709551615 ${truncatedAssetId(MUTINYNET_USDT_ASSET_ID)}`,
+  ],
+  ['recycle', '2100000000000001', 'sats', '2100000000000001', undefined, undefined, undefined],
+  ['purchase', '18446744073709551615', 'sats', '7', undefined, undefined, '7 sats'],
+] as const)(
+  'renders a %s receipt with carrier=%s and %s fare=%s',
+  (mode, carrierSats, currency, units, loan, purchase, fare) => {
+    const txInfo = {
+      ...mockTxInfo,
+      type: 'received',
+      taxi: taxiRecord({
+        transferId: 'receipt-bounds',
+        state: mode === 'recycle' ? 'recycled' : 'purchased',
+        mode,
+        assetId: MUTINYNET_USDT_ASSET_ID,
+        carrierSats,
+        fare: { currency, units },
+      }),
+    } satisfies Tx
+    renderTx(txInfo)
+    for (const [label, expected] of [
+      ['Carrier sats', loan],
+      ['Carrier sats purchased', purchase],
+      ['Taxi service fee', fare],
+    ] as const) {
+      if (expected === undefined) expect(screen.queryByTestId(label)).not.toBeInTheDocument()
+      else expect(screen.getByTestId(label)).toHaveTextContent(prettyLongText(expected))
+    }
+    expect(screen.getByTestId('Delivery')).toHaveTextContent('Claimed')
+  },
+)

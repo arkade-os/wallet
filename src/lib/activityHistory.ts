@@ -1,4 +1,4 @@
-import type { Activity } from '@arkade-os/sdk'
+import type { ArkTransaction, Activity } from '@arkade-os/sdk'
 import { isRfqSwapTerminal } from '@arkade-os/swap'
 import { lnurlActivity } from '@arkade-os/lnurl-client/arkade'
 import { ASSET_SWAP_ACTIVITY_KIND, CORRIDOR_LABEL, type LnSendView } from './swapRecords'
@@ -8,6 +8,8 @@ import { buildAssetSwapActivityTx } from './swapDisplay'
 import type { ExitRecord } from './exitHistory'
 import type { WalletAssetSwap } from './swapRepository'
 import { arkTransactionToTx, sortLocalTxs, txidOfArkTransaction } from './transactionHistory'
+import { mergeTaxiActivity, taxiPaymentTxids } from '@arkade-taxi/client/wallet'
+import type { TaxiActivity } from './taxiActivity'
 import type { Tx } from './types'
 
 export interface ActivityHistoryOptions {
@@ -24,6 +26,7 @@ export interface ActivityHistoryOptions {
    * deliberately never persisted, so the store cannot answer for it. See
    * `exitTx`. */
   exits?: ExitRecord[]
+  taxi?: TaxiActivity[]
   /** Snapshot taken alongside the activity fetch. Never read in here: this
    * runs in a `useMemo`, so a `localStorage` read would be an undeclared dep. */
   metadata: Record<string, TransactionActivityMetadata>
@@ -270,13 +273,60 @@ const exitTx = (exit: ExitRecord): Tx => ({
   type: 'exit',
 })
 
+const isNetGain = (tx: ArkTransaction): boolean => {
+  const assets = tx.assets ?? []
+  return (
+    tx.type === 'SENT' &&
+    tx.amount <= 0 &&
+    assets.every((asset) => asset.amount >= 0n) &&
+    (tx.amount < 0 || assets.some((asset) => asset.amount > 0n))
+  )
+}
+
+const taxiOnlyTx = (r: TaxiActivity): Tx => ({
+  amount: r.assetId ? 0 : Number(r.units),
+  ...(r.assetId
+    ? { assets: [{ assetId: r.assetId, amount: (r.role === 'sender' ? -1n : 1n) * BigInt(r.units) }] }
+    : {}),
+  boardingTxid: '',
+  createdAt: r.createdAt,
+  destination: r.destination,
+  explorable: undefined,
+  historyKey: `taxi:${r.role}:${new URL(r.taxiUrl).host}:${r.transferId}`,
+  networkFee: 0,
+  preconfirmed: false,
+  redeemTxid: '',
+  roundTxid: '',
+  settled: true,
+  taxi: r,
+  type: r.role === 'sender' ? 'sent' : 'received',
+})
+
+const graftTaxi = (rows: Tx[], records: TaxiActivity[]): Tx[] => {
+  if (!records.length) return rows
+  try {
+    return mergeTaxiActivity(rows, records, {
+      transactions: (row) => ({
+        txids: [row.redeemTxid, row.roundTxid, row.boardingTxid],
+        releaseCandidate: row.type === 'exit' ? undefined : row.redeemTxid,
+      }),
+      attach: (row, taxi) => ({ ...row, taxi, destination: row.destination ?? taxi.destination }),
+      standalone: taxiOnlyTx,
+    })
+  } catch (error) {
+    consoleError(error, 'history shows no Taxi records: one cannot be read')
+    return rows
+  }
+}
+
 /** `Activity[]` -> the `Tx[]` the UI already reads. Pure and synchronous.
  *
  * Only groups we know how to collapse become a single row; everything else
  * emits one row per member, so a built-in grouping deposits or exits cannot
  * change the row count. */
 export const activitiesToTxs = (activities: Activity[], options: ActivityHistoryOptions): Tx[] => {
-  const { swaps, metadata, network, assetDisplay, lnSends = [], exits = [] } = options
+  const { swaps, metadata, network, assetDisplay, lnSends = [], exits = [], taxi = [] } = options
+  const claimTxids = new Set(taxi.filter((r) => r.role === 'receiver').flatMap(taxiPaymentTxids))
   const rows: Tx[] = []
   const groupsOf = new Map<string, number>()
   for (const tx of activities.flatMap((activity) => activity.txs)) {
@@ -354,6 +404,8 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
       rows.push({
         ...arkTransactionToTx(tx, metadata[txid]),
         ...(lnurl ? { lnurl } : {}),
+        // A send that returned more than it spent, such as a Taxi release no record explains, took money in.
+        ...((claimTxids.has(txid) || tx.amount < 0) && isNetGain(tx) ? { type: 'received' } : {}),
         historyKey: n === 0 ? base : `${base}:${n}`,
       })
     }
@@ -366,9 +418,15 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
   for (const send of lnSends) {
     if (!grouped.has(send.rfqId)) rows.push(ungroupedLnSendTx(send, metadata))
   }
+  const groupedOffers = new Set(activities.flatMap((activity) => swapIdOf(activity) ?? []))
+  for (const swap of swaps) {
+    if (swap.quote?.payee && swap.fundingTxid && !groupedOffers.has(swap.id)) {
+      rows.push({ ...buildAssetSwapActivityTx(swap, [], { network, assetDisplay }), historyKey: `swap:${swap.id}` })
+    }
+  }
   // Exits last, for the same reason: history reports none of them either.
   for (const exit of exits) rows.push(exitTx(exit))
-  return sortLocalTxs(rows)
+  return sortLocalTxs(graftTaxi(rows, taxi))
 }
 
 interface ActivityHistorySource {

@@ -16,10 +16,12 @@ import {
   type ArkTransaction,
 } from '@arkade-os/sdk'
 import { activitiesToTxs, getActivities, mergeCashActivities } from '../../lib/activityHistory'
+import { isBurn } from '../../lib/format'
 import { ASSET_SWAP_ACTIVITY_KIND, swapRecordResolver, type LnSendView } from '../../lib/swapRecords'
 import type { SwapRecord } from '@arkade-os/swap'
 import { readAllTransactionActivityMetadata, saveTransactionActivityMetadata } from '../../lib/storage'
 import type { ExitRecord } from '../../lib/exitHistory'
+import type { TaxiActivity } from '../../lib/taxiActivity'
 import type { WalletAssetSwap } from '../../lib/swapRepository'
 import { lnurlActivityResolver, sentActivityResolver, type SentPayment } from '@arkade-os/lnurl-client/arkade'
 import type { StoredPayment } from '@arkade-os/lnurl-client'
@@ -885,4 +887,145 @@ describe('lnurl resolvers, driven end to end from the installed package', () => 
     expect(row.lnurl).toEqual({ address: 'bob@pay.example', rail: 'lnurl-arkade' })
     expect(lnurlLabel(row, t)).toBe('Sent to bob@pay.example')
   })
+})
+
+describe('verified Taxi history', () => {
+  const delivery = {
+    network: 'regtest',
+    taxiUrl: 'http://localhost:3001',
+    transferId: 'delivery',
+    role: 'receiver',
+    state: 'recycled',
+    mode: 'recycle',
+    units: '1000',
+    assetId: 'fa'.repeat(34),
+    claimTxid: 'claim',
+    createdAt: 1700000000,
+    updatedAt: 1700000001,
+  } satisfies TaxiActivity
+
+  const send = (over: Partial<TaxiActivity> = {}) =>
+    ({
+      ...delivery,
+      transferId: 'payment',
+      role: 'sender',
+      state: 'locked',
+      claimTxid: undefined,
+      lockupTxid: 'lockup',
+      ...over,
+    }) satisfies TaxiActivity
+
+  it('shows verified own claim gains as received and preserves unrelated sends', () => {
+    const gain = arkTx('claim', {
+      type: TxType.TxSent,
+      amount: 0,
+      assets: [{ assetId: delivery.assetId, amount: 1000n }],
+    })
+    const unrelated = arkTx('other', {
+      type: TxType.TxSent,
+      amount: 0,
+      assets: [{ assetId: 'ab'.repeat(34), amount: 5n }],
+    })
+    const rows = activitiesToTxs([activity('claim', [gain]), activity('other', [unrelated])], {
+      ...empty,
+      taxi: [delivery],
+    })
+    expect(rows.find((row) => row.redeemTxid === 'claim')).toMatchObject({ type: 'received', taxi: delivery })
+    expect(rows.find((row) => row.redeemTxid === 'other')).toMatchObject({ type: 'sent' })
+    expect(rows).toHaveLength(2)
+  })
+
+  it('shows a free Taxi send as a send, not a burn', () => {
+    const payment = send()
+    const lockup = arkTx('lockup', {
+      type: TxType.TxSent,
+      amount: 0,
+      assets: [{ assetId: payment.assetId, amount: -1000n }],
+    })
+    const [row] = activitiesToTxs([activity('lockup', [lockup])], { ...empty, taxi: [payment] })
+    expect(row).toMatchObject({ type: 'sent', taxi: payment })
+    expect(isBurn(row)).toBe(false)
+    const [unseen] = activitiesToTxs([], { ...empty, taxi: [payment] })
+    expect(unseen).toMatchObject({ type: 'sent', taxi: payment })
+    expect(isBurn(unseen)).toBe(false)
+    const [btc] = activitiesToTxs([], { ...empty, taxi: [send({ assetId: undefined, units: '100' })] })
+    expect(btc).toMatchObject({ type: 'sent', amount: 100 })
+  })
+
+  it('folds a held send’s release into the send and drops only that transaction’s rows', () => {
+    const release = 'ee'.repeat(32)
+    const payment = send({ state: 'recovered', releaseTxid: release })
+    const lockup = arkTx('lockup', {
+      type: TxType.TxSent,
+      amount: 0,
+      assets: [{ assetId: payment.assetId, amount: -1000n }],
+    })
+    const payout = arkTx(release, {
+      type: TxType.TxSent,
+      amount: 0,
+      assets: [{ assetId: payment.assetId, amount: 1000n }],
+    })
+    const rows = activitiesToTxs([activity('lockup', [lockup]), activity(release, [payout])], {
+      ...empty,
+      taxi: [payment],
+    })
+    expect(rows).toEqual([expect.objectContaining({ type: 'sent', redeemTxid: 'lockup', taxi: payment })])
+    expect(isBurn(rows[0])).toBe(false)
+    expect(activitiesToTxs([activity(release, [payout])], { ...empty, taxi: [payment] })).toEqual([
+      expect.objectContaining({ type: 'sent', taxi: payment, redeemTxid: '' }),
+    ])
+    const batch = { ...arkTx('', { amount: 5000 }), key: { arkTxid: '', boardingTxid: '', commitmentTxid: release } }
+    expect(activitiesToTxs([activity('batch', [batch])], { ...empty, taxi: [payment] })).toContainEqual(
+      expect.objectContaining({ roundTxid: release, amount: 5000 }),
+    )
+    const payoutExit = { txid: release, vout: 1, value: 1_200, exitedAt: 1_700_090_000 }
+    expect(activitiesToTxs([], { ...empty, taxi: [payment], exits: [payoutExit] })).toContainEqual(
+      expect.objectContaining({ type: 'exit', redeemTxid: release, amount: 1_200 }),
+    )
+  })
+
+  it('shows a payout no record explains as received, never as a send', () => {
+    const release = 'ee'.repeat(32)
+    const payout = arkTx(release, { type: TxType.TxSent, amount: -100 })
+    expect(activitiesToTxs([activity(release, [payout])], empty)).toEqual([
+      expect.objectContaining({ type: 'received', amount: 100, redeemTxid: release }),
+    ])
+    const sale = arkTx('sale', { type: TxType.TxSent, amount: -1670, assets: [{ assetId: 'aa', amount: -50n }] })
+    expect(activitiesToTxs([activity('sale', [sale])], empty)).toEqual([expect.objectContaining({ type: 'sent' })])
+  })
+
+  it('retains a pending delivery whose transaction has not reached history', () => {
+    const pending = { ...delivery, state: 'locked' as const, claimTxid: undefined }
+    expect(activitiesToTxs([], { ...empty, taxi: [pending] })).toEqual([
+      expect.objectContaining({ type: 'received', taxi: pending, historyKey: 'taxi:receiver:localhost:3001:delivery' }),
+    ])
+  })
+})
+
+it('keeps an externally delivered native offer in history without claiming receiver settlement', () => {
+  const payment = swap({
+    status: 'fulfilled',
+    quote: { payee: 'human-payee' },
+    assetPayment: {
+      receiveAddress: 'taxi-covenant',
+      validUntil: 1700000010,
+      carrier: {
+        mode: 'recycle_receiver',
+        physicalSats: '331',
+        loanSats: '331',
+        receiptSats: '0',
+        serviceFareSats: '0',
+        pricedSats: '0',
+        expiresAt: 1700000040,
+        quoteId: 'quote',
+        taxiUrl: 'https://taxi.example',
+        taxiKey: 'ab'.repeat(32),
+      },
+    },
+  })
+  const rows = activitiesToTxs([], { ...empty, swaps: [payment] })
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toMatchObject({ type: 'swap', destination: 'human-payee', assetPayment: payment.assetPayment })
+  expect(rows[0]).not.toHaveProperty('taxi')
+  expect(rows[0]).not.toHaveProperty('carrier')
 })

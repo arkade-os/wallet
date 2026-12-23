@@ -1,0 +1,112 @@
+import { act, renderHook } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { translate } from '../../lib/i18n'
+import {
+  recordTaxiActivity,
+  taxiActivityTxids,
+  taxiActivityView,
+  useTaxiActivity,
+  type TaxiActivity,
+} from '../../lib/taxiActivity'
+import { Language } from '../../lib/types'
+
+const record = (over: Partial<TaxiActivity>): TaxiActivity => ({
+  role: 'sender',
+  network: 'regtest',
+  taxiUrl: 'http://localhost:3001',
+  transferId: 'tr_01',
+  mode: 'recycle',
+  units: '5000',
+  state: 'recovered',
+  createdAt: 1_700_000_000,
+  updatedAt: 1_700_000_000,
+  ...over,
+})
+
+const read = (r: TaxiActivity) => {
+  const v = taxiActivityView(r)
+  return {
+    label: translate(Language.English, v.label),
+    tone: v.tone,
+    explanation: translate(Language.English, v.explanation),
+  }
+}
+
+describe('taxiActivityView', () => {
+  it.each([
+    ['recovered', 'sender', undefined, 'Held by Taxi', 'pending', "The Taxi holds it for you until it's collected."],
+    ['recovered', 'receiver', 'receiver', 'Held by Taxi', 'pending', "The Taxi holds it for you until it's collected."],
+    ['recovered', 'receiver', undefined, 'Not claimed', 'void', 'The Taxi is holding it for the sender.'],
+    ['recovering', 'sender', undefined, 'Not claimed', 'pending', 'The Taxi is taking it back to hold for you.'],
+    ['recovering', 'receiver', 'receiver', 'Not claimed', 'pending', 'The Taxi is taking it back to hold for you.'],
+    [
+      'recovering',
+      'receiver',
+      undefined,
+      'Not claimed',
+      'pending',
+      'The Taxi is taking it back to hold for the sender.',
+    ],
+  ] as const)(
+    'reads a %s %s record returning to %s as held, never as returned',
+    (state, role, returnsTo, label, tone, held) => {
+      expect(read(record({ state, role, returnsTo }))).toEqual({
+        label,
+        tone,
+        explanation: `It wasn't claimed in time. ${held}`,
+      })
+    },
+  )
+
+  it.each([
+    ['sender', undefined, 'Returned', 'void'],
+    ['receiver', 'receiver', 'Completed', 'done'],
+  ] as const)(
+    'reads a held %s record returning to %s as paid out once its release lands',
+    (role, returnsTo, label, tone) => {
+      expect(read(record({ role, returnsTo, releaseTxid: 'ee'.repeat(32) }))).toEqual({
+        label,
+        tone,
+        explanation: 'The Taxi returned this payment to you.',
+      })
+    },
+  )
+
+  it('requires a canonical release txid and lists it with the record txids', () => {
+    expect(read(record({ releaseTxid: 'not-a-txid' })).label).toBe('Held by Taxi')
+    expect(taxiActivityTxids(record({ releaseTxid: 'ee'.repeat(32) }))).toContain('ee'.repeat(32))
+  })
+
+  it('reads a record in a state it does not know as unknown', () => {
+    expect(read(record({ state: 'renamed-later' }))).toEqual({
+      label: 'Unknown',
+      tone: 'void',
+      explanation: 'The Taxi reports a status this wallet does not recognize.',
+    })
+  })
+
+  it('still reads a refunded send as returned', () => {
+    expect(read(record({ state: 'refunded' }))).toEqual({
+      label: 'Returned',
+      tone: 'void',
+      explanation: 'The Taxi returned this payment to you.',
+    })
+  })
+})
+
+it('updates a pending payment on local writes, remote settlement and storage clear', () => {
+  localStorage.clear()
+  const { result } = renderHook(() => useTaxiActivity('regtest'))
+  act(() => recordTaxiActivity(record({ state: 'quoted' })))
+  expect(result.current[0]?.state).toBe('quoted')
+  localStorage.setItem('taxiActivity', JSON.stringify([record({ state: 'recycled' })]))
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'taxiActivity' }))
+  })
+  expect(result.current[0]?.state).toBe('recycled')
+  localStorage.clear()
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage'))
+  })
+  expect(result.current).toEqual([])
+})

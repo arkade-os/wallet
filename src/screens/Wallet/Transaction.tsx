@@ -26,6 +26,7 @@ import { LimitsContext } from '../../providers/limits'
 import { getInputsToSettle } from '../../lib/operator'
 import SwapTransactionSummary from '../../components/SwapTransactionSummary'
 import {
+  carrierDetails,
   formatSwapAssetAmount,
   swapAmountBeforeFee,
   swapFeeAmount,
@@ -39,9 +40,25 @@ import { useTransactionAmountDisplay } from '../../hooks/useTransactionAmountDis
 import { useCorridorSendReceipt } from '../../hooks/useCorridorSendReceipt'
 import { lnurlSends, subscribeLnurlSends } from '../../lib/lnurlSends'
 import TransactionAmountSummary from '../../components/TransactionAmountSummary'
-import { useTranslation } from '../../providers/language'
-import { contactForAddress, readContacts, savableActivityAddress, saveContact } from '../../lib/contacts'
+import { ClientErrorCode, TaxiError } from '@arkade-taxi/client'
+import { isFreeHeld } from '@arkade-taxi/client/wallet'
+import { ReceiverClaimsContext } from '../../providers/receiverClaims'
+import { claimKey } from '../../lib/receiverClaims'
+import { PendingDirectTaxi, ReturnedDirectTaxi, checkTaxiPayment, getPendingDirectTaxi } from '../../lib/directTaxiSend'
+import {
+  heldFareText,
+  isTaxiOnlyTx,
+  taxiActivityKey,
+  taxiActivityTxids,
+  taxiActivityView,
+  taxiCarrierRows,
+  type TaxiTone,
+} from '../../lib/taxiActivity'
+import { pluralSats } from '../../lib/carrierActivity'
 import { consoleError } from '../../lib/logs'
+import { useTranslation } from '../../providers/language'
+import { truncatedAssetId } from '../../lib/assets'
+import { contactForAddress, readContacts, savableActivityAddress, saveContact } from '../../lib/contacts'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -54,15 +71,68 @@ import {
 } from '../../components/ui/alert-dialog'
 import { BackupContext } from '@/providers/backup'
 
+const TAXI_INFO_COLOR: Record<TaxiTone, string> = {
+  pending: 'orange',
+  failed: 'red',
+  done: 'green',
+  void: 'neutral-500',
+}
+const TAXI_MODE_KEY = {
+  recycle: 'transaction.taxiModeRecycle',
+  purchase: 'transaction.taxiModePurchase',
+  sponsored: 'transaction.taxiModeSponsored',
+} as const
+
 export default function Transaction() {
   const { backupContacts } = useContext(BackupContext)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { txInfo } = useContext(FlowContext)
   const { cancelSwap, recoverSwap, swaps } = useContext(SwapsContext)
   const { operatorInfo, calcBestMarketHour } = useContext(OperatorContext)
-  const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, vtxos, vtxoManager, wallet, svcWallet } =
-    useContext(WalletContext)
+  const {
+    assetMetadataCache,
+    isVerifiedAsset,
+    reloadWallet,
+    txs,
+    settlePreconfirmed,
+    vtxos,
+    vtxoManager,
+    wallet,
+    svcWallet,
+  } = useContext(WalletContext)
+  const { claimable, openClaim, held, collect } = useContext(ReceiverClaimsContext)
   const { language, t } = useTranslation()
+
+  // By record key, not historyKey: the record survives its Taxi-only row giving way to the SDK row.
+  const taxiKey = txInfo?.taxi && taxiActivityKey(txInfo.taxi)
+  const taxi = txs.find((row) => row.taxi && taxiActivityKey(row.taxi) === taxiKey)?.taxi ?? txInfo?.taxi
+  const [pendingTransfer, setPendingTransfer] = useState<string>()
+  const [checkingTaxi, setCheckingTaxi] = useState(false)
+  const taxiView =
+    taxi &&
+    taxiActivityView(taxi, {
+      claimable: claimable.has(claimKey(taxi.taxiUrl, taxi.transferId)),
+      pending: pendingTransfer === taxi.transferId,
+    })
+  const taxiSender = taxi?.role === 'sender'
+  const heldKey = taxi && claimKey(taxi.taxiUrl, taxi.transferId)
+  const heldView = heldKey ? held.get(heldKey) : undefined
+  const heldOpen =
+    heldView?.entry.owner === taxi?.role && heldView?.entry.state === 'held' && heldView.entry.collectable
+  const canCollect = Boolean(heldOpen && heldView?.coin && !isFreeHeld(heldView.entry))
+
+  useEffect(() => {
+    if (!taxiSender || !svcWallet || checkingTaxi) return
+    let active = true
+    getPendingDirectTaxi(svcWallet, operatorInfo.network, operatorInfo.url)
+      .then((payment) => {
+        if (active) setPendingTransfer(payment?.record.transferId)
+      })
+      .catch((err) => consoleError(err, 'could not read the pending Taxi payment'))
+    return () => {
+      active = false
+    }
+  }, [taxiSender, svcWallet, operatorInfo.network, operatorInfo.url, checkingTaxi])
 
   const liveSwap = txInfo?.assetSwap?.fundingTxid
     ? swaps.find((swap) => swap.fundingTxid === txInfo.assetSwap?.fundingTxid)
@@ -254,6 +324,29 @@ export default function Transaction() {
           ? t('transaction.settled')
           : t('transaction.preconfirmed')
 
+  const taxiCheckError = (err: unknown): string => {
+    if (err instanceof ReturnedDirectTaxi) return ''
+    const cause = err instanceof PendingDirectTaxi ? err.cause : err
+    return cause instanceof TaxiError && (cause.code === ClientErrorCode.Network || cause.code === ClientErrorCode.Http)
+      ? t('transaction.taxiUnreachable')
+      : extractError(cause)
+  }
+
+  const handleTaxiCheck = async () => {
+    if (!taxi || checkingTaxi) return
+    hapticTap()
+    setError('')
+    setCheckingTaxi(true)
+    try {
+      await checkTaxiPayment(taxi, svcWallet, operatorInfo.url)
+    } catch (err) {
+      setError(taxiCheckError(err))
+    } finally {
+      setCheckingTaxi(false)
+    }
+    reloadWallet().catch(consoleError)
+  }
+
   const fees = tx.networkFee ?? (tx.type === 'sent' ? defaultFee : 0)
   // On asset transfers tx.amount is only the data carrier, not the asset value.
   // The asset-aware rows below replace the legacy Amount/Total rows.
@@ -314,12 +407,37 @@ export default function Transaction() {
   ].filter((entry): entry is { assetId: string; label: string } => Boolean(entry))
   const swapReceived = swapTx ? formatSwapAssetAmount(tx, 'to') : undefined
 
+  const taxiOnly = isTaxiOnlyTx(tx)
+  const taxiUnsettled = taxiOnly && taxiView?.tone !== 'done'
+  const taxiAssetMetadata = taxi?.assetId ? assetMetadataCache.get(taxi.assetId)?.metadata : undefined
+  const taxiAsset = taxi?.assetId
+    ? {
+        decimals: taxiAssetMetadata?.decimals,
+        ticker: isVerifiedAsset(taxi.assetId)
+          ? (taxiAssetMetadata?.ticker ?? truncatedAssetId(taxi.assetId))
+          : truncatedAssetId(taxi.assetId),
+      }
+    : undefined
+  const carrier = taxi ? taxiCarrierRows(taxi, language, taxiAsset) : carrierDetails(tx.assetPayment, language)
+  const taxiDetails = taxi
+    ? {
+        url: taxi.taxiUrl.replace(/^https?:\/\//, ''),
+        transferId: taxi.transferId,
+        mode: taxi.mode && t(TAXI_MODE_KEY[taxi.mode]),
+        updated: prettyDate(taxi.updatedAt, language),
+      }
+    : undefined
+  const relatedTxids = taxi ? taxiActivityTxids(taxi) : []
   const details: DetailsProps = swapTx
     ? {
         assetIds: swapAssetIds,
         assetTotals: swapReceived ? [{ ...swapReceived, label: t('transaction.totalReceived') }] : undefined,
+        carrier,
+        taxi: taxiDetails,
+        relatedTxids,
         date,
         fees: 0,
+        destination: tx.destination,
         fundedTxid: tx.assetSwap?.fundingTxid,
         priceRate: swapPriceRateLabel(tx),
         spendLabel: tx.assetSwap?.status === 'cancelled' ? t('transaction.cancelled') : t('transaction.completed'),
@@ -335,7 +453,10 @@ export default function Transaction() {
     : {
         amountDisplay,
         assetIds,
-        assetTotals,
+        assetTotals: taxiUnsettled ? undefined : assetTotals,
+        carrier,
+        taxi: taxiDetails,
+        relatedTxids,
         date,
         destination: tx.type === 'sent' && !boardingTx && !issuanceTx && !burnTx ? tx.destination : undefined,
         contactBadge,
@@ -361,9 +482,9 @@ export default function Transaction() {
         isOffchainTx: !tx.boardingTxid && !exitTx && (Boolean(tx.redeemTxid) || Boolean(tx.roundTxid)),
         // Details' fallback row only (amountDisplay owns the rendered rows):
         // gross, matching the hook's convention
-        satoshis: assetTransfer ? undefined : tx.amount,
-        status,
-        total: assetTransfer ? undefined : tx.amount,
+        satoshis: assetTransfer || taxiUnsettled ? undefined : tx.amount,
+        status: taxiOnly ? undefined : status,
+        total: assetTransfer || taxiUnsettled ? undefined : tx.amount,
         // An ordinary payment PLUS swap facts, so it spreads here rather than
         // getting a third branch that would restate ten rows to add six.
         ...corridorReceipt,
@@ -413,6 +534,24 @@ export default function Transaction() {
             {settleSuccess ? (
               <Info color='green' icon={<CheckMarkIcon small />} title={t('transaction.success')}>
                 <TextSecondary>{t('transaction.settledSuccessfully')}</TextSecondary>
+              </Info>
+            ) : null}
+            {taxiView ? (
+              <Info color={TAXI_INFO_COLOR[taxiView.tone]} icon={<VtxosIcon />} title={t(taxiView.label)}>
+                <Text wrap>{t(taxiView.explanation)}</Text>
+                {taxi?.failureDetail ? <Text wrap>{taxi.failureDetail}</Text> : null}
+                {taxi?.failureCode ? (
+                  <TextSecondary>{t('transaction.taxiFailureCode', { code: taxi.failureCode })}</TextSecondary>
+                ) : null}
+                {heldOpen && heldView?.coin === false ? (
+                  <TextSecondary>
+                    {t('transaction.taxiCollectNeedsCoin', { amount: pluralSats(heldView.entry.neededSats, language) })}
+                  </TextSecondary>
+                ) : canCollect && heldView ? (
+                  <TextSecondary>
+                    {t('transaction.taxiCollectFare', { fare: heldFareText(heldView.entry, language, taxiAsset) })}
+                  </TextSecondary>
+                ) : null}
               </Info>
             ) : null}
             {swapTx && tx.assetSwap ? (
@@ -470,7 +609,30 @@ export default function Transaction() {
   const showSettleActions = showCompleteBoarding || showSettleButtons
 
   const Buttons = () =>
-    showCancelSwap ? (
+    canCollect && heldKey && heldView ? (
+      <ButtonsOnBottom>
+        <Button
+          label={heldView.busy ? t('transaction.taxiCollecting') : t('transaction.taxiCollect')}
+          disabled={heldView.busy}
+          onClick={() => collect(heldKey, heldView.entry)}
+        />
+      </ButtonsOnBottom>
+    ) : taxiView?.action === 'claim' ? (
+      <ButtonsOnBottom>
+        <Button
+          label={t('transaction.taxiClaim')}
+          onClick={() => taxi && openClaim(claimKey(taxi.taxiUrl, taxi.transferId))}
+        />
+      </ButtonsOnBottom>
+    ) : taxiView?.action === 'check' ? (
+      <ButtonsOnBottom>
+        <Button
+          label={checkingTaxi ? t('transaction.taxiChecking') : t('transaction.taxiCheckAgain')}
+          disabled={checkingTaxi}
+          onClick={handleTaxiCheck}
+        />
+      </ButtonsOnBottom>
+    ) : showCancelSwap ? (
       <>
         <ButtonsOnBottom>
           <Button
