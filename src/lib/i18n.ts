@@ -837,6 +837,7 @@ export const translations = {
       again: 'Lift the card, then hold it again.',
       blocked:
         'This card is blocked after too many wrong PINs. Unblock it with your PIN recovery code in the app of the card maker. This wallet cannot do that.',
+      cannotSignAll: 'This device cannot sign everything that Arkade needs. Nothing was saved.',
       empty: 'This card is empty. Set it up as a new card first.',
       holdAndroid: 'Hold the card against the back of your phone.',
       holdIphone: 'Hold the card at the top of your iPhone.',
@@ -849,6 +850,7 @@ export const translations = {
         'NFC is switched off on this card. Use a card reader, or switch NFC on in the app of the card maker.',
       notEmpty: 'This card already holds keys. Connect it as an existing card, or use an empty one.',
       oldApplet: 'The software on this card is too old. A card with a newer version is needed.',
+      otherKey: 'This device holds a different key than expected. Nothing was saved.',
       otherNetwork: 'Your hardware wallet does not work on this network yet.',
       progress: 'Signing {count} of {total}. Keep the card in place.',
       readerOff: 'No card reader is ready. Connect your card reader and try again. On Linux, install pcscd first.',
@@ -2019,6 +2021,7 @@ export const translations = {
       again: 'Aparta la tarjeta y vuelve a acercarla.',
       blocked:
         'Esta tarjeta está bloqueada por demasiados PIN incorrectos. Desbloquéala con tu código de recuperación del PIN en la app del fabricante de la tarjeta. Esta wallet no puede hacerlo.',
+      cannotSignAll: 'Este dispositivo no puede firmar todo lo que Arkade necesita. No se guardó nada.',
       empty: 'Esta tarjeta está vacía. Configúrala primero como tarjeta nueva.',
       holdAndroid: 'Mantén la tarjeta contra la parte trasera del teléfono.',
       holdIphone: 'Mantén la tarjeta en la parte superior del iPhone.',
@@ -2031,6 +2034,7 @@ export const translations = {
         'El NFC está desactivado en esta tarjeta. Usa un lector de tarjetas o activa el NFC en la app del fabricante de la tarjeta.',
       notEmpty: 'Esta tarjeta ya contiene claves. Conéctala como tarjeta existente o usa una vacía.',
       oldApplet: 'El software de esta tarjeta es demasiado antiguo. Se necesita una tarjeta con una versión más nueva.',
+      otherKey: 'Este dispositivo tiene una clave distinta de la esperada. No se guardó nada.',
       otherNetwork: 'Tu wallet de hardware todavía no funciona en esta red.',
       progress: 'Firmando {count} de {total}. No muevas la tarjeta.',
       readerOff:
@@ -3205,6 +3209,7 @@ export const translations = {
       again: 'Afaste o cartão e encoste-o de novo.',
       blocked:
         'Este cartão está bloqueado por excesso de PINs errados. Desbloqueie-o com o seu código de recuperação do PIN no app do fabricante do cartão. Esta carteira não consegue fazer isso.',
+      cannotSignAll: 'Este dispositivo não pode assinar tudo o que o Arkade exige. Nada foi salvo.',
       empty: 'Este cartão está vazio. Configure-o primeiro como um cartão novo.',
       holdAndroid: 'Encoste o cartão na parte de trás do celular.',
       holdIphone: 'Encoste o cartão na parte de cima do iPhone.',
@@ -3217,6 +3222,7 @@ export const translations = {
         'O NFC está desligado neste cartão. Use um leitor de cartões ou ligue o NFC no app do fabricante do cartão.',
       notEmpty: 'Este cartão já tem chaves. Conecte-o como um cartão existente ou use um vazio.',
       oldApplet: 'O software deste cartão é antigo demais. É preciso um cartão com uma versão mais nova.',
+      otherKey: 'Este dispositivo tem uma chave diferente da esperada. Nada foi salvo.',
       otherNetwork: 'Sua carteira de hardware ainda não funciona nesta rede.',
       progress: 'Assinando {count} de {total}. Não mova o cartão.',
       readerOff:
