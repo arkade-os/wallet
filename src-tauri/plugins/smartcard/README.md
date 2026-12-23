@@ -121,12 +121,13 @@ One more test goes through the real `pcscd` with virtual readers. It is ignored 
 ```bash
 sudo apt-get install pcscd vsmartcard-vpcd
 sudo systemctl stop pcscd.socket pcscd.service
-sudo pcscd --foreground --disable-polkit &
+sudo pcscd --foreground $(pcscd --help | grep -o -- --disable-polkit) &
 until grep -q :8C7B /proc/net/tcp; do sleep 1; done
 cargo test -p tauri-plugin-smartcard -- --ignored a_card_works_through_the_real_service
 ```
 
-Without `--disable-polkit` the service answers only to users who sit at the computer. The virtual
+Newer versions of the service answer only to users who sit at the computer, unless they get
+`--disable-polkit`. The version of Ubuntu 22.04 knows neither the rule nor the option. The virtual
 readers listen on the ports 35963 and 35964 and take a card from anybody, so stop this service when
 the test is done.
 
