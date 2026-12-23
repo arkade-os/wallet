@@ -304,10 +304,13 @@ it('openPayments returns the payments whose end nobody knows', () => {
 describe('earlierPayment', () => {
   const minutesAgo = (minutes: number, over: Partial<AppPayment> = {}) =>
     payment({ state: 'sent', createdAt: NOW - minutes * 60_000, ...over })
-  const find = (...payments: AppPayment[]) => earlierPayment(payments, order.app, ADDRESS, order.amount, NOW)
+  const find = (...payments: AppPayment[]) => earlierPayment(payments, { ...order, id: 'order-2' }, NOW)
 
   it.each<[string, Partial<AppPayment>, number]>([
     ['the same payment', {}, 9],
+    ['the same payment to an app that is connected again', { app: 'app-2' }, 9],
+    ['the same order of an app that is connected again', { app: 'app-2', id: 'order-2' }, 600],
+    ['the same open payment of any age and app', { app: 'app-2', state: 'unknown' }, 600],
     ['any open payment of this app', { amount: 5, address: 'tark1other', state: 'unknown' }, 600],
     ['a payment that is being sent', { amount: 5, state: 'sending' }, 1],
   ])('warns about %s', (_what, over, minutes) => {
@@ -318,7 +321,7 @@ describe('earlierPayment', () => {
     ['an old payment', {}, 10],
     ['another amount', { amount: 999 }, 1],
     ['another address', { address: 'tark1other' }, 1],
-    ['another app', { app: 'app-2', state: 'unknown' }, 1],
+    ['another open payment of another app', { app: 'app-2', amount: 5, state: 'unknown' }, 1],
     ['a payment that was not sent', { state: 'not-sent' }, 1],
   ])('is silent about %s', (_what, over, minutes) => {
     expect(find(minutesAgo(minutes, over))).toBeUndefined()
@@ -328,6 +331,12 @@ describe('earlierPayment', () => {
     const newest = minutesAgo(2, { id: 'newest' })
 
     expect(find(minutesAgo(8), newest, minutesAgo(1, { amount: 5, state: 'unknown' }))).toBe(newest)
+  })
+
+  it('prefers an old one that is the same to a newer open payment', () => {
+    const same = minutesAgo(20, { state: 'unknown' })
+
+    expect(find(same, minutesAgo(15, { amount: 5, state: 'unknown' }))).toBe(same)
   })
 })
 

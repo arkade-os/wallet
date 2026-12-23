@@ -195,17 +195,19 @@ export const openPayments = (store: ConnectStore): AppPayment[] => {
   return store.read().payments.filter(isOpen)
 }
 
-/** The payment that the user must hear about before approving another one. */
+/** The payment that the user must hear about before approving another one. The same order can come from another `app`,
+ * because a shop has a new key after it was connected again. */
 export const earlierPayment = (
   payments: AppPayment[],
-  app: string,
-  address: string,
-  amount: number,
+  { id, app, address, amount }: Pick<AppPayment, 'id' | 'app' | 'address' | 'amount'>,
   now: number,
 ): AppPayment | undefined => {
-  const possible = payments.filter((it) => it.app === app && it.state !== 'not-sent')
-  const recent = possible.filter((it) => now - it.createdAt < REPEAT_MS)
-  return recent.filter((it) => it.address === address && it.amount === amount).pop() ?? possible.filter(isOpen).pop()
+  const possible = payments.filter((it) => it.state !== 'not-sent')
+  const same = possible.filter((it) => it.address === address && it.amount === amount)
+  return (
+    same.filter((it) => it.id === id || isOpen(it) || now - it.createdAt < REPEAT_MS).pop() ??
+    possible.filter((it) => it.app === app && isOpen(it)).pop()
+  )
 }
 
 /** One id of an app is one payment. The app may ask again, but not for something else. */
