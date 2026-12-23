@@ -130,7 +130,8 @@ export default function SignerPrompt({ link, pinText }: SignerPromptProps) {
                 onEnter={submitPin}
               />
               <div role='alert' className='text-sm'>
-                {shown.wrong ? <p className='text-danger'>{t('signer.wrongPin')}</p> : null}
+                {/* A card that has a PIN refuses the new one first, and nobody typed that here. */}
+                {shown.wrong && answered ? <p className='text-danger'>{t('signer.wrongPin')}</p> : null}
                 {shown.triesLeft === 1 ? <p className='font-medium text-danger'>{t('signer.lastTry')}</p> : null}
                 {shown.triesLeft && shown.triesLeft > 1 ? (
                   <p>{t('signer.triesLeft', { count: shown.triesLeft })}</p>

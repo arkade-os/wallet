@@ -47,7 +47,7 @@ export default function InputPassword({
 
   return (
     <InputContainer error={error} label={label} right={right}>
-      <label className='label'>
+      <label className='label min-w-0'>
         <input
           ref={input}
           name={label}
