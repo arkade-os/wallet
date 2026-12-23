@@ -18,7 +18,10 @@ export class InterruptedSendError extends Error {
   }
 }
 
-/** The SDK looks for an interrupted payment only when it starts. This also finds one that was interrupted since then. */
+/**
+ * The SDK looks for an interrupted payment only when it starts. This also finds one that was interrupted since then, and
+ * makes the SDK refuse every other payment until it is finished.
+ */
 export const assertNoInterruptedSend = async (wallet: Wallet): Promise<void> => {
   if (await wallet.deferPendingTxRecovery()) throw new InterruptedSendError()
 }
@@ -113,17 +116,18 @@ export function guardSwapAccept(
   const explain = async (quote: Quote, error: unknown): Promise<unknown> => {
     const record = await repository.getSwapRecord(quote.id)
     if (record?.fundingSend !== 'claimed' || record.fundingNotSubmitted) return error
-    if (record.fundingTxid || !signerErrorOf(error)) return new PaymentUnknownError(error)
     await beforeAccept()
+    if (record.fundingTxid || !signerErrorOf(error)) return new PaymentUnknownError(error)
     await repository.saveSwapRecord({ ...record, fundingSend: 'unsent' })
-    setTimeout(() => void inTurn(quote, () => close(quote)), (quote.expiresAt + 1) * 1000 - Date.now())
+    const life = (quote.expiresAt + 1) * 1000 - Date.now()
+    setTimeout(() => inTurn(quote, () => close(quote)).catch(() => undefined), life)
     return error
   }
 
   /** The SDK closes a lapsed record. The deadline in the past makes it do so on a clock that was set back, too. */
   const close = async (quote: Quote) => {
     const record = await repository.getSwapRecord(quote.id)
-    if (record?.fundingSend === 'unsent') await accept(quote, { validUntil: 1 }).catch(() => undefined)
+    if (record?.fundingSend === 'unsent') await accept(quote, { validUntil: 1 })
   }
 
   client.accept = (quote, options) =>

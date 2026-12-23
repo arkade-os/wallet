@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   agree,
+  assetSwapRepository,
   cancelled,
   card,
   client,
@@ -26,8 +27,10 @@ import {
 import { sha256 } from '@noble/hashes/sha2.js'
 import { ArkError, RestOperatorProvider } from '@arkade-os/sdk'
 import { QuoteExpired, type Outcome } from '@arkade-os/swap'
-import { InterruptedSendError, PaymentUnknownError, runSwapWork } from '../../../lib/signers/swaps'
+import { RefundNotLocallyPossibleError } from '@arkade-os/swap/protocol'
+import { guardSwapOperator, InterruptedSendError, PaymentUnknownError, runSwapWork } from '../../../lib/signers/swaps'
 import { SignerError } from '../../../lib/signers/types'
+import { sendOffChain } from '../../../lib/operator'
 import { createSendRouter, fundedResult } from '../../../lib/sendRouter'
 import { HOUR, invoiceFor, pass, PREIMAGE, START } from './arkadeWorld'
 
@@ -135,6 +138,17 @@ describe('a payment', () => {
     expect(world.calls).toEqual([])
   })
 
+  it('is closed after a restart when its record could not be read at the end of the quote', async () => {
+    const quote = await quoteInvoice()
+    card.refuse = cancelled
+    await expect(client.accept(quote)).rejects.toMatchObject({ kind: 'cancelled' })
+    vi.spyOn(assetSwapRepository, 'getSwapRecord').mockRejectedValueOnce(new Error('no access'))
+    await pass(world.quoteLife + 2)
+    expect(await stored(quote)).toMatchObject({ fundingSend: 'unsent' })
+    await restart()
+    expect(await outcomes()).toEqual(['cancelled'])
+  })
+
   it('is closed and not made when somebody set the clock back', async () => {
     const quote = await quoteInvoice()
     card.refuse = cancelled
@@ -159,6 +173,8 @@ describe('a payment', () => {
     const quote = await quoteInvoice()
     world.losesAnswer = true
     await expect(client.accept(quote)).rejects.toThrow(PaymentUnknownError)
+    // This one does not go through the swap client.
+    await expect(sendOffChain(wallet, 1000, await wallet.getAddress())).rejects.toThrow('recovery is required')
     card.refuse = cancelled
     for (world.offline of [true, false]) {
       await expect(client.accept(quote)).rejects.toThrow(PaymentUnknownError)
@@ -177,6 +193,18 @@ describe('a payment', () => {
     card.refuse = () => (world.calls.length ? cancelled() : undefined)
     await expect(client.accept(quote)).rejects.toThrow(PaymentUnknownError)
     expect(await stored(quote)).toMatchObject({ fundingSend: 'claimed' })
+    expect(world.calls).toEqual(['submit'])
+  })
+
+  it('is not called unsent when the wallet fails after the operator got it', async () => {
+    const quote = await quoteInvoice()
+    const send = wallet.send.bind(wallet)
+    vi.spyOn(wallet, 'send').mockImplementationOnce(async (...params) => {
+      await send(...params)
+      throw new Error('no space left')
+    })
+    await expect(client.accept(quote)).rejects.toThrow(PaymentUnknownError)
+    expect((await client.accept(quote)).fundingTxid).toEqual(expect.any(String))
     expect(world.calls).toEqual(['submit'])
   })
 
@@ -255,6 +283,15 @@ describe('a refund that is three hours late', () => {
     await travelTo(LATE)
     expect(seen).toContain('needs_recovery')
     expect(await outcomes()).toEqual(['refunded'])
+  })
+
+  it.each(['getInfo', 'submitTx', 'finalizeTx'] as const)('can be tried again after a failed %s', async (step) => {
+    const request = guardSwapOperator(wallet)[step] as () => Promise<unknown>
+    const answer = vi.mocked(RestOperatorProvider.prototype[step])
+    answer.mockRejectedValueOnce(new ArkError(0, 'something went wrong', 'INTERNAL_ERROR'))
+    await expect(request()).rejects.toThrow(RefundNotLocallyPossibleError)
+    answer.mockRejectedValueOnce(new ArkError(5, 'vtxo already spent', 'VTXO_ALREADY_SPENT'))
+    await expect(request()).rejects.toThrow(ArkError)
   })
 
   it('ends as paid when the solver was faster', async () => {
