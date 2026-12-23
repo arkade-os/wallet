@@ -821,6 +821,11 @@ describe('results', () => {
     expect(dismiss.mock.calls).toEqual([['payment-1']])
   })
 
+  it('do not speak of a payment in the bar when it was a signature', () => {
+    show([mockSignature({ phase: 'unknown' })])
+    expect(screen.getByRole('status')).toHaveTextContent(/^This request has endedReview$/)
+  })
+
   it('stay away after a decline', () => {
     const update = show([mockPayment()])
     review()

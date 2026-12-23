@@ -14,14 +14,13 @@ export default function RequestBar({ request, waiting, onReview }: RequestBarPro
   const { t } = useTranslation()
   const left = useTimeLeft(request.expiresAt)
 
+  const payment = request.kind === 'payment'
   const title =
     request.phase === 'asking'
       ? t('connect.barTitle')
       : request.phase === 'unknown'
-        ? t('connect.unknownTitle')
-        : request.kind === 'payment'
-          ? t('connect.notSent')
-          : t('connect.notSigned')
+        ? t(payment ? 'connect.unknownTitle' : 'connect.endedTitle')
+        : t(payment ? 'connect.notSent' : 'connect.notSigned')
 
   return (
     <div className='fixed inset-x-0 top-[env(safe-area-inset-top,0px)] z-40 flex h-16 items-center bg-purple-700 text-white'>
