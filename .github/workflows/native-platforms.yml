@@ -117,7 +117,6 @@ jobs:
         shell: bash
         run: pnpm native:build --bundles "${{ matrix.bundle }}" --no-sign --ci -- --locked
       - name: Lint Rust native workspace
-        if: runner.os == 'Linux'
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --locked -- -D warnings
       - name: Test Rust native workspace on macOS and Windows
         if: runner.os != 'Linux'
