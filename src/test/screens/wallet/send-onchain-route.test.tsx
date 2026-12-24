@@ -235,11 +235,12 @@ describe('signing an on-chain send', () => {
   describe('an Executor exit, whose payout can fall short', () => {
     const NOTICE = /recipient may get up to/
     const paid = vi.fn()
-    const executorOption = (req: { amount?: number }, fee = FEE) => ({
+    const executorOption = (req: { amount?: number }, fee = FEE, minAmount?: number) => ({
       railId: 'collab-exit',
       quote: async () => ({
         railId: 'collab-exit',
         amount: req.amount!,
+        minAmount,
         fee,
         total: req.amount! + fee,
         send: async () => {
@@ -251,10 +252,11 @@ describe('signing an on-chain send', () => {
     beforeEach(() => paid.mockClear())
 
     it.each([
-      { fee: 200, most: '500' },
-      { fee: 800, most: '800' },
-    ])('says how much less can arrive at a fee of $fee, and pays', async ({ fee, most }) => {
-      optionsFor = (req) => [executorOption(req, fee), exitOption(req)]
+      { fee: 200, minAmount: 9_946, most: '54' },
+      { fee: 200, minAmount: undefined, most: '500' },
+      { fee: 800, minAmount: undefined, most: '800' },
+    ])('says $most sats less can arrive for a minimum of $minAmount, and pays', async ({ fee, minAmount, most }) => {
+      optionsFor = (req) => [executorOption(req, fee, minAmount), exitOption(req)]
       renderSign({ address: ADDRESS, satoshis: 10_000 })
       expect(await screen.findByText(NOTICE)).toHaveTextContent(`up to ${most} sats less`)
       await sign()
@@ -276,6 +278,17 @@ describe('signing an on-chain send', () => {
       await sign()
       await waitFor(() => expect(collaborativeExitWithFees).toHaveBeenCalledOnce())
       expect(paid).not.toHaveBeenCalled()
+    })
+
+    it('asks for another tap when the least that can arrive has dropped', async () => {
+      let asked = 0
+      optionsFor = (req) => [executorOption(req, FEE, asked++ === 0 ? 9_900 : 9_600)]
+      renderSign({ address: ADDRESS, satoshis: 10_000 })
+      await sign()
+      expect(await screen.findByText(NOTICE)).toHaveTextContent('up to 400 sats less')
+      expect(paid).not.toHaveBeenCalled()
+      await sign()
+      await waitFor(() => expect(paid).toHaveBeenCalledOnce())
     })
 
     it('asks for another tap, notice shown, when nothing else can pay', async () => {

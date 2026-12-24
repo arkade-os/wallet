@@ -82,7 +82,7 @@ export default function SendDetails() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pricing, setPricing] = useState(false)
-  const [pricedRail, setPricedRail] = useState<string>()
+  const [pricedShortfall, setPricedShortfall] = useState(0)
   const [sending, setSending] = useState(false)
   const [sendDone, setSendDone] = useState(false)
 
@@ -100,7 +100,7 @@ export default function SendDetails() {
     satoshis: details?.satoshis ?? satoshis ?? 0,
   })
 
-  const shortfall = pricing || !details?.destination ? 0 : payoutShortfall(pricedRail, details.fees ?? 0)
+  const shortfall = pricing || !details?.destination ? 0 : pricedShortfall
 
   const offerToSign = (total: number) => {
     if (balance < total) {
@@ -183,7 +183,7 @@ export default function SendDetails() {
     // Provisional on this path until the router settles it below.
     if (destinationType === 'mainnet' && amount > 0) {
       setButtonLabel(t('send.gettingQuote'))
-      setPricedRail(undefined)
+      setPricedShortfall(0)
       return setPricing(true)
     }
     offerToSign(total)
@@ -193,13 +193,14 @@ export default function SendDetails() {
     if (!pricing || !details?.destination || !details.satoshis) return
     let live = true
     const asked = details.satoshis
-    type Priced = { cost: Pick<RouteQuote, 'amount' | 'fee' | 'total'> & { railId?: string }; most?: number }
+    type Cost = Pick<RouteQuote, 'amount' | 'fee' | 'total'>
+    type Priced = { cost: Cost; shortfall?: number; most?: number }
     const settle = (priced?: Priced) => {
       if (!live) return
       const cost = priced?.cost
       if (cost)
         setDetails((prev) => (prev ? { ...prev, satoshis: cost.amount, fees: cost.fee, total: cost.total } : prev))
-      setPricedRail(cost?.railId)
+      setPricedShortfall(priced?.shortfall ?? 0)
       if (cost && cost.amount < asked) setNotice(t('send.feesDeductedFromAmount'))
       setPricing(false)
       if (priced?.most === undefined) return offerToSign(cost?.total ?? details.total ?? 0)
@@ -211,7 +212,7 @@ export default function SendDetails() {
         // Send-max is priced on the exit alone: a solver charging more than the balance must not block it.
         const rail = satoshis === availableBalance ? WALLET_EXIT_RAIL : undefined
         const cost = await previewOnchainCost(router, details.destination!, asked, rail)
-        if (cost || !svcWallet) return cost && { cost }
+        if (cost || !svcWallet) return cost && { cost, shortfall: payoutShortfall(cost) }
         const most =
           (await maxCollaborativeExit(svcWallet, intentFee(), Number(operatorInfo.dust))) - calcOnchainOutputFee()
         // `most` is what the exit can deliver, so the exit prices it.
@@ -388,7 +389,7 @@ export default function SendDetails() {
       }
       // A payout that can fall short is only made once the screen has said so: send-max and a lost solver land here
       // priced on another rail, and the interactive exit behind this one pays them exactly.
-      if (payoutShortfall(option.railId, quote.fee) > payoutShortfall(pricedRail, shown.fees ?? 0)) {
+      if (payoutShortfall({ ...quote, railId: option.railId }) > pricedShortfall) {
         repriced ??= quote
         consoleLog(`${ONCHAIN_ROUTE_LOG} ${option.railId} skipped: the screen did not show that its payout can vary`)
         continue
@@ -407,8 +408,9 @@ export default function SendDetails() {
   }
 
   /** A rail that now costs more, or may now pay less, is shown and not paid: the new terms need their own tap. */
-  const askToSignAgain = ({ railId, fee, total }: Pick<RouteQuote, 'railId' | 'fee' | 'total'>) => {
-    setPricedRail(railId)
+  const askToSignAgain = (quote: RouteQuote) => {
+    const { fee, total } = quote
+    setPricedShortfall(payoutShortfall(quote))
     setDetails((prev) => (prev ? { ...prev, fees: fee, total } : prev))
     if (total !== details?.total) setNotice(t('send.feeChanged'))
     offerToSign(total)
