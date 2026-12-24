@@ -1,5 +1,6 @@
 import { AssetDetails } from '@arkade-os/sdk'
 import { Config, LnSendActivity, Wallet } from '../lib/types'
+import type { CollabExit } from './collabExits'
 import { consoleError } from './logs'
 import { isValidUrl } from './validators'
 
@@ -78,6 +79,7 @@ export const saveLastSats = (pubkey: string, sats: number): void => {
 
 export type TransactionActivityMetadata = {
   assetAction?: 'issued' | 'reissued' | 'burned'
+  collabExit?: CollabExit
   destination?: string
   /** When a unilaterally exited VTXO's exit transaction confirmed onchain, in
    * unix seconds. Shares its entry with the receive row that was created by the

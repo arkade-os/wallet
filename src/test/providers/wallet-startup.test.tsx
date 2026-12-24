@@ -5,6 +5,9 @@ import { WalletContext, WalletProvider } from '../../providers/wallet'
 import { OperatorContext, type OperatorInfo } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
+import { ArkAddress } from '@arkade-os/sdk'
+import { hex } from '@scure/base'
+import { saveTransactionActivityMetadata } from '../../lib/storage'
 import fixtures from '../fixtures.json'
 
 // A fresh service per test: a provider outlives its test (its status ping keeps running), and must
@@ -504,4 +507,30 @@ it('prefetches newly referenced assets after overlapping wallet reloads', async 
   await waitFor(() => expect(wallet.assetMetadataCache.get(second)?.metadata?.name).toBe('Asset b'))
   await waitFor(() => expect(wallet.assetMetadataCache.get(third)?.metadata?.name).toBe('Asset c'))
   expect(getAssetDetails).toHaveBeenCalledTimes(3)
+})
+
+it('leaves a pending Executor exit out of the balance until it comes back', async () => {
+  localStorage.clear()
+  await startWallet()
+  const address = fixtures.lib.address.ark[0].address
+  const script = hex.encode(ArkAddress.decode(address).pkScript)
+  saveTransactionActivityMetadata('funding', { collabExit: { address, status: 'pending' } })
+  const collabExitStatus = vi.fn().mockResolvedValue({ status: 'pending' })
+  const service = {
+    ...mocks.current.service,
+    getActivityHistory: vi.fn().mockResolvedValue([]),
+    getBalance: vi
+      .fn()
+      .mockResolvedValue({ total: 15_000, available: 4_800, unrolled: 0, assets: [], availableAssets: [] }),
+    getVtxos: vi.fn(async (filter?: object) => (filter ? [] : [{ txid: 'funding', vout: 0, script, value: 10_200 }])),
+    getExecutorManager: vi.fn().mockResolvedValue({ collabExitStatus }),
+  }
+
+  await act(() => wallet.reloadWallet(service as never))
+  await waitFor(() => expect(wallet.balance).toBe(4_800))
+
+  collabExitStatus.mockResolvedValue({ status: 'returned', txid: 'return' })
+  service.getVtxos.mockResolvedValue([])
+  await act(() => wallet.reloadWallet(service as never))
+  await waitFor(() => expect(wallet.balance).toBe(15_000))
 })

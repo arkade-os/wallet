@@ -64,6 +64,41 @@ describe('TransactionsList', () => {
     expect(setTxInfo).toHaveBeenCalledWith(tx)
     expect(navigate).toHaveBeenCalledWith(Pages.Transaction)
   })
+  it('names where an Executor exit stands, even when the recipient is a contact', () => {
+    saveContact('alice@pay.example', 'Alice')
+    const row = (historyKey: string, type: string, status: 'pending' | 'exited' | 'returned') => ({
+      ...mockWalletContextValue.txs[0],
+      boardingTxid: '',
+      redeemTxid: historyKey,
+      destination: type === 'sent' ? 'alice@pay.example' : undefined,
+      historyKey,
+      type,
+      collabExit: { status },
+    })
+    const txs = [
+      row('a', 'sent', 'pending'),
+      row('b', 'sent', 'exited'),
+      row('c', 'sent', 'returned'),
+      row('d', 'received', 'returned'),
+    ]
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <FiatContext.Provider value={mockFiatContextValue}>
+            <FlowContext.Provider value={mockFlowContextValue}>
+              <WalletContext.Provider value={{ ...mockWalletContextValue, txs } as any}>
+                <TransactionsList mode='static' />
+              </WalletContext.Provider>
+            </FlowContext.Provider>
+          </FiatContext.Provider>
+        </ConfigContext.Provider>
+      </NavigationContext.Provider>,
+    )
+    for (const label of ['Sending', 'Sent to Alice', 'Send failed', 'Send returned']) {
+      expect(screen.getAllByText(label)).toHaveLength(1)
+    }
+  })
+
   it('filters the list by transaction type', () => {
     const swapTx = { ...mockWalletContextValue.txs[0], roundTxid: 'swap-tx', type: 'swap' }
     const sentTx = { ...mockWalletContextValue.txs[0], roundTxid: 'sent-tx', type: 'sent' }

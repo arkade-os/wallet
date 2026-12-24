@@ -6,6 +6,7 @@ import Padded from '../../../components/Padded'
 import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import Details, { DetailsProps } from '../../../components/Details'
 import ErrorMessage from '../../../components/Error'
+import { InfoLine } from '../../../components/Info'
 import { WalletContext } from '../../../providers/wallet'
 import { OperatorContext } from '../../../providers/operator'
 import { SwapsContext } from '../../../providers/swaps'
@@ -23,6 +24,7 @@ import {
   WALLET_EXIT_RAIL,
   fundedResult,
   isLnurlRail,
+  payoutShortfall,
   previewOnchainCost,
   quoteIsForThisInvoice,
   quoteIsForThisSend,
@@ -31,7 +33,7 @@ import {
 import { extractError } from '../../../lib/error'
 import LoadingLogo from '../../../components/LoadingLogo'
 import { consoleError, consoleLog } from '../../../lib/logs'
-import type { RouteQuote } from '@arkade-os/sdk'
+import type { RouteQuote, RouteResult } from '@arkade-os/sdk'
 import { lnurlQuoteMeta } from '@arkade-os/lnurl-client/arkade'
 import { LimitsContext } from '../../../providers/limits'
 import { FeesContext } from '../../../providers/fees'
@@ -80,6 +82,7 @@ export default function SendDetails() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pricing, setPricing] = useState(false)
+  const [pricedRail, setPricedRail] = useState<string>()
   const [sending, setSending] = useState(false)
   const [sendDone, setSendDone] = useState(false)
 
@@ -96,6 +99,8 @@ export default function SendDetails() {
     },
     satoshis: details?.satoshis ?? satoshis ?? 0,
   })
+
+  const shortfall = pricing || !details?.destination ? 0 : payoutShortfall(pricedRail, details.fees ?? 0)
 
   const offerToSign = (total: number) => {
     if (balance < total) {
@@ -178,6 +183,7 @@ export default function SendDetails() {
     // Provisional on this path until the router settles it below.
     if (destinationType === 'mainnet' && amount > 0) {
       setButtonLabel(t('send.gettingQuote'))
+      setPricedRail(undefined)
       return setPricing(true)
     }
     offerToSign(total)
@@ -187,12 +193,13 @@ export default function SendDetails() {
     if (!pricing || !details?.destination || !details.satoshis) return
     let live = true
     const asked = details.satoshis
-    type Priced = { cost: Pick<RouteQuote, 'amount' | 'fee' | 'total'>; most?: number }
+    type Priced = { cost: Pick<RouteQuote, 'amount' | 'fee' | 'total'> & { railId?: string }; most?: number }
     const settle = (priced?: Priced) => {
       if (!live) return
       const cost = priced?.cost
       if (cost)
         setDetails((prev) => (prev ? { ...prev, satoshis: cost.amount, fees: cost.fee, total: cost.total } : prev))
+      setPricedRail(cost?.railId)
       if (cost && cost.amount < asked) setNotice(t('send.feesDeductedFromAmount'))
       setPricing(false)
       if (priced?.most === undefined) return offerToSign(cost?.total ?? details.total ?? 0)
@@ -264,10 +271,21 @@ export default function SendDetails() {
    *  No fallback key: the store and every row builder are keyed BY the funding
    *  txid, so anything else would never be looked up. What made this miss was
    *  WHEN it ran — on the terminal outcome, minutes after the user had gone. */
-  const handleSent = (txid: string | undefined, total: number, fee: number, railId: string, swapId?: string) => {
+  const handleSent = (
+    txid: string | undefined,
+    total: number,
+    fee: number,
+    railId: string,
+    { swapId, contractAddress }: Pick<RouteResult, 'swapId' | 'contractAddress'> = {},
+  ) => {
     rememberDestination()
     if (txid) {
-      saveTransactionActivityMetadata(txid, { destination: details?.destination, networkFee: fee })
+      saveTransactionActivityMetadata(txid, {
+        destination: details?.destination,
+        networkFee: fee,
+        // Funded, not paid: the Executor may still fail to exit it, which `refreshCollabExits` finds out.
+        ...(contractAddress ? { collabExit: { address: contractAddress, status: 'pending' as const } } : {}),
+      })
     }
     reloadWallet().catch(consoleError)
     if (
@@ -303,7 +321,7 @@ export default function SendDetails() {
   const payLightning = async (quote: RouteQuote, shownInvoice: string) => {
     if (!quoteIsForThisInvoice(quote, shownInvoice)) return handleError(t('send.quoteForDifferentInvoice'))
     const result = await fundedResult(await quote.send())
-    handleSent(result?.txid, quote.total, quote.fee, quote.railId, result?.swapId)
+    handleSent(result?.txid, quote.total, quote.fee, quote.railId, result)
   }
 
   /** The quote came from the previous screen, so it is held to what this one shows. */
@@ -368,23 +386,31 @@ export default function SendDetails() {
         )
         continue
       }
+      // A payout that can fall short is only made once the screen has said so: send-max and a lost solver land here
+      // priced on another rail, and the interactive exit behind this one pays them exactly.
+      if (payoutShortfall(option.railId, quote.fee) > payoutShortfall(pricedRail, shown.fees ?? 0)) {
+        repriced ??= quote
+        consoleLog(`${ONCHAIN_ROUTE_LOG} ${option.railId} skipped: the screen did not show that its payout can vary`)
+        continue
+      }
       consoleLog(`${ONCHAIN_ROUTE_LOG} paying via ${option.railId}`)
       // Deliberately NOT caught, and the funding is why: this reaches
       // `ServiceWorkerWallet.send`, whose worker submits the Ark tx and only
       // then replies (#949), so a rejection here can mean a covenant that IS
       // funded. Trying the exit rail next would pay the recipient twice.
       const result = await fundedResult(await quote.send())
-      return handleSent(result?.txid, quote.total, quote.fee, option.railId, result?.swapId)
+      return handleSent(result?.txid, quote.total, quote.fee, option.railId, result)
     }
     if (repriced) return askToSignAgain(repriced)
     if (insufficient && !otherwiseRefused) throw new Error(t('send.insufficientFunds'))
     throw new Error('No route for this payment')
   }
 
-  /** A rail that now costs more is shown, never paid: the new total needs its own tap. */
-  const askToSignAgain = ({ fee, total }: Pick<RouteQuote, 'fee' | 'total'>) => {
+  /** A rail that now costs more, or may now pay less, is shown and not paid: the new terms need their own tap. */
+  const askToSignAgain = ({ railId, fee, total }: Pick<RouteQuote, 'railId' | 'fee' | 'total'>) => {
+    setPricedRail(railId)
     setDetails((prev) => (prev ? { ...prev, fees: fee, total } : prev))
-    setNotice(t('send.feeChanged'))
+    if (total !== details?.total) setNotice(t('send.feeChanged'))
     offerToSign(total)
     setSending(false)
   }
@@ -457,6 +483,7 @@ export default function SendDetails() {
               {details && amountDisplay ? (
                 <TransactionAmountSummary amount={amountDisplay} label={t('send.amountToSend')} />
               ) : null}
+              {shortfall ? <InfoLine text={t('send.payoutMayVary', { amount: prettyNumber(shortfall) })} /> : null}
               <Details
                 details={
                   details ? { ...details, amountDisplay, total: isAssetSend ? undefined : details.total } : undefined

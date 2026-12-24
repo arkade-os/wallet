@@ -7,6 +7,7 @@ import { ONCHAIN_SWAP_RAIL, claimFeeSats, type SwapRailClient } from '@arkade-os
 import { decodeBolt11, lightningCorridor, resolveRoute } from '@arkade-os/swap/advanced'
 import {
   ASSET_RAIL,
+  COLLAB_EXIT_RAIL,
   createSendRouter,
   LIGHTNING_RAIL,
   LNURL_ARKADE_RAIL,
@@ -37,7 +38,9 @@ vi.mock('../../lib/operator', async (importOriginal) => ({
 const consoleError = vi.fn()
 vi.mock('../../lib/logs', () => ({ consoleError: (...args: unknown[]) => consoleError(...args), consoleLog: vi.fn() }))
 
-const RECIPIENT = 'bcrt1qv9zftxjdep9x3sq85aguvd3d4n7dj4ytnf4ez7'
+/** Taproot: the swap rail refuses any other payout. */
+const RECIPIENT = 'bcrt1pq6gt72nxevsxk5fwl3h2sx56jeah6qfzh98mksxyakkg5l0q65gsa27khh'
+const SEGWIT_V0 = 'bcrt1qv9zftxjdep9x3sq85aguvd3d4n7dj4ytnf4ez7'
 const INVOICE = fixtures.lib.bolt11.invoice
 const INVOICE_SATS = fixtures.lib.bolt11.amountSats
 const ARK_ADDRESS = fixtures.lib.address.ark[0].address
@@ -186,6 +189,69 @@ describe('the send router replaces the refusal enum with ranking', () => {
   })
 })
 
+describe('the Executor’s collaborative exit rail', () => {
+  const registerCollabExit = vi.fn(async () => ({ address: ARK_ADDRESS }))
+  const executor = {
+    supportsCollabExit: async () => true,
+    registerCollabExit,
+    collabExitStatus: async () => ({ status: 'pending' }),
+  }
+  const send = vi.fn(async () => 'funding-txid')
+  const walletWith = (manager: unknown) =>
+    ({
+      getExecutorManager: async () => manager,
+      getSpendableVtxos: async () => [{ txid: 'coin', vout: 0, value: 100_000, createdAt: new Date() }],
+      getOperatorInfo: async () => ({
+        utxoMinAmount: 330n,
+        utxoMaxAmount: -1n,
+        vtxoMaxAmount: -1n,
+        fees: { intentFee: { onchainOutput: '200.0' } },
+      }),
+      getContractManager: async () => ({ isDisposed: false, onContractEvent: () => () => {} }),
+      send,
+    }) as never
+
+  it('ranks between the solver and the interactive exit', async () => {
+    expect(await railIds(router({ wallet: walletWith(executor) }))).toEqual([
+      ONCHAIN_SWAP_RAIL,
+      COLLAB_EXIT_RAIL,
+      WALLET_EXIT_RAIL,
+    ])
+  })
+
+  it('takes a segwit v0 payout, which the solver rail refuses', async () => {
+    expect(await railIds(router({ wallet: walletWith(executor) }), SEGWIT_V0)).toEqual([
+      COLLAB_EXIT_RAIL,
+      WALLET_EXIT_RAIL,
+    ])
+  })
+
+  it.each([
+    ['the wallet has no Executor', undefined],
+    ['the Executor lists no template for it', { ...executor, supportsCollabExit: async () => false }],
+    [
+      'the Executor cannot be reached',
+      { ...executor, supportsCollabExit: async () => Promise.reject(new Error('unreachable')) },
+    ],
+  ])('leaves the interactive exit to pay when %s', async (_, manager) => {
+    expect(await railIds(router({ wallet: walletWith(manager) }), SEGWIT_V0)).toEqual([WALLET_EXIT_RAIL])
+  })
+
+  it('reports the send once its contract is funded, with what asking for its outcome needs', async () => {
+    const [option] = await router({ wallet: walletWith(executor) }).options({ raw: SEGWIT_V0, amount: 50_000 })
+    const quote = await option.quote()
+    expect(quote).toMatchObject({ amount: 50_000, fee: 200, total: 50_200 })
+
+    expect(await fundedResult(await quote.send())).toEqual({
+      railId: COLLAB_EXIT_RAIL,
+      txid: 'funding-txid',
+      contractAddress: ARK_ADDRESS,
+    })
+    expect(registerCollabExit).toHaveBeenCalledWith(SEGWIT_V0, expect.anything())
+    expect(send).toHaveBeenCalledExactlyOnceWith({ address: ARK_ADDRESS, amount: 50_200 })
+  })
+})
+
 describe('the collaborative exit rail only claims on-chain targets', () => {
   it('does not match an ark address or an invoice', async () => {
     const exitOnly = router({ client: undefined })
@@ -199,7 +265,7 @@ describe('quoteIsForThisSend: the wrong-address guard', () => {
   // paid the FIRST recipient.
   const screen = { destination: RECIPIENT, satoshis: 9_500, total: 10_000 }
   const quote = { amount: 9_500, total: 10_000 }
-  const OTHER = 'bcrt1pq6gt72nxevsxk5fwl3h2sx56jeah6qfzh98mksxyakkg5l0q65gsa27khh'
+  const OTHER = SEGWIT_V0
 
   it('funds a quote for the send the screen is showing', () => {
     expect(quoteIsForThisSend(quote, screen, RECIPIENT)).toBe(true)
@@ -254,7 +320,12 @@ describe('previewOnchainCost: what the screen is allowed to show', () => {
       option('onchain-swap', { amount: 40_000, fee: 754, total: 40_754 }),
       option(WALLET_EXIT_RAIL, { amount: 40_000, fee: 0, total: 40_000 }),
     )
-    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({ amount: 40_000, fee: 754, total: 40_754 })
+    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({
+      railId: 'onchain-swap',
+      amount: 40_000,
+      fee: 754,
+      total: 40_754,
+    })
   })
 
   // Or the screen shows — and the guard then admits — a total quoted for a
@@ -264,13 +335,23 @@ describe('previewOnchainCost: what the screen is allowed to show', () => {
       option('onchain-swap', { amount: 5_000, fee: 45_000, total: 50_000 }),
       option(WALLET_EXIT_RAIL, { amount: 40_000, fee: 0, total: 40_000 }),
     )
-    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({ amount: 40_000, fee: 0, total: 40_000 })
+    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({
+      railId: WALLET_EXIT_RAIL,
+      amount: 40_000,
+      fee: 0,
+      total: 40_000,
+    })
   })
 
   it('skips a rail that cannot quote, and reports nothing when none can', async () => {
     const throws = { railId: 'onchain-swap', quote: async () => Promise.reject(new Error('no solver')) }
     const priced = from(throws, option(WALLET_EXIT_RAIL, { amount: 40_000, fee: 0, total: 40_000 }))
-    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({ amount: 40_000, fee: 0, total: 40_000 })
+    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({
+      railId: WALLET_EXIT_RAIL,
+      amount: 40_000,
+      fee: 0,
+      total: 40_000,
+    })
     expect(await previewOnchainCost(from(throws), RECIPIENT, 40_000)).toBeUndefined()
   })
 

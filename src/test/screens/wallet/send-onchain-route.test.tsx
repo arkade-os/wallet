@@ -232,6 +232,88 @@ describe('signing an on-chain send', () => {
     expect(collaborativeExitWithFees).not.toHaveBeenCalled()
   })
 
+  describe('an Executor exit, whose payout can fall short', () => {
+    const NOTICE = /recipient may get up to/
+    const paid = vi.fn()
+    const executorOption = (req: { amount?: number }, fee = FEE) => ({
+      railId: 'collab-exit',
+      quote: async () => ({
+        railId: 'collab-exit',
+        amount: req.amount!,
+        fee,
+        total: req.amount! + fee,
+        send: async () => {
+          paid()
+          return fundedHandle({ railId: 'collab-exit', txid: 'exit-funding', contractAddress: 'tark1contract' })
+        },
+      }),
+    })
+    beforeEach(() => paid.mockClear())
+
+    it.each([
+      { fee: 200, most: '500' },
+      { fee: 800, most: '800' },
+    ])('says how much less can arrive at a fee of $fee, and pays', async ({ fee, most }) => {
+      optionsFor = (req) => [executorOption(req, fee), exitOption(req)]
+      renderSign({ address: ADDRESS, satoshis: 10_000 })
+      expect(await screen.findByText(NOTICE)).toHaveTextContent(`up to ${most} sats less`)
+      await sign()
+      await waitFor(() => expect(paid).toHaveBeenCalledOnce())
+      expect(collaborativeExitWithFees).not.toHaveBeenCalled()
+    })
+
+    it('says nothing for a rail that pays exactly', async () => {
+      optionsFor = (req) => [exitOption(req)]
+      renderSign({ address: ADDRESS, satoshis: 10_000 })
+      await screen.findByText('Tap to Sign')
+      expect(screen.queryByText(NOTICE)).toBeNull()
+    })
+
+    it('is passed over for the exact exit when the screen was priced on another rail', async () => {
+      let asked = 0
+      optionsFor = (req) => (asked++ === 0 ? [exitOption(req)] : [executorOption(req), exitOption(req)])
+      renderSign({ address: ADDRESS, satoshis: 10_000 })
+      await sign()
+      await waitFor(() => expect(collaborativeExitWithFees).toHaveBeenCalledOnce())
+      expect(paid).not.toHaveBeenCalled()
+    })
+
+    it('asks for another tap, notice shown, when nothing else can pay', async () => {
+      let asked = 0
+      optionsFor = (req) => (asked++ === 0 ? [exitOption(req)] : [executorOption(req)])
+      renderSign({ address: ADDRESS, satoshis: 10_000 })
+      await sign()
+      expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+      expect(paid).not.toHaveBeenCalled()
+      await sign()
+      await waitFor(() => expect(paid).toHaveBeenCalledOnce())
+    })
+  })
+
+  it('stores the contract an Executor exit funded, so its outcome can be asked for after a restart', async () => {
+    localStorage.clear()
+    const setSendInfo = vi.fn()
+    const result = { railId: 'collab-exit', txid: 'exit-funding', contractAddress: 'tark1contract' }
+    optionsFor = () => [
+      {
+        railId: 'collab-exit',
+        quote: async () => ({ amount: 10_000, fee: 500, total: 10_500, send: async () => fundedHandle(result) }),
+      },
+    ]
+    renderSign({ address: ADDRESS, satoshis: 10_000 }, { setSendInfo })
+    await sign()
+    await waitFor(() =>
+      expect(setSendInfo).toHaveBeenCalledWith(
+        expect.objectContaining({ railId: 'collab-exit', txid: 'exit-funding' }),
+      ),
+    )
+    expect(readAllTransactionActivityMetadata()['exit-funding']).toMatchObject({
+      destination: ADDRESS,
+      networkFee: 500,
+      collabExit: { address: 'tark1contract', status: 'pending' },
+    })
+  })
+
   it.each(['original', 'manual', 'already-bound'] as const)(
     'binds only the original app send and preserves an existing commitment (%s)',
     async (kind) => {
