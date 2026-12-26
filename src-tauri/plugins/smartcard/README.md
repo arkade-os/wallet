@@ -147,6 +147,9 @@ the test is done.
 
 ## Licence and origin
 
+The native frontend build bundles the original `LICENSE` and `NOTICE` from this
+directory under `licenses/smartcard/` in each app.
+
 The plugin has the Apache License 2.0, see [LICENSE](LICENSE). The protocol is adapted from
 Satochip-Java, see [NOTICE](NOTICE). The application on the card has another licence (AGPL-3.0), and
 no source of it is in here.

@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import path from 'path'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import eslint from 'vite-plugin-eslint'
 import basicSsl from '@vitejs/plugin-basic-ssl'
@@ -14,11 +15,18 @@ export default defineConfig({
     },
   },
   plugins: [
-    process.env.ARKADE_NATIVE_BUILD === '1' && {
-      name: 'native-bundled-html',
-      transformIndexHtml: (html: string) =>
-        html.replace(/<script\b[^>]*src="https:\/\/plausible\.io\/js\/script\.js"[^>]*><\/script>/, ''),
-    },
+    process.env.ARKADE_NATIVE_BUILD === '1' &&
+      ({
+        name: 'native-bundled-html',
+        generateBundle() {
+          for (const name of ['LICENSE', 'NOTICE']) {
+            const source = readFileSync(path.resolve(__dirname, 'src-tauri/plugins/smartcard', name))
+            this.emitFile({ type: 'asset', fileName: `licenses/smartcard/${name}`, source })
+          }
+        },
+        transformIndexHtml: (html: string) =>
+          html.replace(/<script\b[^>]*src="https:\/\/plausible\.io\/js\/script\.js"[^>]*><\/script>/, ''),
+      } satisfies Plugin),
     basicAuth(),
     react(),
     tailwindcss(),

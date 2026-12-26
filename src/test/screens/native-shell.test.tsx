@@ -158,7 +158,11 @@ it('hosts one hardware prompt, blocks voucher links and clears Android renewal r
   expect(await screen.findByText(/Arkade Cash vouchers are unavailable/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
   expect(screen.queryByText(/Arkade Cash vouchers are unavailable/)).toBeNull()
-  expect(invoke).toHaveBeenCalledWith('plugin:wallet|configure_background', { enabled: true, nextExpiryMs: null })
+  expect(invoke).toHaveBeenCalledWith('plugin:wallet|configure_background', {
+    enabled: true,
+    nextExpiryMs: null,
+    messages: expect.objectContaining({ channel: 'Wallet reminders', title: 'Wallet reminder' }),
+  })
   expect(screen.queryByRole('dialog')).toBeNull()
   act(() => signerLink.publish({ prompt: { kind: 'present', title: 'Check card', message: 'Hold the card.' } }))
   expect(screen.getByRole('dialog', { name: 'Check card' })).toBeInTheDocument()
