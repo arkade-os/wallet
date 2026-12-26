@@ -830,7 +830,7 @@ export async function exportNativeStateBackup(password: string): Promise<void> {
   const encrypted = await encryptNativeState(await collectNativeState(), password)
   await invokeWalletHost('export_backup', {
     contents: JSON.stringify(encrypted),
-    fileName: 'arkade-wallet-backup.json',
+    fileName: `arkade-wallet-backup-${new Date().toISOString().slice(0, 10)}.json`,
   }).catch((error) => hostFileFailure(error, t('nativeBackup.exportFailed')))
 }
 

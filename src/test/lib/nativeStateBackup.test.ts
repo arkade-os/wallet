@@ -268,7 +268,7 @@ describe('native recovery export and restore', () => {
     await exportNativeStateBackup(password)
     const [command, args] = mocks.invoke.mock.calls[0]
     expect(command).toBe('export_backup')
-    expect(args.fileName).toBe('arkade-wallet-backup.json')
+    expect(args.fileName).toMatch(/^arkade-wallet-backup-\d{4}-\d{2}-\d{2}\.json$/)
     expect(JSON.parse(args.contents).format).toBe('arkade-native-state')
     expect(args.contents).not.toContain(secret)
     expect(args.contents).not.toContain(publicKey)

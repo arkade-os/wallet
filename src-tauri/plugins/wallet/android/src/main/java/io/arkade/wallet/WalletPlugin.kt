@@ -25,7 +25,6 @@ import app.tauri.plugin.Plugin
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -94,6 +93,8 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     private fun attempt(invoke: Invoke, operation: () -> Unit) {
         try {
             operation()
+        } catch (error: CodedException) {
+            invoke.reject(error.cause?.javaClass?.simpleName ?: error.code, error.code)
         } catch (error: Exception) {
             // Only the class name leaves, because the message of a parser repeats the arguments.
             invoke.reject(error.javaClass.simpleName, "UNAVAILABLE")
@@ -190,69 +191,47 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     @Command
     fun exportBackup(invoke: Invoke) = attempt(invoke) {
         val args = invoke.parseArgs(BackupArgs::class.java)
-        pickFile(invoke, Intent(Intent.ACTION_CREATE_DOCUMENT).putExtra(Intent.EXTRA_TITLE, args.fileName), "backupExportResult")
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").putExtra(Intent.EXTRA_TITLE, args.fileName)
+        pickFile(invoke, intent, "backupExportResult")
     }
 
     @Command
     fun importBackup(invoke: Invoke) = attempt(invoke) {
-        pickFile(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT), "backupImportResult")
+        // Some folders do not know the type of the file, and the picker would refuse it.
+        pickFile(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), "backupImportResult")
     }
 
     private fun pickFile(invoke: Invoke, intent: Intent, callback: String) {
-        if (!pickerBusy.compareAndSet(false, true)) {
-            invoke.reject("BUSY", "BUSY")
-            return
-        }
+        if (!pickerBusy.compareAndSet(false, true)) throw CodedException("BUSY")
         try {
-            startActivityForResult(invoke, intent.addCategory(Intent.CATEGORY_OPENABLE).setType("application/json"), callback)
+            startActivityForResult(invoke, intent.addCategory(Intent.CATEGORY_OPENABLE), callback)
         } catch (error: Exception) {
             pickerBusy.set(false)
             throw error
         }
     }
 
-    private fun picked(invoke: Invoke, result: ActivityResult, operation: (Uri) -> JSObject) {
-        val uri = result.data?.data
-        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+    private fun picked(invoke: Invoke, result: ActivityResult, operation: (Uri) -> JSObject) = fileQueue.attempt(invoke) {
+        val answer = try {
+            val uri = result.data?.data
+            if (result.resultCode != Activity.RESULT_OK || uri == null) throw CodedException("USER_CANCELLED")
+            check(uri.scheme == "content")
+            operation(uri)
+        } finally {
             pickerBusy.set(false)
-            invoke.reject("USER_CANCELLED", "USER_CANCELLED")
-            return
         }
-        fileQueue.attempt(invoke) {
-            val answer = try {
-                check(uri.scheme == "content")
-                operation(uri)
-            } finally {
-                pickerBusy.set(false)
-            }
-            invoke.resolve(answer)
-        }
+        invoke.resolve(answer)
     }
 
     @ActivityCallback
     private fun backupExportResult(invoke: Invoke, result: ActivityResult) = picked(invoke, result) { uri ->
-        val args = invoke.parseArgs(BackupArgs::class.java)
-        context.contentResolver.openOutputStream(uri, "wt").use { output ->
-            check(output != null)
-            output.write(args.contents.toByteArray(Charsets.UTF_8))
-        }
+        BackupFile.write(context.contentResolver, uri, invoke.parseArgs(BackupArgs::class.java).contents.toByteArray())
         JSObject()
     }
 
     @ActivityCallback
     private fun backupImportResult(invoke: Invoke, result: ActivityResult) = picked(invoke, result) { uri ->
-        val content = ByteArrayOutputStream()
-        context.contentResolver.openInputStream(uri).use { input ->
-            check(input != null)
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                check(content.size().toLong() + count <= BackupPolicy.MAX_BYTES)
-                content.write(buffer, 0, count)
-            }
-        }
-        JSObject().put("contents", BackupPolicy.decode(content.toByteArray()))
+        JSObject().put("contents", BackupFile.read(context.contentResolver, uri))
     }
 
     override fun onPause(activity: AppCompatActivity) {

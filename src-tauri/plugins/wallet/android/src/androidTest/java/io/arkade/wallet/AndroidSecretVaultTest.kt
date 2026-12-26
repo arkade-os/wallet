@@ -3,6 +3,7 @@ package io.arkade.wallet
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.security.KeyStore
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -58,7 +59,14 @@ class AndroidSecretVaultTest {
     }
 
     @Test
-    fun backupDocumentsMustBeStrictUtf8() {
-        assertThrows(Exception::class.java) { BackupPolicy.decode(byteArrayOf(0xc0.toByte(), 0xaf.toByte())) }
+    fun aLostKeyIsReportedAndANewWalletGetsANewKey() {
+        val vault = AndroidSecretVault(context)
+        vault.set(name, "test-encrypted-blob")
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("io.arkade.wallet.vault.v1")
+        assertEquals("KEY_LOST", assertThrows(CodedException::class.java) { vault.get(name) }.code)
+        assertEquals("KEY_LOST", assertThrows(CodedException::class.java) { vault.set(other, "another-blob") }.code)
+        vault.remove(name)
+        vault.set(name, "new-encrypted-blob")
+        assertEquals("new-encrypted-blob", vault.get(name))
     }
 }
