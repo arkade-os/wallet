@@ -31,6 +31,9 @@ test('prepares the generated host idempotently with optional QR camera permissio
     const first = await readFile(manifestFile, 'utf8')
     assert.match(first, /android.permission.CAMERA/)
     assert.match(first, /android.hardware.camera" android:required="false"/)
+    assert.match(first, /<uses-permission android:name="android\.permission\.NFC" \/>/)
+    assert.match(first, /<uses-feature android:name="android\.hardware\.nfc" android:required="false" \/>/)
+    assert.doesNotMatch(first, /android\.nfc\.action\./)
     assert.match(first, /android:allowBackup="false"/)
     assert.match(first, /android:fullBackupContent="false"/)
     assert.match(first, /android:dataExtractionRules="@xml\/wallet_data_extraction_rules"/)
@@ -50,6 +53,19 @@ test('prepares the generated host idempotently with optional QR camera permissio
     await prepareAndroidHost(directory)
     assert.equal(await readFile(manifestFile, 'utf8'), first)
     assert.match(await readFile(resolve(directory, 'gradle.properties'), 'utf8'), /^android.useAndroidX=true$/m)
+  })
+})
+
+test('rejects a template that would restrict the wallet to phones with NFC', async () => {
+  await fixture(async (directory) => {
+    const path = resolve(directory, 'app/src/main/AndroidManifest.xml')
+    const manifest = (await readFile(path, 'utf8')).replace(
+      '<application>',
+      '<uses-feature android:name="android.hardware.nfc" /><application>',
+    )
+    await writeFile(path, manifest)
+    await assert.rejects(prepareAndroidHost(directory), /optional NFC/)
+    assert.equal(await readFile(path, 'utf8'), manifest)
   })
 })
 

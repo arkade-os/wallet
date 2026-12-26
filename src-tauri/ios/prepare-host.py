@@ -16,10 +16,12 @@ def merge_strings(current, required, name):
 
 def merge_info(current, required):
     result = copy.deepcopy(current)
-    for key in ("NSCameraUsageDescription",):
+    for key in ("NFCReaderUsageDescription", "NSCameraUsageDescription"):
         if key in result and (not isinstance(result[key], str) or not result[key].strip()):
             raise ValueError(f"Invalid existing {key}; resolve it in Xcode before preparing")
         result.setdefault(key, required[key])
+    aid = "com.apple.developer.nfc.readersession.iso7816.select-identifiers"
+    result[aid] = merge_strings(result.get(aid, []), required[aid], aid)
     for key in ("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"):
         if key in result and result[key] is not False:
             raise ValueError(f"{key} must remain false; existing project was preserved")
@@ -43,6 +45,9 @@ def merge_info(current, required):
 def merge_entitlements(current, required):
     result = copy.deepcopy(current)
     for key, value in required.items():
+        if key == "com.apple.developer.nfc.readersession.formats":
+            result[key] = merge_strings(result.get(key, []), value, key)
+            continue
         if key in result and result[key] != value:
             raise ValueError(f"Conflicting existing {key}; existing project was preserved")
         result.setdefault(key, copy.deepcopy(value))
