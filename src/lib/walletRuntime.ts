@@ -46,7 +46,7 @@ export class ForegroundWallet extends Wallet {
   /** Wipes the stored data, which `clear()` keeps. */
   clearStorage: () => Promise<void> = async () => {}
   private contracts?: Promise<ContractManager>
-  private closing?: Promise<void>
+  closing?: Promise<void>
   private subscriptions: (() => void)[] = []
 
   /**
