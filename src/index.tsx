@@ -26,6 +26,7 @@ import { AssetsProvider } from './providers/assets'
 import { BackupProvider } from './providers/backup'
 import { LanguageProvider } from './providers/language'
 import { CashProvider } from './providers/cash'
+import { ConnectProvider } from './providers/connect'
 import { reloadOnWorkerTakeover } from './lib/serviceWorkerTakeover'
 import { takeLaunchLink } from './lib/connect/links'
 
@@ -87,7 +88,9 @@ root.render(
                                     <AnnouncementProvider>
                                       <ToastProvider>
                                         <ErrorBoundary>
-                                          <App />
+                                          <ConnectProvider>
+                                            <App />
+                                          </ConnectProvider>
                                         </ErrorBoundary>
                                       </ToastProvider>
                                     </AnnouncementProvider>

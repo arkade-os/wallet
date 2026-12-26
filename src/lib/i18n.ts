@@ -407,6 +407,7 @@ export const translations = {
       stateSending: 'Sending',
       stateSent: 'Paid',
       stateUnknown: 'Not known yet',
+      storageFailed: 'Could not open connected apps. Check your browser storage and try again.',
       title: 'Connect an app',
       to: 'To',
       tooMuchTitle: 'This app needs more than Arkade can do',
@@ -1645,6 +1646,8 @@ export const translations = {
       stateSending: 'Enviando',
       stateSent: 'Pagado',
       stateUnknown: 'Aún no se sabe',
+      storageFailed:
+        'No se pudieron abrir las apps conectadas. Comprueba el almacenamiento del navegador e inténtalo de nuevo.',
       title: 'Conectar una app',
       to: 'Para',
       tooMuchTitle: 'Esta app necesita más de lo que Arkade puede hacer',
@@ -2894,6 +2897,8 @@ export const translations = {
       stateSending: 'Enviando',
       stateSent: 'Pago',
       stateUnknown: 'Ainda não se sabe',
+      storageFailed:
+        'Não foi possível abrir os apps conectados. Verifique o armazenamento do navegador e tente novamente.',
       title: 'Conectar um app',
       to: 'Para',
       tooMuchTitle: 'Este app precisa de mais do que o Arkade pode fazer',

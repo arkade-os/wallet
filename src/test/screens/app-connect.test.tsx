@@ -63,6 +63,9 @@ afterEach(() => vi.useRealTimers())
 describe('a link that cannot be used', () => {
   const refusals: Record<PairingProblem, [string, string]> = {
     off: ['Connecting apps is not supported yet', 'Nothing was connected.'],
+    host: ["This browser can't answer apps. Use Arkade in another browser.", 'Nothing was connected.'],
+    'other-tab': ['Another tab answers your apps. Requests show up there.', 'Nothing was connected.'],
+    storage: ['Could not open connected apps. Check your browser storage and try again.', 'Nothing was connected.'],
     broken: ['This link does not work', 'It may be cut off. Copy it again in the app.'],
     expired: ['This link is too old', 'To connect it, start again in the app.'],
     used: ['You already used this link', 'To connect it, start again in the app.'],

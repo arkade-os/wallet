@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearPendingLink, connectLink, onLateLink, pendingLink, takeLaunchLink } from '../../../lib/connect/links'
+import {
+  browserLink,
+  clearPendingLink,
+  connectLink,
+  onLateLink,
+  pendingLink,
+  takeLaunchLink,
+} from '../../../lib/connect/links'
 
 const KEY = 'ab'.repeat(32)
 const PARAMS = '?relay=wss%3A%2F%2FRelay.example%2Fpath&name=Tom%20%26%20Co&nonce=0f'
@@ -68,6 +75,22 @@ describe('connectLink', () => {
 })
 
 describe('launch link', () => {
+  it('still opens the wallet when the browser blocks session storage', () => {
+    const storage = vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Storage unavailable', 'SecurityError')
+    })
+    try {
+      open(`/#${encodeURIComponent(WRAPPED)}`)
+      takeLaunchLink()
+      expect(isOpen()).toBe('/')
+      expect(pendingLink()).toBe(LINK)
+      clearPendingLink()
+      expect(pendingLink()).toBeUndefined()
+    } finally {
+      storage.mockRestore()
+    }
+  })
+
   it.each([
     [`/link?uri=${encodeURIComponent(WRAPPED)}`, '/'],
     [`/link?uri=${encodeURIComponent(WRAPPED)}&dev=false`, '/?dev=false'],
@@ -78,7 +101,10 @@ describe('launch link', () => {
 
     expect(isOpen()).toBe(rest)
     expect(pendingLink()).toBe(LINK)
+    expect(connectLink(browserLink())).toBe(LINK)
+    expect(new URL(browserLink()).search).toBe('')
     clearPendingLink()
+    expect(browserLink()).toBe(window.location.href)
     expect(pendingLink()).toBeUndefined()
   })
 

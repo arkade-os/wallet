@@ -41,6 +41,7 @@ Recovery records are stored in this browser, not in the Nostr backup; use the sa
 | `VITE_CHATWOOT_WEBSITE_TOKEN` | ChatWoot website token for customer support integration             | `VITE_CHATWOOT_WEBSITE_TOKEN=your-token`                                             |
 | `VITE_CHATWOOT_BASE_URL`      | ChatWoot server base URL for customer support integration           | `VITE_CHATWOOT_BASE_URL=https://app.chatwoot.com`                                    |
 | `VITE_EXECUTOR_ENABLED`       | Set to `false` to turn the Executor off (no in-app setting)         | `VITE_EXECUTOR_ENABLED=false`                                                        |
+| `VITE_CONNECT_ENABLED`        | Enable experimental [Connected apps](docs/arkade-connect.md)       | `VITE_CONNECT_ENABLED=true`                                                          |
 | `VITE_EXECUTOR_URL`           | Override the network's Executor, which boards and renews offline    | `VITE_EXECUTOR_URL=http://localhost:7280`                                            |
 | `VITE_EXECUTOR_RENEWAL_WINDOW`| Regtest only: the Executor's renewal window in seconds              | `VITE_EXECUTOR_RENEWAL_WINDOW=85800`                                                 |
 | `VITE_MAX_PERCENTAGE`         | Override the max fee percentage (default 10)                        | `VITE_MAX_PERCENTAGE=5`                                                              |
@@ -193,6 +194,9 @@ The groups list files explicitly, so **a new test file must be added to one of t
 otherwise it will never run on CI.
 
 ## App links
+
+For ongoing access with per-request approval, see [Connected apps](docs/arkade-connect.md).
+The one-time callbacks below do not create an Arkade Connect session.
 
 Another site can open the wallet with a query string. The wallet asks before it shares an address or sends funds, then returns to `callback` by navigating there. Build the link with `URLSearchParams` — a BIP21 and a callback are both URLs, and raw `&` / `?` will be parsed as the wallet's own query.
 

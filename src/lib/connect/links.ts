@@ -1,6 +1,7 @@
 import { protocolFragment } from '../appIntent'
 
 const STORAGE_KEY = 'arkade-connect-link'
+let unsavedLink: string | undefined
 
 /** The scheme and the app's key. People and keyboards change their case, the parameters after them must stay as they are. */
 const HEAD = /^arkade\+walletauth(?:\+[a-z0-9]+)?:\/\/[^?#]*/i
@@ -36,7 +37,13 @@ const takeLink = (): string | undefined => {
   // DevModeProvider reads and removes this one.
   const dev = new URLSearchParams(window.location.search).get('dev')
   window.history.replaceState(window.history.state, '', dev ? `/?${new URLSearchParams({ dev })}` : '/')
-  sessionStorage.setItem(STORAGE_KEY, link)
+  clearPendingLink()
+  try {
+    sessionStorage.setItem(STORAGE_KEY, link)
+  } catch {
+    // A full or disabled session store must not prevent the wallet from starting.
+    unsavedLink = link
+  }
   return link
 }
 
@@ -62,6 +69,27 @@ export const onLateLink = (listener: (link: string) => void): (() => void) => {
   return () => void lateListeners.delete(listener)
 }
 
-export const pendingLink = (): string | undefined => sessionStorage.getItem(STORAGE_KEY) ?? undefined
+export const pendingLink = (): string | undefined => {
+  if (unsavedLink) return unsavedLink
+  try {
+    return sessionStorage.getItem(STORAGE_KEY) ?? undefined
+  } catch {
+    return undefined
+  }
+}
 
-export const clearPendingLink = (): void => sessionStorage.removeItem(STORAGE_KEY)
+export const browserLink = (): string => {
+  const link = pendingLink()
+  return link
+    ? `${window.location.origin}/#${encodeURIComponent(`web+arkade:${encodeURIComponent(link)}`)}`
+    : window.location.href
+}
+
+export const clearPendingLink = (): void => {
+  unsavedLink = undefined
+  try {
+    sessionStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // The browser may have blocked session storage.
+  }
+}

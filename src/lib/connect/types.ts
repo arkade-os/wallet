@@ -103,6 +103,9 @@ export type AppRequest = PaymentRequest | SignatureRequest
 
 export type PairingProblem =
   | 'off'
+  | 'host'
+  | 'other-tab'
+  | 'storage'
   | 'broken'
   | 'expired'
   | 'used'

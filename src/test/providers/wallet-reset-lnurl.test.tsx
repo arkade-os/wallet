@@ -87,6 +87,20 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps a newly opened wallet authenticated and stops connected apps as soon as it locks', async () => {
+  await renderWallet()
+  expect(wallet.authState).toBe('authenticated')
+  const access = wallet.connectAccess
+  expect(access?.signal.aborted).toBe(false)
+  await act(async () => {
+    const locked = wallet.lockWallet()
+    expect(access?.signal.aborted).toBe(true)
+    await locked
+  })
+  expect(wallet.connectAccess).toBeUndefined()
+  expect(wallet.authState).toBe('locked')
+})
+
 describe('wallet LNURL destination refresh', () => {
   it('binds what getAddress() answers, the Executor twin once renewal is registered', async () => {
     mocks.service.getAddress.mockResolvedValue('ark1twin')

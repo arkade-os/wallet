@@ -84,6 +84,7 @@ import {
 } from '../lib/arkadeCash'
 import { mergeCash, type CashRecord } from '../lib/arkadeCashTransfer'
 import { encryptedSecretStorage } from '../lib/arkadeCashStore'
+import { createConnectAccess, type ConnectAccess } from '../lib/connect/access'
 
 const SERVICE_WORKER_ACTIVATION_TIMEOUT_MS = 5_000
 const MESSAGE_BUS_INIT_TIMEOUT_MS = 30_000
@@ -123,6 +124,7 @@ export interface ExecutorSettlement {
 const noExecutorSettlement: ExecutorSettlement = { status: 'no-executor' }
 
 export interface WalletContextProps {
+  connectAccess?: ConnectAccess
   cashRecords?: CashRecord[]
   pendingCashToken?: { current?: string }
   issueCash?: (amount: number) => Promise<CashRecord>
@@ -283,6 +285,9 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const cashRecordsRef = useRef(cashRecords)
   cashRecordsRef.current = cashRecords
   const cashStoreRef = useRef<ReturnType<typeof encryptedSecretStorage>>()
+  const connectAccessRef = useRef<ConnectAccess>()
+
+  useEffect(() => () => connectAccessRef.current?.close(), [])
   const pendingCashToken = useRef<string>()
   const cashKeyRef = useRef<string>()
   const cashDeepLinkHandled = useRef(false)
@@ -313,8 +318,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const [vtxoManager, setVtxoManager] = useState<IVtxoManager>()
 
   const hasLoadedOnce = useRef(false)
-  // A passkey-unlocked wallet has no default password to test, so whether it is open is whether this session opened it.
-  const openedThisSession = useRef(false)
+  // The first save changes wallet.pubkey after the credentials have already opened this wallet.
+  const openedThisSession = useRef<string>()
   const assetMetadataCache = useRef<Map<string, CachedAssetDetails>>(readAssetMetadataFromStorage() ?? new Map())
   const assetMetadataFailures = useRef(readAssetMetadataFailuresFromStorage())
   const assetMetadataFetches = useRef(new Set<string>())
@@ -414,6 +419,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const abortInitSession = () => {
+    connectAccessRef.current?.close()
+    connectAccessRef.current = undefined
     initAbortRef.current?.abort('lock-reset')
     initAbortRef.current = null
     endExecutorSession()
@@ -647,7 +654,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     let cancelled = false
     setAuthState('unknown')
 
-    if ((wallet.passkeyPrf || wallet.lockedByBiometrics) && openedThisSession.current) {
+    if (openedThisSession.current === wallet.pubkey) {
       setAuthState('authenticated')
       return
     }
@@ -1373,6 +1380,9 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       restoring: credentials.restoring,
     })
     if (!didInit) return
+    connectAccessRef.current?.close()
+    connectAccessRef.current = undefined
+    const session = initAbortRef.current
     cashStoreRef.current = undefined
     const secret = credentials.mnemonic
       ? deriveNostrKeyFromMnemonic(credentials.mnemonic, isMainnet(network))
@@ -1391,9 +1401,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     const restored = getCashRecords()
     const records = mergeCash(local, restored)
     if (!loadFailed) await cashStoreRef.current.save(records)
+    if (!session || session.signal.aborted) return
+    connectAccessRef.current = createConnectAccess(secret)
     cashKeyRef.current = keyId
     setCashRecords(records)
-    openedThisSession.current = true
+    openedThisSession.current = pubkey
     // One write with the pubkey: a failed init leaves no unlock method on a wallet that has none.
     updateWallet((current) => ({ ...current, network, operatorUrl, pubkey, ...credentials.passkeyUnlock }))
     setInitialized(true)
@@ -1527,7 +1539,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     setCashRecords([])
     cashRecordsRef.current = []
     cashStoreRef.current = undefined
-    openedThisSession.current = false
+    openedThisSession.current = undefined
     setAuthState('locked')
     setInitialized(false)
     setDataReady(false)
@@ -1570,7 +1582,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     await svcWallet.clear()
     await svcWallet.walletRepository.clear()
     await svcWallet.contractRepository.clear()
-    openedThisSession.current = false
+    openedThisSession.current = undefined
     setDataReady(false)
     setBooting(false)
     hasLoadedOnce.current = false
@@ -1610,6 +1622,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   return (
     <WalletContext.Provider
       value={{
+        connectAccess: connectAccessRef.current,
         authState,
         initWallet,
         isLocked,

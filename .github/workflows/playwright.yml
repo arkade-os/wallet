@@ -30,6 +30,7 @@ jobs:
             test_files: >-
               src/test/e2e/backup.test.ts
               src/test/e2e/bip21.test.ts
+              src/test/e2e/connect.test.ts
               src/test/e2e/executor.test.ts
               src/test/e2e/form.test.ts
               src/test/e2e/init.test.ts

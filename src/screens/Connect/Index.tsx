@@ -29,6 +29,12 @@ const refusal = (t: Translate, problem: PairingProblem): [string, string] => {
   switch (problem) {
     case 'off':
       return [t('connect.offTitle'), nothing]
+    case 'host':
+      return [t('connect.noHost'), nothing]
+    case 'other-tab':
+      return [t('connect.otherTab'), nothing]
+    case 'storage':
+      return [t('connect.storageFailed'), nothing]
     case 'broken':
       return [t('connect.brokenTitle'), t('connect.brokenText')]
     case 'expired':
