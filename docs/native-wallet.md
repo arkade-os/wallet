@@ -190,6 +190,9 @@ never put a secret there.
 
 With a DSN, packaged production builds can send crash reports on all platforms.
 Payment verification selects the service for the wallet’s network.
+When both Chatwoot variables are configured with an HTTPS address, support opens
+in the system browser without sending wallet information. A failed link shows an
+error in the app. The log export shares CSV text on mobile and copies it on desktop.
 
 ## CI binary downloads
 

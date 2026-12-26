@@ -5,9 +5,13 @@ import { AlertDialog as AlertDialogPrimitive } from '@base-ui/react/alert-dialog
 
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { useNativeBack } from '@/hooks/useNativeBack'
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
-  return <AlertDialogPrimitive.Root data-slot='alert-dialog' {...props} />
+  const fallback = React.useRef<AlertDialogPrimitive.Root.Actions>(null)
+  const actionsRef = props.actionsRef ?? fallback
+  useNativeBack(props.open, () => actionsRef.current?.close())
+  return <AlertDialogPrimitive.Root data-slot='alert-dialog' {...props} actionsRef={actionsRef} />
 }
 
 function AlertDialogPortal({ ...props }: AlertDialogPrimitive.Portal.Props) {
