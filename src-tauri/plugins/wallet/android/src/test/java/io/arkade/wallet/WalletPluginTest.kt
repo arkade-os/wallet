@@ -1,6 +1,10 @@
 package io.arkade.wallet
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.ClipData
 import android.content.res.Configuration
+import android.os.Looper
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import app.tauri.plugin.Invoke
@@ -28,6 +32,22 @@ class WalletPluginTest {
     private fun call(command: (Invoke) -> Unit, args: String = "{}"): String? {
         command(Invoke(1, "", 0, 1, { _, answer -> answers.add(answer) }, args, ObjectMapper()))
         return answers.poll(10, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun onlyTheOriginalSensitiveClipExpires() {
+        val activity = Robolectric.buildActivity(AppCompatActivity::class.java).create().get()
+        val plugin = WalletPlugin(activity)
+        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val args = """{"text":"example","sensitive":true}"""
+        call(plugin::clipboardWrite, args)
+        assertTrue(clipboard.hasPrimaryClip())
+        shadowOf(Looper.getMainLooper()).idleFor(61, TimeUnit.SECONDS)
+        assertFalse(clipboard.hasPrimaryClip())
+        call(plugin::clipboardWrite, args)
+        clipboard.setPrimaryClip(ClipData.newPlainText("new", "replacement"))
+        shadowOf(Looper.getMainLooper()).idleFor(61, TimeUnit.SECONDS)
+        assertEquals("replacement", clipboard.primaryClip!!.getItemAt(0).text)
     }
 
     @Test

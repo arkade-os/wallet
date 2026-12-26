@@ -63,6 +63,7 @@ encrypted backups.
 Android/iOS use the Tauri scanner with the wallet overlay, runtime camera permission,
 cancel and retry. Desktop/browser scanning keeps the existing implementation. Cancel
 and Android Back discard late scan results, including delayed permission callbacks.
+If a scan takes too long, the screen suggests pasting the request.
 Back follows wallet navigation and payment-request handoff.
 
 A copied recovery phrase or private key is marked as sensitive, so clipboard history
@@ -252,3 +253,14 @@ The owners of the project must decide these points:
 - **Operator and network.** Set the repository variables from
   [Deployment values](#deployment-values). `VITE_OPERATOR_URL` also decides the network of a
   new wallet. Without it, CI builds a Mutinynet app.
+
+## Mobile privacy and recovery
+
+System sheets hide typed secrets without stopping payments. Leaving the app suspends
+the wallet. On iOS copied wallet secrets expire after a minute. Android asks to clear
+the marked clip after a minute, or when the app regains focus if the system prevented
+clipboard access. This cannot clear copies saved by a keyboard or another app.
+
+Android reads an exported backup back before reporting success. If saving fails,
+choose a new file and keep the last known good backup. Closing the app mid-export can
+leave an incomplete document.

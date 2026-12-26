@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -55,6 +56,13 @@ class PaymentLinksTest {
     fun theFirstAndTheNewestLinkWait() {
         for (url in listOf("bitcoin:first", "bitcoin:second", "https://example.com", "bitcoin:third")) open(url)
         assertEquals(listOf("bitcoin:first", "bitcoin:third"), PaymentLinks.take())
+    }
+
+    @Test
+    fun restoringAnActivityDoesNotBringAnOldLinkBack() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("bitcoin:old"))
+        Robolectric.buildActivity(PaymentLinkActivity::class.java, intent).create(Bundle())
+        assertEquals(emptyList<String>(), PaymentLinks.take())
     }
 
     @Test

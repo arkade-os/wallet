@@ -43,6 +43,7 @@ export function attachNativeSwapLifecycle(client: Driver): () => void {
     void stop()
   }
   const onResume = () => {
+    if (!suspended) return
     suspended = false
     if (!disposed) void client.start().catch(() => undefined)
   }

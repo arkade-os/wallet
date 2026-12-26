@@ -4,7 +4,7 @@ This static Tauri plugin keeps the existing wallet frontend and SDK. It supplies
 
 The two encrypted wallet slots use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` with synchronization disabled. No plaintext fallback exists. `Library` (including WebKit and application databases) and `Documents` are excluded from automatic system backups when the plugin loads and resumes. Users recover through the wallet's explicit encrypted backup flow. Rust accepts only the encrypted envelope and a plain file name, for exports before this plugin runs and for imports before the page sees them. Swift limits an imported file to 32 MiB of UTF-8 text.
 
-Clipboard writes stay on the local device instead of Universal Clipboard. iOS may request paste access on reads. A privacy cover hides the wallet when the app becomes inactive; iOS cannot prevent screenshots taken while the app is active. Lifecycle events pause and resume the shared wallet. iOS has no background reminders, signing or scheduling.
+Clipboard writes stay on the local device. iOS expires copied wallet secrets after one minute. iOS may request paste access on reads. A privacy cover hides the wallet when the app becomes inactive; iOS cannot prevent screenshots taken while the app is active. Lifecycle events pause and resume the shared wallet. iOS has no background reminders, signing or scheduling.
 
 ## Integration
 

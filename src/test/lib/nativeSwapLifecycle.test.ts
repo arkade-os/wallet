@@ -13,6 +13,11 @@ it('stops on Android pause and resumes software work on foreground return', asyn
   const client = { start: vi.fn().mockResolvedValue(undefined), stop: vi.fn().mockResolvedValue(undefined) }
   const start = client.start
   detach = attachNativeSwapLifecycle(client)
+  window.dispatchEvent(new Event('arkade-native-inactive'))
+  window.dispatchEvent(new Event('arkade-native-resumed'))
+  await tick()
+  expect(client.stop).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
   window.dispatchEvent(new Event('arkade-native-paused'))
   await tick()
   await expect(client.start()).rejects.toThrow('Open the app')
