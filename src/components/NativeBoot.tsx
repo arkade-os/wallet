@@ -4,7 +4,7 @@ import { isNativeHost } from '../lib/nativeBridge'
 import { discardNativeStateRestore, eraseNativeState, hasPendingNativeStateRestore } from '../lib/nativeStateBackup'
 import { hasStoredSecret, initializeSecretStore, VaultKeyLost } from '../lib/secretStore'
 import { readWalletFromStorage } from '../lib/storage'
-import { needsExternalSigner } from '../lib/wallet'
+import { needsExternalSigner, unsupportedSigner } from '../lib/wallet'
 import { type InitInfo, VaultRestoreContext } from '../providers/flow'
 import { LanguageProvider, useTranslation } from '../providers/language'
 import Button from './Button'
@@ -20,7 +20,7 @@ type Stage = 'opening' | 'unavailable' | 'unsupported' | 'restoring' | 'leftover
 
 const firstStage = (): Stage => {
   if (!isNativeHost()) return 'ready'
-  return needsExternalSigner(readWalletFromStorage()) ? 'unsupported' : 'opening'
+  return unsupportedSigner(readWalletFromStorage()) ? 'unsupported' : 'opening'
 }
 
 async function nextStage(): Promise<Stage> {

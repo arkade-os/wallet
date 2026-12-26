@@ -13,39 +13,53 @@ import { NavigationContext, Pages } from '../../../providers/navigation'
 import { useTranslation } from '../../../providers/language'
 import { isNativeHost } from '../../../lib/nativeBridge'
 import Button from '../../../components/Button'
+import { signerErrorText } from '../../../lib/signers/errorText'
+import { signerErrorOf } from '../../../lib/signers/types'
 
 export default function AppDfx() {
-  const { svcWallet } = useContext(WalletContext)
+  const { svcWallet, wallet, signerLink } = useContext(WalletContext)
+  const signer = wallet?.signer
+  const supported = !signer || signer.capabilities.includes('ecdsa')
   const { navigate } = useContext(NavigationContext)
   const { t } = useTranslation()
 
   const [dfxUrl, setDfxUrl] = useState<string | null>(null)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const login = t('signer.dfxLogin')
+
+  const authenticate = async () => {
+    if (!svcWallet || !supported || busy) return
+    setBusy(true)
+    setError('')
+    const sign = async () => {
+      const { offchainAddr } = await getReceivingAddresses(svcWallet)
+
+      const message = `By_signing_this_message,_you_confirm_that_you_are_the_sole_owner_of_the_provided_Blockchain_address._Your_ID:_${offchainAddr}`
+      const messageHash = sha256(new TextEncoder().encode(message))
+      const signatureBytes = await svcWallet.identity.signMessage(messageHash, 'ecdsa')
+      const signature = bytesToHex(signatureBytes)
+
+      return (
+        `https://app.dfx.swiss/buy/?address=${encodeURIComponent(offchainAddr)}` +
+        `&signature=${encodeURIComponent(signature)}&wallet=Arkade&headless=true`
+      )
+    }
+    try {
+      if (signer && !signerLink) return setError(t('signer.errorAbsent'))
+      setDfxUrl(await (signerLink ? signerLink.run(login, sign) : sign()))
+    } catch (cause) {
+      setError(signerErrorOf(cause) ? signerErrorText(cause) : t('apps.dfxConnectionFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
-    const authenticate = async () => {
-      if (!svcWallet) return
+    if (!signer && !signerLink) void authenticate()
+  }, [svcWallet, signer, signerLink])
 
-      try {
-        const { offchainAddr } = await getReceivingAddresses(svcWallet)
-
-        const message = `By_signing_this_message,_you_confirm_that_you_are_the_sole_owner_of_the_provided_Blockchain_address._Your_ID:_${offchainAddr}`
-        const messageHash = sha256(new TextEncoder().encode(message))
-        const signatureBytes = await svcWallet.identity.signMessage(messageHash, 'ecdsa')
-        const signature = bytesToHex(signatureBytes)
-
-        setDfxUrl(
-          `https://app.dfx.swiss/buy/?address=${encodeURIComponent(offchainAddr)}` +
-            `&signature=${encodeURIComponent(signature)}&wallet=Arkade&headless=true`,
-        )
-      } catch {
-        setError(true)
-      }
-    }
-    authenticate()
-  }, [svcWallet])
-
-  if (!dfxUrl && !error) return <LoadingLogo text={t('loading.connectingToDfx')} />
+  if (!dfxUrl && !error && !signer && !signerLink) return <LoadingLogo text={t('loading.connectingToDfx')} />
 
   return (
     <>
@@ -53,10 +67,17 @@ export default function AppDfx() {
       <Content>
         <Padded>
           <FlexCol gap='2rem' between>
-            {error ? (
-              <Text color='neutral-800' small thin wrap centered>
-                {t('apps.dfxConnectionFailed')}
-              </Text>
+            {!dfxUrl ? (
+              <>
+                {error || !supported ? (
+                  <Text color='neutral-800' small thin wrap centered>
+                    {error || t('signer.errorUnsupported')}
+                  </Text>
+                ) : null}
+                {supported && (signer || signerLink) ? (
+                  <Button label={login} onClick={authenticate} loading={busy} disabled={busy || !svcWallet} />
+                ) : null}
+              </>
             ) : isNativeHost() ? (
               <>
                 <Text wrap>{t('native.dfxContinue')}</Text>

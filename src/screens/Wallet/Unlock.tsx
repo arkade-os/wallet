@@ -5,13 +5,18 @@ import { consoleError } from '../../lib/logs'
 import { defaultPassword } from '../../lib/constants'
 import { isNativeHost } from '../../lib/nativeBridge'
 import NeedsPassword from '../../components/NeedsPassword'
+import Button from '../../components/Button'
+import ButtonsOnBottom from '../../components/ButtonsOnBottom'
+import Content from '../../components/Content'
+import ErrorMessage from '../../components/Error'
+import Padded from '../../components/Padded'
 import Header from '../../components/Header'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { useTranslation } from '../../providers/language'
 
 export default function Unlock() {
   const { navigate } = useContext(NavigationContext)
-  const { unlockWallet, unlockWithPasskey } = useContext(WalletContext)
+  const { wallet, unlockWallet, unlockWithPasskey } = useContext(WalletContext)
   const { t } = useTranslation()
 
   const [error, setError] = useState('')
@@ -26,7 +31,7 @@ export default function Unlock() {
       navigate(Pages.Wallet)
     } catch (err) {
       setUnlocking(false)
-      if (err instanceof Error && err.message === 'Invalid password') {
+      if (!wallet.signer && err instanceof Error && err.message === 'Invalid password') {
         return setError(t('unlock.invalidPassword'))
       }
       consoleError(err, 'error unlocking wallet')
@@ -51,6 +56,22 @@ export default function Unlock() {
   // While unlocking, render nothing — the boot animation from App.tsx
   // covers this loading state visually.
   if (unlocking) return null
+
+  if (wallet.signer) {
+    return (
+      <>
+        <Header text={t('signer.notOpened')} />
+        <Content>
+          <Padded>
+            <ErrorMessage error text={error || t('unlock.connectionFailed')} />
+          </Padded>
+        </Content>
+        <ButtonsOnBottom>
+          <Button onClick={() => handleUnlock('')} label={t('common.tryAgain')} />
+        </ButtonsOnBottom>
+      </>
+    )
+  }
 
   return (
     <>

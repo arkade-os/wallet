@@ -12,6 +12,7 @@ import { ConfigContext } from '../../providers/config'
 import { FlowContext } from '../../providers/flow'
 import { WalletContext } from '../../providers/wallet'
 import { NavigationContext, Pages } from '../../providers/navigation'
+import { fakeLink, fakeRecord } from '../components/signers/fakeLink'
 import {
   mockConfigContextValue,
   mockFlowContextValue,
@@ -142,6 +143,32 @@ function requestWallet(page: Pages, overlay = false) {
 }
 
 const payment = 'bitcoin:tb1qtest?amount=0.00000123'
+
+it('hosts one hardware prompt, blocks voucher links and clears Android renewal reminders', async () => {
+  const signerLink = fakeLink()
+  const wallet = { signer: fakeRecord, nextRollover: 1800000000 }
+  mailbox.push('https://arkade.money/#tarkadecash1test')
+  render(
+    <ConfigContext.Provider value={mockConfigContextValue}>
+      <WalletContext.Provider value={{ ...mockWalletContextValue, wallet, signerLink, dataReady: true }}>
+        <NativeAppShell>Home</NativeAppShell>
+      </WalletContext.Provider>
+    </ConfigContext.Provider>,
+  )
+  expect(await screen.findByText(/Arkade Cash vouchers are unavailable/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  expect(screen.queryByText(/Arkade Cash vouchers are unavailable/)).toBeNull()
+  expect(invoke).toHaveBeenCalledWith('plugin:wallet|configure_background', {
+    enabled: true,
+    nextExpiryMs: null,
+    messages: expect.objectContaining({ channel: 'Wallet reminders', title: 'Wallet reminder' }),
+  })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  act(() => signerLink.publish({ prompt: { kind: 'present', title: 'Check card', message: 'Hold the card.' } }))
+  expect(screen.getByRole('dialog', { name: 'Check card' })).toBeInTheDocument()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(signerLink.calls).toEqual(['cancel'])
+})
 
 async function openLinks(event: 'intent' | 'wallet:intent', ...urls: string[]) {
   await waitFor(() => expect(listeners.has(event)).toBe(true))

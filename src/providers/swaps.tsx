@@ -48,6 +48,8 @@ import {
 import { attachNativeSwapLifecycle, paymentsPaused, returnToForeground } from '../lib/nativeSwapLifecycle'
 import { asset, type Asset, type IntentFeeConfig, type NetworkName, type PaymentRouter } from '@arkade-os/sdk'
 import { generateSecretKey } from 'nostr-tools'
+import { hex } from '@scure/base'
+import { signerIdentity } from '../lib/signers/identity'
 import { BTC_ASSET_ID, findMarket } from '@arkade-os/swap/protocol'
 import {
   arkadeAsset,
@@ -113,6 +115,8 @@ export interface AcceptedLnReceive {
 }
 
 interface SwapsContextProps {
+  /** The live client whose pending work the user can authorize with a hardware wallet. */
+  signerClient?: SwapClient
   /** Native only. Resolves once every payment has stopped, with the function that lets them go on. */
   pauseForBackup: () => Promise<() => void>
   allMarkets: DiscoveredMarket[]
@@ -257,6 +261,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   const {
     dataReady,
     svcWallet,
+    signerLink,
     reloadWallet,
     setAssetSwaps,
     isVerifiedAsset,
@@ -270,6 +275,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
 
   const [markets, setMarkets] = useState<DiscoveredMarket[]>([])
+  const [signerClient, setSignerClient] = useState<SwapClient>()
   const cardsVersion = useSyncExternalStore(subscribeSolverCards, getSolverCardsVersion, getSolverCardsVersion)
   const discoveryScope = useMemo(
     () => ({ network: operatorInfo.network, cardsVersion }),
@@ -569,6 +575,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     if (!svcWallet || !operatorInfo.url || !operatorInfo.network) return
+    const signerKey = wallet.signer?.publicKey
+    if (Boolean(signerLink) !== Boolean(signerKey)) return
     if (backupDrain.current) return
     const network = operatorInfo.network as NetworkName
     let stopped = false
@@ -606,7 +614,15 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       restoredRef.current = false
 
       const started = (async () => {
-        const client = makeSwapClient(svcWallet, network, executorUrl)
+        const client =
+          signerLink && signerKey
+            ? makeSwapClient(
+                svcWallet,
+                network,
+                executorUrl,
+                signerIdentity(signerLink, hex.decode(signerKey), 'swaps'),
+              )
+            : makeSwapClient(svcWallet, network, executorUrl)
         const detachLifecycle = attachNativeSwapLifecycle(client)
         const dispose = client[Symbol.asyncDispose].bind(client)
         let disposing: Promise<void> | undefined
@@ -633,6 +649,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
         // so a failed restore cannot pin the app on the loading screen.
         try {
           await client.ready
+          if (signerLink && !stopped) setSignerClient(client)
           restoredRef.current = true
         } finally {
           await reloadRef.current().catch(consoleError)
@@ -679,6 +696,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
 
     const stop = () => {
       stopped = true
+      if (signerLink) setSignerClient(undefined)
       clearTimeout(firstLoad)
       for (const pending of auctionRequests.current.values()) pending.abort()
       auctionRequests.current.clear()
@@ -707,7 +725,16 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     // and its cache writes overwrite the entry the market read above serves
     // from. Rebuilding is the same stop and restore an unlock goes through.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion, executorUrl, resumed])
+  }, [
+    svcWallet,
+    operatorInfo.url,
+    operatorInfo.network,
+    cardsVersion,
+    executorUrl,
+    resumed,
+    signerLink,
+    wallet.signer?.publicKey,
+  ])
 
   const assertNotBackingUp = useCallback(() => {
     if (backupDrain.current) throw paymentsPaused()
@@ -736,10 +763,11 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       setResumed((count) => count + 1)
     }
     if (!backupDrain.current) {
+      const closing = signerLink?.close()
       const disposal = activeClient.current?.[Symbol.asyncDispose]()
       stopForBackup.current?.()
       stopMarkets.current?.()
-      backupDrain.current = Promise.all([clientsStopped.current, disposal])
+      backupDrain.current = Promise.all([clientsStopped.current, disposal, closing])
     }
     try {
       await backupDrain.current
@@ -1184,6 +1212,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     Boolean(emulatorPubkey)
   const value = useMemo(
     () => ({
+      signerClient,
       pauseForBackup,
       allMarkets: allMarketsRef.current,
       markets,
@@ -1208,6 +1237,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     // the actions close over these
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      signerClient,
       markets,
       discoveryReady,
       discoveryScope,

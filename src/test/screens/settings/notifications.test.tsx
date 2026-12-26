@@ -3,7 +3,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import Notifications from '../../../screens/Settings/Notifications'
 import { ConfigContext } from '../../../providers/config'
 import { BackupContext } from '../../../providers/backup'
-import { mockConfigContextValue } from '../mocks'
+import { mockConfigContextValue, mockWalletContextValue } from '../mocks'
+import { WalletContext } from '../../../providers/wallet'
+import { fakeRecord } from '../../components/signers/fakeLink'
 
 if (!window.PointerEvent) {
   Object.defineProperty(window, 'PointerEvent', {
@@ -145,6 +147,32 @@ describe('Notifications screen', () => {
     await waitFor(() => expect(nativeMock.status).toHaveBeenCalledOnce())
     expect(screen.getByTestId('toggle-notifications')).toHaveAttribute('data-checked', 'true')
     expect(screen.queryByText(/Allow Arkade notifications/)).not.toBeInTheDocument()
+  })
+
+  it('allows activity notifications without scheduling manual renewal on an Android card wallet', async () => {
+    nativeMock.android = true
+    vi.stubGlobal('__ARKADE_NATIVE__', { version: 1, platform: 'android' })
+    nativeMock.configure.mockResolvedValue({ permissionGranted: true })
+    try {
+      render(
+        <WalletContext.Provider
+          value={{ ...mockWalletContextValue, wallet: { signer: fakeRecord, nextRollover: 1800000000 } }}
+        >
+          <ConfigContext.Provider
+            value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, notifications: false } }}
+          >
+            <Notifications />
+          </ConfigContext.Provider>
+        </WalletContext.Provider>,
+      )
+      const toggle = screen.getByRole('switch', { name: 'Allow notifications' })
+      expect(toggle).toHaveAccessibleDescription(/while Arkade is open/)
+      fireEvent.click(toggle)
+      await waitFor(() => expect(nativeMock.configure).toHaveBeenCalledExactlyOnceWith(true, 0))
+      expect(notificationsMock.sendTestNotification).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('refreshes the reminder permission on foreground return without changing the saved preference', async () => {

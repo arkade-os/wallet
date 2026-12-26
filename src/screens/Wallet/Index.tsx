@@ -26,9 +26,17 @@ import { usePortfolioBalanceDisplay } from '../../hooks/usePortfolioBalanceDispl
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { BackupContext } from '@/providers/backup'
 import { useTranslation } from '../../providers/language'
+import SignerTasks from '../../components/signers/SignerTasks'
+import type { SignerLink } from '../../lib/signers/types'
+import { useSignerTasks } from '../../hooks/useSignerTasks'
+
+function HomeSignerTasks({ link }: { link: SignerLink }) {
+  const { tasks, onFinished } = useSignerTasks(link)
+  return <SignerTasks tasks={tasks} link={link} onFinished={onFinished} />
+}
 
 export default function Wallet() {
-  const { revalidatingOperator, operatorRevalidationFailed } = useContext(WalletContext)
+  const { signerLink, revalidatingOperator, operatorRevalidationFailed } = useContext(WalletContext)
   const { operatorInfo } = useContext(OperatorContext)
   const { announcement } = useContext(AnnouncementContext)
   const { config } = useContext(ConfigContext)
@@ -137,6 +145,7 @@ export default function Wallet() {
           <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
             <HomeQuickActions operatorUnavailable={operatorInfo.unreachable || Boolean(revalidatingOperator)} />
           </WalletStaggerChild>
+          {signerLink ? <HomeSignerTasks link={signerLink} /> : null}
           {hasHomeNotices ? (
             <WalletStaggerChild animate={shouldStagger}>
               <FlexCol gap='0.75rem'>

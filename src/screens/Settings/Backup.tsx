@@ -35,6 +35,26 @@ import { useTranslation } from '../../providers/language'
 
 export default function Backup() {
   const { wallet } = useContext(WalletContext)
+  const { t } = useTranslation()
+  if (!wallet.signer) return <SoftwareBackup />
+  return (
+    <>
+      <Header text={t('settings.backup')} back />
+      <Content>
+        <Padded>
+          <FlexCol gap='1rem'>
+            <Text wrap>{t('signer.lostText')}</Text>
+            <TextSecondary wrap>{t('backup.hardwareWallet')}</TextSecondary>
+            <NativeWalletBackup />
+          </FlexCol>
+        </Padded>
+      </Content>
+    </>
+  )
+}
+
+function SoftwareBackup() {
+  const { wallet } = useContext(WalletContext)
   const { config, updateConfig } = useContext(ConfigContext)
   const { backupConfig, fullBackup } = useContext(BackupContext)
 

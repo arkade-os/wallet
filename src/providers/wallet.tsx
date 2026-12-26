@@ -56,7 +56,12 @@ import { nsecToPrivateKey, getPrivateKey, noUserDefinedPassword } from '../lib/p
 import { hasMnemonic, getMnemonic, deriveNostrKeyFromMnemonic } from '../lib/mnemonic'
 import { passkeyMnemonic } from '../lib/passkey'
 import { resolveWalletMode } from '../lib/walletMode'
-import { calcBatchLifetimeMs, calcNextRollover, needsExternalSigner } from '../lib/wallet'
+import { calcBatchLifetimeMs, calcNextRollover, unsupportedSigner } from '../lib/wallet'
+import { hasStoredSecret } from '../lib/secretStore'
+import { driverForRecord } from '../lib/signers/drivers'
+import { createSignerLink } from '../lib/signers/link'
+import { signerIdentity } from '../lib/signers/identity'
+import { canJoinBatchSwap, SignerError, type SignerLink, type SignerRecordV1 } from '../lib/signers/types'
 import { setLoadingStatus } from '../lib/loadingStatus'
 import { hex } from '@scure/base'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
@@ -126,12 +131,15 @@ export interface ExecutorSettlement {
 const noExecutorSettlement: ExecutorSettlement = { status: 'no-executor' }
 
 export interface WalletContextProps {
+  signerLink?: SignerLink
   cashRecords?: CashRecord[]
   pendingCashToken?: { current?: string }
   issueCash?: (amount: number) => Promise<CashRecord>
   claimCash?: (token: string) => Promise<{ record: CashRecord; swept: number; recovering: number }>
   refreshCash?: () => Promise<CashRecord[]>
   initWallet: (credentials: {
+    signer?: SignerRecordV1
+    link?: SignerLink
     mnemonic?: string
     privateKey?: Uint8Array
     walletMode?: ServiceWorkerWalletMode
@@ -306,6 +314,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const walletLoaded = true
   const [initialized, setInitialized] = useState<boolean>(false)
   const [svcWallet, setSvcWallet] = useState<WalletRuntime>()
+  const signerLink = useRef<SignerLink>()
   const [dataReady, setDataReady] = useState(false)
   const [syncing, setSyncing] = useState(() => Boolean(wallet.pubkey))
   const [operatorRevalidation, setOperatorRevalidation] = useState<'ready' | 'checking' | 'failed'>('ready')
@@ -467,11 +476,28 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   useEffect(() => {
+    const link = signerLink.current
+    if (!link || !(svcWallet instanceof ForegroundWallet)) return
+    const pause = () => link.cancel()
+    const resume = () => {
+      if (!svcWallet.closing) void svcWallet.refreshExecutorWatches().catch(consoleError)
+    }
+    window.addEventListener('arkade-native-paused', pause)
+    window.addEventListener('arkade-native-resumed', resume)
     return () => {
-      if (!isNativeHost() || !initAbortRef.current) return
+      window.removeEventListener('arkade-native-paused', pause)
+      window.removeEventListener('arkade-native-resumed', resume)
+    }
+  }, [svcWallet])
+
+  useEffect(() => {
+    return () => {
+      if (!isNativeHost() || (!initAbortRef.current && !signerLink.current)) return
+      const closing = signerLink.current?.close()
+      signerLink.current = undefined
       abortInitSession()
       stopWatchingWallet()
-      void ForegroundWallet.close().catch(consoleError)
+      void Promise.all([closing, ForegroundWallet.close()]).catch(consoleError)
     }
   }, [])
 
@@ -678,6 +704,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
 
     const detectPasswordState = async () => {
+      if (wallet.signer) return true
       if (wallet.passkeyPrf) return false // only its passkey opens it
       if (hasMnemonic()) {
         try {
@@ -703,7 +730,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       cancelled = true
     }
-  }, [wallet.pubkey])
+  }, [wallet.pubkey, wallet.signer?.driver])
 
   // Local history must be usable even when the swap client's restore needs the indexer.
   const wasOperatorUnreachable = useRef(operatorInfo.unreachable)
@@ -1026,6 +1053,10 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
   const initSvcWorkerWallet = async (params: InitSvcWorkerWalletParams): Promise<boolean> => {
     const signal = startInitSession()
+    if (svcWallet && signerLink.current) {
+      await signerLink.current.close()
+      if (signal.aborted) return false
+    }
     return runInitAttempt(signal, params.identity, params)
   }
 
@@ -1047,8 +1078,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     } = params
     try {
       setLoadingStatus(t('loading.startingWallet'))
-      const mode = walletMode ?? config.walletMode ?? 'static'
-      const settlementConfig = { vtxoThreshold: wallet.thresholdMs ? Math.floor(wallet.thresholdMs / 1000) : 1 }
+      const manual = Boolean(signerLink.current)
+      const mode = manual ? 'static' : (walletMode ?? config.walletMode ?? 'static')
+      const settlementConfig = manual
+        ? false
+        : { vtxoThreshold: wallet.thresholdMs ? Math.floor(wallet.thresholdMs / 1000) : 1 }
 
       const openServiceWorkerWallet = async () => {
         const walletRepository = new IndexedDBWalletRepository()
@@ -1170,7 +1204,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       }
 
       // Safe on every unlock: watches are keyed by txid and the confirmation queue ignores a key it already holds.
-      resumeLnurlConfirmations()
+      if (!manual) resumeLnurlConfirmations()
       // Receives that completed while the wallet was closed are the ones it can
       // never witness first-hand, so pull them once the wallet is usable.
       // Deliberately not awaited: an unreachable lnurl-server must cost the
@@ -1196,6 +1230,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         if (!signal.aborted) reloadWallet(svcWallet).catch(consoleError)
       }
       const refreshLnurlActivity = (isCurrentSession?: () => boolean) => {
+        if (manual) return
         syncLnurl(isCurrentSession)
           .then((synced) => {
             if (synced > 0) reloadAfterSync()
@@ -1270,7 +1305,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       // Cancel any pending reload from a previous wallet instance
       clearTimeout(reloadTimerRef.current)
       lnurlResyncRef.current?.cancel()
-      lnurlResyncRef.current = lnurlResyncOnPayment(syncLnurl, reloadAfterSync)
+      lnurlResyncRef.current = manual ? undefined : lnurlResyncOnPayment(syncLnurl, reloadAfterSync)
 
       const scheduleReload = () => {
         // Debounced reload: short delay lets the indexer update its cache.
@@ -1345,7 +1380,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       // Renew expiring coins on startup. The SDK leaves coins under a live Executor renewal watch to the
       // Executor until half its window before expiry; the rest are the wallet's to renew: coins at its own
       // address, those still at a contract of the retired delegator, and the Executor's if it never came.
-      vtxoMgr.renewVtxos().catch(() => {})
+      if (!manual) vtxoMgr.renewVtxos().catch(() => {})
       return true
     } catch (err) {
       if (signal.aborted) return false
@@ -1391,20 +1426,15 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     try {
       await startWallet(credentials)
     } catch (error) {
+      if (credentials.link && credentials.link !== signerLink.current) await credentials.link.close()
       // A native wallet that is already open must not run on behind the error. The caller sets the state to return to.
       if (isNativeHost()) await lockWallet('authenticated')
       throw error
     }
   }
 
-  const startWallet = async (credentials: {
-    mnemonic?: string
-    privateKey?: Uint8Array
-    walletMode?: ServiceWorkerWalletMode
-    restoring?: boolean
-    passkeyUnlock?: InitInfo['passkeyUnlock']
-  }) => {
-    if (needsExternalSigner(wallet))
+  const startWallet = async (credentials: Parameters<WalletContextProps['initWallet']>[0]) => {
+    if (unsupportedSigner(wallet))
       throw new Error('This build does not support the stored wallet. Your wallet data is preserved.')
     const operatorUrl = operatorInfo.url
     const network = operatorInfo.network as NetworkName
@@ -1419,7 +1449,31 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
     const executorUrl = config.executor ? getExecutorUrlForNetwork(network) : undefined
 
-    if (credentials.mnemonic) {
+    const { signer, link } = credentials
+    if (signer || link || wallet.signer || signerLink.current) {
+      const driver = driverForRecord(signer, network, wallet.pubkey || signer?.publicKey)
+      if (
+        !isNativeHost() ||
+        !signer ||
+        !driver ||
+        (link && driver !== link.driver) ||
+        (wallet.pubkey && (!wallet.signer || wallet.signer.driver !== signer.driver || wallet.network !== network)) ||
+        credentials.mnemonic ||
+        credentials.privateKey ||
+        credentials.passkeyUnlock ||
+        hasStoredSecret()
+      )
+        throw new SignerError('unsupported')
+      const current = link ?? createSignerLink({ driver, network })
+      if (signerLink.current && signerLink.current !== current) void signerLink.current.close()
+      signerLink.current = current
+      current.adopt(signer, (next) => {
+        if (signerLink.current === current) updateWallet((prev) => ({ ...prev, signer: next }))
+      })
+      pubkey = signer.publicKey
+      identity = signerIdentity(current, hex.decode(pubkey), 'wallet')
+      walletMode = 'static'
+    } else if (credentials.mnemonic) {
       const mnemonicIdentity = MnemonicIdentity.fromMnemonic(credentials.mnemonic, { isMainnet: isMainnet(network) })
       identity = mnemonicIdentity
       pubkey = hex.encode(await mnemonicIdentity.compressedPublicKey())
@@ -1451,34 +1505,41 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     })
     if (!didInit) return
     cashStoreRef.current = undefined
-    const secret = credentials.mnemonic
-      ? deriveNostrKeyFromMnemonic(credentials.mnemonic, isMainnet(network))
-      : credentials.privateKey!
-    cashStoreRef.current = encryptedSecretStorage(secret)
-    const keyId = hex.encode(secret)
-    let loadFailed = false
-    const local =
-      cashKeyRef.current && cashKeyRef.current !== keyId
-        ? await cashStoreRef.current.clear().then(() => [])
-        : await cashStoreRef.current.load().catch((error) => {
-            consoleError(error, 'Failed to load Cash vouchers')
-            loadFailed = true
-            return []
-          })
-    const restored = getCashRecords()
-    const records = mergeCash(local, restored)
-    if (!loadFailed) await cashStoreRef.current.save(records)
-    cashKeyRef.current = keyId
-    setCashRecords(records)
+    if (signer) {
+      updateConfig({ ...config, pubkey, walletMode, nostrBackup: false })
+    } else {
+      const secret = credentials.mnemonic
+        ? deriveNostrKeyFromMnemonic(credentials.mnemonic, isMainnet(network))
+        : credentials.privateKey!
+      cashStoreRef.current = encryptedSecretStorage(secret)
+      const keyId = hex.encode(secret)
+      let loadFailed = false
+      const local =
+        cashKeyRef.current && cashKeyRef.current !== keyId
+          ? await cashStoreRef.current.clear().then(() => [])
+          : await cashStoreRef.current.load().catch((error) => {
+              consoleError(error, 'Failed to load Cash vouchers')
+              loadFailed = true
+              return []
+            })
+      const restored = getCashRecords()
+      const records = mergeCash(local, restored)
+      if (!loadFailed) await cashStoreRef.current.save(records)
+      cashKeyRef.current = keyId
+      setCashRecords(records)
+    }
     openedThisSession.current = true
     // One write with the pubkey: a failed init leaves no unlock method on a wallet that has none.
-    updateWallet((current) => ({ ...current, network, operatorUrl, pubkey, ...credentials.passkeyUnlock }))
+    updateWallet((current) => ({ ...current, network, operatorUrl, pubkey, signer, ...credentials.passkeyUnlock }))
     setInitialized(true)
   }
 
   const unlockWallet = async (password: string) => {
     try {
-      if (hasMnemonic()) {
+      if (wallet.signer) {
+        setAuthState('authenticated')
+        await initWallet({ signer: wallet.signer })
+      } else if (hasMnemonic()) {
         const mnemonic = await getMnemonic(password)
         setAuthState('authenticated')
         await initWallet({ mnemonic })
@@ -1526,7 +1587,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       })
     } catch (error) {
       // The old native wallet is closed by now, so without this the app would wait for it on the loading screen.
-      if (isNativeHost()) await lockWallet((await noUserDefinedPassword()) ? 'passwordless' : 'locked')
+      if (isNativeHost()) await lockWallet(wallet.signer || (await noUserDefinedPassword()) ? 'passwordless' : 'locked')
       throw error
     }
   }
@@ -1535,6 +1596,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     const session = startInitSession()
     stopWatchingWallet()
     try {
+      if (signerLink.current) await signerLink.current.close()
+      session.throwIfAborted()
       return await ForegroundWallet.whileClosed(action)
     } finally {
       // A lock or a newer start has taken over. A failed start shows the unlock, so it must not hide the result.
@@ -1610,6 +1673,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   })
 
   const lockWallet = async (nextAuthState: WalletAuthState = 'locked') => {
+    const closing = signerLink.current?.close()
+    signerLink.current = undefined
     abortInitSession()
     if (!svcWallet && !isNativeHost()) throw new Error('Service worker not initialized')
     stopWatchingWallet()
@@ -1628,7 +1693,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     assetMetadataFailures.current = new Map()
     assetMetadataFetches.current = new Set()
     assetMetadataPrefetchRunning.current = null
-    if (isNativeHost()) await ForegroundWallet.close()
+    if (isNativeHost()) await Promise.all([closing, ForegroundWallet.close()])
   }
 
   const resetWallet = async () => {
@@ -1643,10 +1708,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const eraseWallet = async () => {
+    const closing = signerLink.current?.close()
     // Aborting the session stops the LNURL history sync writing, so the purge below has nothing racing it.
     abortInitSession()
     lnurlResyncRef.current?.cancel()
     if (!svcWallet) throw new Error('Service worker not initialized')
+    if (closing) await closing
     // Before anything destructive, and fatal: these records hold preimages, so a
     // reset that completed without them gone would hand the next wallet the
     // previous one's payment history. Rejecting here leaves the wallet intact,
@@ -1678,6 +1745,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       await svcWallet.contractRepository.clear()
     }
     openedThisSession.current = false
+    signerLink.current = undefined
     setDataReady(false)
     setBooting(false)
     hasLoadedOnce.current = false
@@ -1687,6 +1755,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const settlePreconfirmed = async () => {
+    const link = signerLink.current
+    if (link && !canJoinBatchSwap(link.driver, link.getSnapshot().transport)) throw new SignerError('unsupported')
     if (operatorInfo.unreachable) throw new Error(t('init.operatorUnreachable'))
     if (revalidatingOperator) {
       throw new Error(t(operatorRevalidation === 'failed' ? 'wallet.operatorSignerUnverified' : 'wallet.syncing'))
@@ -1718,6 +1788,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     <WalletContext.Provider
       value={{
         authState,
+        signerLink: svcWallet && signerLink.current,
         initWallet,
         isLocked,
         initialized,

@@ -23,6 +23,7 @@ test('native, build and bridge files need a native build; web code and docs do n
     'rust-toolchain.toml',
     'vite.config.ts',
     'src/lib/nativeBridge.ts',
+    'src/lib/signers/drivers/smartcard.ts',
     'src/components/NativeScanner.tsx',
     '.github/workflows/native-platforms.yml',
   ]

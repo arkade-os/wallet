@@ -1,4 +1,4 @@
-import { useContext } from 'react'
+import { lazy, Suspense, useContext } from 'react'
 import Lock from './Lock'
 import Notifications from './Notifications'
 import Backup from './Backup'
@@ -8,7 +8,8 @@ import Vtxos from './Vtxos'
 import NotesForm from '../Wallet/Notes/Form'
 import Operator from './Operator'
 import Support from './Support'
-import { OptionsContext } from '../../providers/options'
+import { OptionsContext, useWalletOptions } from '../../providers/options'
+import { WalletContext } from '../../providers/wallet'
 import SettingsMenu from './Menu'
 import Logs from './Logs'
 import { SettingsOptions } from '../../lib/types'
@@ -26,8 +27,14 @@ import LanguageSettings from './Language'
 import Lnurl from './Lnurl'
 import Cash from '../Wallet/Cash/Index'
 import Contacts from './Contacts'
+import LoadingLogo from '../../components/LoadingLogo'
 
-function settingsContent(option: SettingsOptions): JSX.Element {
+const Signer = lazy(() => import('./Signer'))
+
+function SettingsContent({ option }: { option: SettingsOptions }): JSX.Element {
+  const { wallet, signerLink } = useContext(WalletContext)
+  const options = useWalletOptions()
+  if (option !== SettingsOptions.Menu && !options.some((row) => row.option === option)) return <SettingsMenu />
   switch (option) {
     case SettingsOptions.Menu:
       return <SettingsMenu />
@@ -67,6 +74,13 @@ function settingsContent(option: SettingsOptions): JSX.Element {
       return <Password />
     case SettingsOptions.Reset:
       return <Reset />
+    case SettingsOptions.Signer:
+      if (!wallet.signer || !signerLink) return <SettingsMenu />
+      return (
+        <Suspense fallback={<LoadingLogo />}>
+          <Signer record={wallet.signer} link={signerLink} />
+        </Suspense>
+      )
     case SettingsOptions.Operator:
       return <Operator />
     case SettingsOptions.Support:
@@ -87,7 +101,7 @@ export default function Settings() {
 
   return (
     <SettingsPageTransition direction={direction} optionKey={String(option)}>
-      {settingsContent(option)}
+      <SettingsContent option={option} />
     </SettingsPageTransition>
   )
 }

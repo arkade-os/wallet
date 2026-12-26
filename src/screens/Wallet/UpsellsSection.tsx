@@ -44,8 +44,9 @@ function UpsellCard({ icon, title, description, testId, disabled, onClick }: Ups
  */
 export default function UpsellsSection() {
   const { navigate } = useContext(NavigationContext)
-  const { booting, dataReady } = useContext(WalletContext)
+  const { booting, dataReady, wallet } = useContext(WalletContext)
   const { t } = useTranslation()
+  if (wallet.signer && !wallet.signer.capabilities.includes('ecdsa')) return null
   const homeBusy = Boolean(booting) && !dataReady
 
   const handleBuySell = () => {

@@ -34,7 +34,9 @@ export default function Checkbox({ checked: controlled, onChange, text }: Checkb
         onCheckedChange={handleChange}
         className='size-6 rounded-md data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground'
       />
-      <Text small>{text}</Text>
+      <Text small wrap>
+        {text}
+      </Text>
     </label>
   )
 }

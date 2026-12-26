@@ -3,7 +3,8 @@
 This Tauri host embeds the existing wallet's production build and published SDK.
 Wallet screens, routing, swaps and activity remain in the shared React application.
 The host provides protected credentials, SQLite repositories, QR scanning, backups,
-payment links, notifications and platform lifecycle events to the bundled main window.
+payment links, notifications, signatures of smart cards and platform lifecycle events to
+the bundled main window.
 
 ## Windows
 
@@ -26,7 +27,7 @@ generate and prepare the local Android project, then `pnpm native:android` or
 `pnpm native:android:build --debug --apk --target aarch64`.
 
 Shared preparation and packaging scripts live in `android/`. They configure SDK 36,
-AndroidX, optional camera support, notification permission and OS backup exclusions.
+AndroidX, optional camera and NFC support, notification permission and OS backup exclusions.
 Existing Android project changes are retained and incompatible templates fail before
 building. Camera permission is requested through the normal runtime prompt.
 
@@ -40,7 +41,8 @@ Other failures remain errors; no Windows policy is changed.
 Build on the matching desktop OS using `pnpm native:linux:build` or
 `pnpm native:macos:build`. Linux requires Tauri's WebKitGTK prerequisites, a Secret
 Service provider for protected credentials, and XDG Desktop Portal with a GTK/KDE
-backend for backup pickers. The Debian package recommends those runtime services.
+backend for backup pickers. Smart card readers need `pcscd`. The Debian package
+recommends those runtime services.
 macOS uses the system Keychain and requires Xcode tools.
 
 The macOS commands and the `init` commands for Android and iOS generate their icons
@@ -64,7 +66,7 @@ Commands of the `wallet` plugin reject with `CODE` or `CODE: detail`. The detail
 the log and must not repeat arguments; the frontend shows its own translated text. The
 codes are `USER_CANCELLED`, `BUSY`, `INVALID_FILE`, `WRITE_FAILED`, `KEY_LOST`,
 `VAULT_LOCKED` and `UNAVAILABLE`. `wallet-sql` uses `NOT_EMPTY` and `INVALID_BACKUP` in
-the same way.
+the same way. The `smartcard` plugin has [its own README](plugins/smartcard/README.md).
 
 Software credentials use the platform credential vault, with no plaintext fallback.
 Android OS backups exclude wallet data; recovery uses the explicit encrypted export

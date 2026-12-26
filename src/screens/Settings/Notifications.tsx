@@ -62,7 +62,10 @@ export default function Notifications() {
         return
       }
       const permission = await requestPermission()
-      const status = await configureNativeBackground(permission, nextNativeReminder ?? wallet.nextRollover)
+      const status = await configureNativeBackground(
+        permission,
+        wallet.signer ? 0 : (nextNativeReminder ?? wallet.nextRollover),
+      )
       if (native) setBackground(status)
       const notifications = permission && (!native || status?.permissionGranted === true)
       if (notifications) sendTestNotification()
@@ -76,13 +79,14 @@ export default function Notifications() {
     }
   }
 
-  const subText = native
-    ? t('native.notificationsAndroid')
-    : isNativeHost()
-      ? t('native.notificationsWhileOpen')
-      : notificationApiSupport
-        ? t('settings.notificationsIntro')
-        : t('settings.notificationsUnsupported')
+  const subText =
+    native && !wallet.signer
+      ? t('native.notificationsAndroid')
+      : isNativeHost()
+        ? t('native.notificationsWhileOpen')
+        : notificationApiSupport
+          ? t('settings.notificationsIntro')
+          : t('settings.notificationsUnsupported')
 
   return (
     <>

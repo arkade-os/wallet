@@ -50,10 +50,11 @@ export default function NotesRedeem() {
   if (!svcWallet) return <LoadingLogo text={t('common.loading')} />
 
   const handleRedeem = async () => {
-    if (operatorUnavailable) return
+    if (operatorUnavailable || redeeming) return
     setError('')
     setRedeeming(true)
     try {
+      // The note supplies the spending key. No wallet signature is needed.
       await redeemNotes(svcWallet, [noteInfo.note])
       navigate(Pages.NotesSuccess)
     } catch (err) {

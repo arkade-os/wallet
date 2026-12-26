@@ -13,6 +13,7 @@ import {
 } from './nativeRepositories'
 import { getSecretStore, hasSecret, type SecretKey } from './secretStore'
 import { clearStorage, getStorageItem } from './storage'
+import { driverForRecord } from './signers/drivers'
 import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
 
 const FORMAT = 'arkade-native-state'
@@ -650,8 +651,12 @@ function validatePayload(input: unknown): NativeStatePayload {
     if (credentials[key] !== null) {
       assert(text(credentials[key], 64 * 1024).length > 0 && bytes(credentials[key]).length >= 44)
     }
-  assert(wallet.signer === undefined)
-  assert(credentialKeys.filter((key) => credentials[key] !== null).length === 1)
+  const keys = credentialKeys.filter((key) => credentials[key] !== null)
+  if (wallet.signer === undefined) assert(keys.length === 1)
+  else {
+    assert(keys.length === 0 && config.walletMode === 'static')
+    assert(driverForRecord(wallet.signer, value.network, publicKey))
+  }
   delete wallet.passkeyId
   delete wallet.passkeyRpId
   wallet.lockedByBiometrics = false

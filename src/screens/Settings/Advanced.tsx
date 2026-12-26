@@ -1,6 +1,6 @@
 import { useContext } from 'react'
 import Header from './Header'
-import { options } from '../../providers/options'
+import { useWalletOptions } from '../../providers/options'
 import Content from '../../components/Content'
 import { SettingsOptions, SettingsSections } from '../../lib/types'
 import Menu from '../../components/Menu'
@@ -15,7 +15,7 @@ export default function Advanced() {
   const { devMode } = useContext(DevModeContext)
   const { operatorInfo } = useContext(OperatorContext)
   const { t } = useTranslation()
-  const rows = options
+  const rows = useWalletOptions()
     .filter((o) => o.section === SettingsSections.Advanced)
     .filter((o) => o.option !== SettingsOptions.Contracts || devMode)
     .filter((o) => o.option !== SettingsOptions.Operator || !isMainnet(operatorInfo.network))

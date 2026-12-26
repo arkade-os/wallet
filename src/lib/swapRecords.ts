@@ -164,7 +164,7 @@ const stringField = (bag: Record<string, unknown> | undefined, key: string): str
   return typeof value === 'string' && value ? value : undefined
 }
 
-const loadRecords = async (): Promise<SwapRecord[]> =>
+export const loadRecords = async (): Promise<SwapRecord[]> =>
   (await collectPages<SwapRecord, string>((page) => assetSwapRepository.getSwapRecordsPage(page))).filter(
     readableRecord,
   )

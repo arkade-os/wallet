@@ -17,6 +17,7 @@ import { WalletContext } from '../providers/wallet'
 import { ConfigContext } from '../providers/config'
 import { useTranslation } from '../providers/language'
 import Button from './Button'
+import SignerPrompt from './signers/SignerPrompt'
 
 const ROOT_SCREENS = new Set([Pages.Wallet, Pages.Init, Pages.Unlock, Pages.Loading, Pages.Unavailable])
 const MAX_WAITING = 8
@@ -24,15 +25,16 @@ const MAX_WAITING = 8
 export default function NativeAppShell({ children }: { children: ReactNode }) {
   const { screen, goBack, navigate } = useContext(NavigationContext)
   const { appIntent, setAppIntent, setNoteInfo } = useContext(FlowContext)
-  const { reloadWallet, wallet, authState, initialized, dataReady, pendingCashToken, nextNativeReminder } =
+  const { reloadWallet, wallet, signerLink, authState, initialized, dataReady, pendingCashToken, nextNativeReminder } =
     useContext(WalletContext)
-  const reminder = nextNativeReminder ?? wallet.nextRollover
+  const reminder = wallet.signer ? 0 : (nextNativeReminder ?? wallet.nextRollover)
   const { config, configLoaded } = useContext(ConfigContext)
   const { t, language } = useTranslation()
   const [queue, setQueue] = useState<NativeIntent[]>([])
   const [incoming] = queue
   const [overflow, setOverflow] = useState(false)
   const [linkFailed, setLinkFailed] = useState(false)
+  const [voucherLink, setVoucherLink] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [resumeCount, setResumeCount] = useState(0)
   const overlayCount = useSyncExternalStore(subscribeNativeBack, getNativeBackCount)
@@ -51,6 +53,7 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
   const seen = useRef<{ url: string; at: number }>()
   const open = (intent: NativeIntent) => {
     if (intent.status === 'cash') {
+      if (wallet.signer) return setVoucherLink(true)
       if (!pendingCashToken) return setAppIntent({ status: 'invalid', error: 'bad-request' })
       pendingCashToken.current = intent.token
       navigate(Pages.CashClaim)
@@ -58,8 +61,8 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
       setNoteInfo({ note: intent.note, satoshis: intent.satoshis })
     } else setAppIntent(intent)
   }
-  const current = useRef({ appIntent, canOpen, open, busy: false, waiting: 0 })
-  current.current = { appIntent, canOpen, open, busy: !!incoming, waiting: queue.length }
+  const current = useRef({ appIntent, canOpen, open, hardware: !!wallet.signer, busy: false, waiting: 0 })
+  current.current = { appIntent, canOpen, open, hardware: !!wallet.signer, busy: !!incoming, waiting: queue.length }
   useNativeHostEvents({
     backEnabled: overlayCount > 0 || !ROOT_SCREENS.has(screen) || Boolean(appIntent),
     onBack: () => {
@@ -86,6 +89,7 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
         return
       const intent = nativeAppIntent(url)
       if (!intent) return
+      if (intent.status === 'cash' && current.current.hardware) return setVoucherLink(true)
       seen.current = { url, at: Date.now() }
       const state = current.current
       if (!state.busy && state.canOpen(intent)) {
@@ -127,6 +131,12 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
   if (!isNativeHost()) return <>{children}</>
   return (
     <div className='native-app-shell'>
+      {wallet.signer && voucherLink ? (
+        <div role='status' className='native-incoming-link'>
+          <p>{t('cash.unavailableForWallet')}</p>
+          <Button secondary label={t('common.dismiss')} onClick={() => setVoucherLink(false)} />
+        </div>
+      ) : null}
       {linkFailed ? (
         <div role='alert' className='native-incoming-link'>
           <p>{t('native.linkFailed')}</p>
@@ -160,6 +170,7 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
       <div className='native-app-content' data-wallet-locked={authState === 'locked'}>
         {children}
       </div>
+      {signerLink ? <SignerPrompt link={signerLink} /> : null}
     </div>
   )
 }

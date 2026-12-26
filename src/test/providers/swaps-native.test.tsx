@@ -5,6 +5,9 @@ import { SwapsContext, SwapsProvider } from '../../providers/swaps'
 import { WalletContext } from '../../providers/wallet'
 import { OperatorContext } from '../../providers/operator'
 import { mockOperatorContextValue, mockWalletContextValue } from '../screens/mocks'
+import { createSignerLink } from '../../lib/signers/link'
+import type { SignerLink, SignerRecordV1 } from '../../lib/signers/types'
+import { fakeCard, fakeDevice, recordOf, secretOf } from '../lib/signers/fakes'
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
@@ -50,15 +53,20 @@ function Capture() {
   context = useContext(SwapsContext)
   return null
 }
-const tree = (svcWallet?: object) => (
+const tree = (svcWallet?: object, signerLink?: SignerLink, signer?: SignerRecordV1) => (
   <OperatorContext.Provider value={mockOperatorContextValue}>
     <WalletContext.Provider
       value={{
         ...mockWalletContextValue,
         dataReady: true,
         svcWallet: svcWallet as never,
+        signerLink,
         reloadWallet: mocks.reload,
-        wallet: { nextRollover: 0, ...(svcWallet ? { pubkey: `02${'11'.repeat(32)}` } : {}) },
+        wallet: {
+          nextRollover: 0,
+          signer,
+          ...(svcWallet ? { pubkey: signer?.publicKey ?? `02${'11'.repeat(32)}` } : {}),
+        },
       }}
     >
       <SwapsProvider>
@@ -89,6 +97,31 @@ it('builds the shared swap client for a software wallet', async () => {
   mount()
   await waitFor(() => expect(mocks.create).toHaveBeenCalled())
   expect(mocks.create.mock.calls[0].slice(0, 2)).toEqual([{ identity: {} }, 'regtest'])
+  expect(mocks.create.mock.calls[0]).toHaveLength(3)
+  expect(context.signerClient).toBeUndefined()
+})
+
+it('gives the client a separate signing identity and drains it before a backup', async () => {
+  mocks.host = true
+  const card = fakeCard()
+  const device = fakeDevice({ card, pin: false })
+  const link = createSignerLink({ driver: device.driver, network: 'regtest' })
+  const signer = recordOf(card)
+  link.adopt(signer)
+  const close = vi.spyOn(link, 'close')
+  const wallet = { identity: {} }
+  render(tree(wallet, link, signer))
+  await waitFor(() => expect(context.signerClient).toBeDefined())
+  const [original, , , identity] = mocks.create.mock.calls[0]
+  expect(original).toBe(wallet)
+  expect(identity).not.toBe(wallet.identity)
+  const sign = () => identity.signMessage(secretOf(5), 'ecdsa')
+  await expect(link.run('Pay', sign)).rejects.toMatchObject({ kind: 'refused' })
+  expect(device.log).toEqual([])
+  await expect(link.run('Complete swap', sign, { swaps: true })).resolves.toHaveLength(64)
+  await act(() => context.pauseForBackup())
+  expect(close).toHaveBeenCalledOnce()
+  expect(context.signerClient).toBeUndefined()
 })
 
 it('builds the client only when the app returns from the background', async () => {

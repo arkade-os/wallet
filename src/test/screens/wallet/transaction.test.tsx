@@ -18,6 +18,7 @@ import {
   mockBackupContextValue,
 } from '../mocks'
 import { OperatorContext } from '../../../providers/operator'
+import { cardPayment } from '../signerPayment'
 import { WalletContext } from '../../../providers/wallet'
 import { NavigationContext } from '../../../providers/navigation'
 import { BackupContext } from '../../../providers/backup'
@@ -111,7 +112,7 @@ function CancellationHarness({
 
 const recoverableSwap: AssetSwap = { ...pendingSwap, status: 'recoverable' }
 
-function RecoveryHarness({ recover }: { recover: (id: string) => Promise<boolean> }) {
+function RecoveryHarness({ recover, wallet = {} }: { recover: (id: string) => Promise<boolean>; wallet?: object }) {
   const [swaps, setSwaps] = useState([recoverableSwap])
   const recoverSwap = async (id: string) => {
     const recovered = await recover(id)
@@ -127,7 +128,7 @@ function RecoveryHarness({ recover }: { recover: (id: string) => Promise<boolean
           <BackupContext.Provider value={mockBackupContextValue}>
             <OperatorContext.Provider value={mockOperatorContextValue}>
               <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo: pendingSwapTx }}>
-                <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [pendingSwapTx] } as any}>
+                <WalletContext.Provider value={{ ...mockWalletContextValue, ...wallet, txs: [pendingSwapTx] } as any}>
                   <SwapsContext.Provider value={{ swaps, cancelSwap: vi.fn(), recoverSwap } as any}>
                     <LimitsContext.Provider value={mockLimitsContextValue}>
                       <Transaction />
@@ -153,6 +154,22 @@ const confirmRecover = async () => {
 }
 
 describe('Transaction screen — recoverable swap', () => {
+  it('leaves a cancelled swap recovery available and authorizes the retry as swap work', async () => {
+    const card = cardPayment()
+    const recover = vi.fn(async () => {
+      await card.sign('swaps')
+      return true
+    })
+    render(<RecoveryHarness recover={recover} wallet={card.context} />)
+    await confirmRecover()
+    await card.cancel()
+    expect(recover).not.toHaveBeenCalled()
+    await confirmRecover()
+    await card.approve()
+    await waitFor(() => expect(screen.getByTestId('Status')).toHaveTextContent('Cancelled'))
+    expect(recover).toHaveBeenCalledOnce()
+  })
+
   it('offers recovery instead of cancel, and leaves the branch once the deposit is home', async () => {
     let finish: (recovered: boolean) => void = () => {}
     const recover = vi.fn(

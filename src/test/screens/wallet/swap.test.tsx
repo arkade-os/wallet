@@ -1,4 +1,5 @@
 import userEvent from '@testing-library/user-event'
+import { cardPayment } from '../signerPayment'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import createFetchMock from 'vitest-fetch-mock'
@@ -388,8 +389,9 @@ describe('Wallet swap flow', () => {
     expect(acceptSwapQuote.mock.calls[0][1]).not.toHaveProperty('fromFiatAmount')
   })
 
-  const reviewSatsToBrl = async () => {
+  const reviewSatsToBrl = async (wallet = {}) => {
     const view = renderSwap({
+      wallet,
       config: { currency: Currencies.USD, unit: Unit.SATS },
       fiat: { toFiat: () => 0, fromFiat: () => 0, fromFiatAmount: () => 0, toFiatAmount: () => 0 },
       flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },
@@ -436,6 +438,55 @@ describe('Wallet swap flow', () => {
     } finally {
       now.mockRestore()
     }
+  })
+
+  it('asks for the PIN before a firm quote and keeps it for review if the price fell', async () => {
+    const card = cardPayment()
+    quoteExchange.mockImplementationOnce(async (plan) => firmQuote(plan, plan.receive.atomic - 1n))
+    acceptSwapQuote.mockImplementationOnce(async () => {
+      await expect(card.sign('swaps')).rejects.toMatchObject({ kind: 'refused' })
+      await card.sign()
+      return pendingSwap
+    })
+    await reviewSatsToBrl(card.context)
+    expect(await screen.findByText(/The card cannot show it/)).toBeInTheDocument()
+    confirm()
+    await card.cancel()
+    expect(quoteExchange).not.toHaveBeenCalled()
+    confirm()
+    await card.approve()
+    expect(await screen.findByText(/receive amount changed/)).toBeInTheDocument()
+    expect(acceptSwapQuote).not.toHaveBeenCalled()
+    confirm()
+    await card.approve()
+    await waitFor(() => expect(card.device.jobs).toHaveLength(1))
+    expect(quoteExchange).toHaveBeenCalledOnce()
+    expect(acceptSwapQuote).toHaveBeenCalledOnce()
+  })
+
+  it('requires another approval when the quote expires after unlocking', async () => {
+    const card = cardPayment()
+    quoteExchange.mockImplementationOnce(async (plan) => ({
+      ...firmQuote(plan),
+      expiresAt: Math.floor(Date.now() / 1000) - 1,
+    }))
+    await reviewSatsToBrl(card.context)
+    confirm()
+    await card.approve()
+    await waitFor(() => expect(screen.getByText(/Offer expired/)).toBeVisible())
+    expect(acceptSwapQuote).not.toHaveBeenCalled()
+    confirm()
+    await card.approve()
+    await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledOnce())
+    expect(quoteExchange).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not open success or allow a blind retry without a funding id', async () => {
+    acceptSwapQuote.mockResolvedValueOnce({ ...pendingSwap, fundingTxid: '' })
+    await reviewSatsToBrl()
+    confirm()
+    expect(await screen.findByText(/may have been sent/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm swap' })).toBeDisabled()
   })
 
   it('quotes firmly as the review opens and funds that quote on one confirm', async () => {
@@ -1225,6 +1276,31 @@ describe('Wallet swap flow', () => {
     expect(acceptSwapQuote).toHaveBeenCalledOnce()
     expect(acceptSwapQuote.mock.calls[0][0]).toBe(verified)
     expect(quoteExchange).toHaveBeenCalledOnce()
+  })
+
+  it('reviews the selected bid before unlocking and only then asks for its firm quote', async () => {
+    const { verified, ...offers } = openOffers()
+    const card = cardPayment()
+    renderSwap({
+      config: { currency: Currencies.BTC, unit: Unit.SATS },
+      flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },
+      wallet: card.context,
+      swap: offers,
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    fireEvent.click(screen.getByRole('button', { name: /USD/i }))
+    for (const key of ['1', '0', '0', '0', '0']) fireEvent.click(screen.getByRole('button', { name: key }))
+    fireEvent.click(screen.getByRole('button', { name: 'View quotes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Find open offers' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Select second solver' }))
+    expect(await screen.findByText('10.01 USD')).toBeInTheDocument()
+    confirm()
+    await card.cancel()
+    expect(offers.chooseSwapQuote).not.toHaveBeenCalled()
+    confirm()
+    await card.approve()
+    await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledWith(verified, expect.any(Object)))
+    expect(offers.chooseSwapQuote).toHaveBeenCalledExactlyOnceWith('auction', 'second')
   })
 
   it('reviews and accepts the explicitly selected open offer without using automatic exchange', async () => {

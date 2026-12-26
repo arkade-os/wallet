@@ -1,1 +1,2 @@
 "NSCameraUsageDescription" = "Leia códigos QR para fazer pagamentos e conectar sua carteira.";
+"NFCReaderUsageDescription" = "Use seu cartão Satochip para se conectar e assinar solicitações da sua carteira.";

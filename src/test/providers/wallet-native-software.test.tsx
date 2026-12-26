@@ -13,6 +13,9 @@ import { defaultPassword } from '../../lib/constants'
 import { encryptedSecretStorage } from '../../lib/arkadeCashStore'
 import { syncLnurlActivity } from '../../lib/lnurlActivitySync'
 import { assetSwapRepository } from '../../lib/swapRepository'
+import { createSignerLink } from '../../lib/signers/link'
+import { findDriver } from '../../lib/signers/drivers'
+import { fakeCard, fakeDevice, recordOf } from '../lib/signers/fakes'
 import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
 
 const mocks = vi.hoisted(() => ({
@@ -28,6 +31,7 @@ vi.mock('../../lib/nativeBridge', () => ({
   isNativeHost: () => true,
 }))
 vi.mock('../../lib/secretStore', () => ({
+  hasStoredSecret: () => mocks.secrets.size > 0,
   hasSecret: (key: string) => mocks.secrets.has(key),
   saveSecret: async (key: string, value: string) => {
     mocks.secrets.set(key, value)
@@ -229,6 +233,152 @@ it('shows what the database holds, so that an outage hides nothing', async () =>
   await act(() => context.reloadWallet())
   expect(context).toMatchObject({ balance: 700, vtxos: { spendable: [{ value: 700 }] }, txs: [{ amount: 700 }] })
   expect(context).toMatchObject({ dataReady: true, loadError: null })
+})
+
+describe('hardware wallets in the native host', () => {
+  const credentials = () => {
+    const card = fakeCard()
+    const device = fakeDevice({ card })
+    const driver = findDriver('satochip')!
+    vi.spyOn(driver, 'transports').mockImplementation(device.driver.transports)
+    vi.spyOn(driver, 'open').mockImplementation(device.driver.open)
+    const signer = { ...recordOf(card), driver: driver.id }
+    return { signer, link: createSignerLink({ driver, network: 'regtest' }), device }
+  }
+
+  it('opens and restarts in static mode, with no background signatures or local secrets', async () => {
+    const { signer, link, device } = credentials()
+    const renewVtxos = vi.fn(async () => undefined)
+    runtime.getVtxoManager.mockResolvedValue({ renewVtxos })
+    mount()
+    await act(() => context.initWallet({ signer, link, restoring: true }))
+    await passwordCheck()
+    expect(context.signerLink).toBe(link)
+    expect(context.wallet).toMatchObject({ signer, pubkey: signer.publicKey, network: 'regtest' })
+    expect(JSON.parse(localStorage.getItem('wallet')!)).toMatchObject({ signer })
+    expect(runtime.restore).toHaveBeenCalledOnce()
+    await act(() => context.restartWallet())
+    expect(mocks.open).toHaveBeenCalledTimes(2)
+    for (const [options] of mocks.open.mock.calls) {
+      expect(options).toMatchObject({ settlementConfig: false, walletMode: 'static' })
+      expect(options.identity.toHex).toBeUndefined()
+    }
+    expect(renewVtxos).not.toHaveBeenCalled()
+    expect(syncLnurlActivity).not.toHaveBeenCalled()
+    expect(device.log).toEqual([])
+    expect(mocks.secrets.size).toBe(0)
+    expect(localStorage.getItem('arkade-cash')).toBeNull()
+    await expect(context.issueCash!(1)).rejects.toThrow('Unlock')
+  })
+
+  it('opens the saved record without a password or a device', async () => {
+    const { signer, device } = credentials()
+    device.card = undefined
+    localStorage.setItem(
+      'wallet',
+      JSON.stringify({ signer, pubkey: signer.publicKey, network: 'regtest', nextRollover: 0 }),
+    )
+    mount()
+    await waitFor(() => expect(context.authState).toBe('passwordless'))
+    await act(() => context.unlockWallet(defaultPassword))
+    expect(context.initialized).toBe(true)
+    expect(context.signerLink?.driver.id).toBe(signer.driver)
+    expect(device.log).toEqual([])
+    expect(mocks.open).toHaveBeenCalledOnce()
+  })
+
+  it('saves a new device binding only for the current link and the same public key', async () => {
+    const { signer, link, device } = credentials()
+    mount()
+    await act(() => context.initWallet({ signer, link }))
+    device.card = fakeCard({ identity: 'replacement' })
+    const replacing = link.run('Connect', () => link.connect())
+    await waitFor(() => expect(link.getSnapshot().prompt?.kind).toBe('pin'))
+    const pin = link.getSnapshot().prompt
+    if (pin?.kind === 'pin') pin.submit(device.card.pin!)
+    await waitFor(() => expect(link.getSnapshot().prompt?.kind).toBe('other-signer'))
+    expect(context.wallet.signer).toEqual(signer)
+    await act(async () => {
+      const approval = link.getSnapshot().prompt
+      if (approval?.kind === 'other-signer') approval.accept()
+      await replacing
+    })
+    const expected = { ...signer, driverState: recordOf(device.card).driverState }
+    expect(context.wallet.signer).toEqual(expected)
+    expect(JSON.parse(localStorage.getItem('wallet')!).signer).toEqual(expected)
+  })
+
+  it('closes the superseded link when another start takes over', async () => {
+    const { signer, link } = credentials()
+    const close = vi.spyOn(link, 'close')
+    const replacement = createSignerLink({ driver: link.driver, network: 'regtest' })
+    mount()
+    await act(async () => {
+      await Promise.all([context.initWallet({ signer, link }), context.initWallet({ signer, link: replacement })])
+    })
+    expect(close).toHaveBeenCalledOnce()
+    expect(context.signerLink).toBe(replacement)
+    expect(mocks.updateConfig).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a software key out of a hardware profile', async () => {
+    const { signer, link } = credentials()
+    mocks.secrets.set('encrypted_mnemonic', 'existing encrypted credential')
+    mount()
+    await act(() => expect(context.initWallet({ signer, link })).rejects.toMatchObject({ kind: 'unsupported' }))
+    expect(mocks.open).not.toHaveBeenCalled()
+    expect(mocks.secrets.size).toBe(1)
+    expect(context.wallet.signer).toBeUndefined()
+  })
+
+  it('refreshes Executor watches on resume, without asking for the device', async () => {
+    const { signer, link, device } = credentials()
+    const refresh = vi.spyOn(runtime, 'refreshExecutorWatches').mockResolvedValue(undefined)
+    mount()
+    await act(() => context.initWallet({ signer, link }))
+    window.dispatchEvent(new Event('arkade-native-resumed'))
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(device.log).toEqual([])
+    await act(() => context.lockWallet())
+    window.dispatchEvent(new Event('arkade-native-resumed'))
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('leaves neither a half wallet nor a session when opening fails', async () => {
+    const { signer, link } = credentials()
+    const close = vi.spyOn(link, 'close')
+    runtime.getStatus.mockRejectedValueOnce(new Error('start failed'))
+    mount()
+    await act(() => expect(context.initWallet({ signer, link })).rejects.toThrow('start failed'))
+    expect(close).toHaveBeenCalled()
+    expect(context.signerLink).toBeUndefined()
+    expect(context.wallet.signer).toBeUndefined()
+    expect(localStorage.getItem('wallet')).toBeNull()
+    expect(mocks.updateConfig).not.toHaveBeenCalled()
+  })
+
+  it.each(['lock', 'reset', 'restart', 'backup', 'pause', 'unmount'] as const)(
+    '%s cancels a PIN request without waiting for the card',
+    async (operation) => {
+      const { signer, link } = credentials()
+      const view = mount()
+      await act(() => context.initWallet({ signer, link }))
+      const action = vi.fn()
+      const result = link.run('Test', action).catch((error) => error)
+      await waitFor(() => expect(link.getSnapshot().prompt?.kind).toBe('pin'))
+      window.dispatchEvent(new Event('arkade-native-inactive'))
+      expect(link.getSnapshot().prompt?.kind).toBe('pin')
+      if (operation === 'pause') window.dispatchEvent(new Event('arkade-native-paused'))
+      if (operation === 'unmount') view.unmount()
+      if (operation === 'lock') await act(() => context.lockWallet())
+      if (operation === 'reset') await act(() => context.resetWallet())
+      if (operation === 'restart') await act(() => context.restartWallet())
+      if (operation === 'backup') await act(() => context.suspendWallet(async () => {}))
+      expect(link.getSnapshot().prompt).toBeUndefined()
+      await expect(result).resolves.toMatchObject({ kind: 'cancelled' })
+      expect(action).not.toHaveBeenCalled()
+    },
+  )
 })
 
 describe('messages of the native wallet', () => {

@@ -5,13 +5,22 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import struct
 import subprocess
 import tarfile
 import zipfile
 
 
 KINDS = ("windows", "linux", "macos", "android", "ios-simulator", "ios-device")
-ANDROID_ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+# Public target -> Gradle flavor, Android ABI, ELF class and machine.
+ANDROID_ARCHES = {
+    "arm64": ("arm64", "arm64-v8a", 2, 183),
+    "armv7": ("arm", "armeabi-v7a", 1, 40),
+    "i686": ("x86", "x86", 1, 3),
+    "x86_64": ("x86_64", "x86_64", 2, 62),
+}
+ANDROID_ABIS = tuple(arch[1] for arch in ANDROID_ARCHES.values())
+ANDROID_KINDS = tuple("android-abi/" + target for target in ANDROID_ARCHES)
 
 
 def one(root, pattern, directory=False):
@@ -44,6 +53,45 @@ def verify_apk(path):
                 raise ValueError(f"Universal APK is missing {abi}")
 
 
+def verify_android_library(binary, elf_class, machine):
+    header = struct.Struct("<16sHHIQQQIHHHHHH" if elf_class == 2 else "<16sHHIIIIIHHHHHH")
+    section = struct.Struct("<IIQQQQIIQQ" if elf_class == 2 else "<IIIIIIIIII")
+    if len(binary) < header.size or binary[:7] != b"\x7fELF" + bytes((elf_class, 1, 1)):
+        raise ValueError("Expected a little-endian ELF library of the requested ABI")
+    (_, kind, actual, _, _, _, table, _, _, _, _, size, count, names_index) = header.unpack_from(binary)
+    if kind != 3 or actual != machine:
+        raise ValueError("Native library ABI does not match the requested package")
+    if table == count == size == names_index == 0:
+        return
+    if (size != section.size or table < header.size or table + count * size > len(binary)
+            or not 0 < names_index < count):
+        raise ValueError("Invalid native library section table")
+    names = section.unpack_from(binary, table + names_index * size)
+    start, length = names[4:6]
+    if names[1] != 3 or start + length > len(binary):
+        raise ValueError("Invalid native library section names")
+    strings = binary[start:start + length]
+    for index in range(count):
+        offset, section_type = section.unpack_from(binary, table + index * size)[:2]
+        end = strings.find(b"\0", offset)
+        if end < 0:
+            raise ValueError("Invalid native library section name")
+        if section_type == 2 or strings[offset:end].startswith((b".debug_", b".zdebug_", b".stab", b".symtab", b".strtab")):
+            raise ValueError("Release native library still contains debug symbols")
+
+
+def verify_release_apk(path, abi, elf_class, machine):
+    with zipfile.ZipFile(path) as archive:
+        for member in archive.infolist():
+            if member.is_dir() or not member.filename.startswith("lib/"):
+                continue
+            if not member.filename.startswith(f"lib/{abi}/"):
+                raise ValueError("APK contains an unexpected native library architecture")
+            verify_android_library(archive.read(member), elf_class, machine)
+        if archive.namelist().count(f"lib/{abi}/libarkade_native_lib.so") != 1:
+            raise ValueError(f"Expected one wallet library for {abi}")
+
+
 def verify_ipa(path):
     with zipfile.ZipFile(path) as archive:
         infos = [name for name in archive.namelist()
@@ -63,6 +111,7 @@ def collect(kind, root, output):
     bundle = root / "src-tauri/target/release/bundle"
     apple = root / "src-tauri/gen/apple/build"
     packages = []
+    abi = None
     if kind == "windows":
         for pattern in ("nsis/*.exe", "msi/*.msi"):
             path = one(bundle, pattern)
@@ -78,6 +127,14 @@ def collect(kind, root, output):
         apk = one(root, "src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk")
         verify_apk(apk)
         packages = [(apk, "Arkade-android-universal-debug.apk", False)]
+    elif kind in ANDROID_KINDS:
+        target = kind.split("/")[1]
+        flavor, abi, elf_class, machine = ANDROID_ARCHES[target]
+        apk = one(root, f"src-tauri/gen/android/app/build/outputs/apk/{flavor}/release/app-{flavor}-release*.apk")
+        if apk.name != f"app-{flavor}-release-unsigned.apk":
+            raise ValueError("Expected an unsigned Android release APK")
+        verify_release_apk(apk, abi, elf_class, machine)
+        packages = [(apk, f"Arkade-android-{target}-release-unsigned.apk", False)]
     elif kind == "ios-simulator":
         apps = [path for arch in ("arm64-sim", "x86_64") for path in (apple / arch).glob("*.app")]
         if len(apps) != 1 or apps[0].is_symlink():
@@ -102,6 +159,8 @@ def collect(kind, root, output):
             shutil.copy2(path, output / name)
     metadata = {"kind": kind, "commit": commit, "head": os.environ.get("ARKADE_SOURCE_SHA") or commit,
                 "run_id": os.environ.get("GITHUB_RUN_ID"), "ref": os.environ.get("GITHUB_REF")}
+    if abi:
+        metadata.update(kind="android", abi=abi)
     (output / "SOURCE.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     checksums = []
     for path in sorted(output.iterdir()):
@@ -113,7 +172,7 @@ def collect(kind, root, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Collect complete native CI packages and checksums")
-    parser.add_argument("kind", choices=KINDS)
+    parser.add_argument("kind", choices=KINDS + ANDROID_KINDS)
     parser.add_argument("--output", type=Path)
     arguments = parser.parse_args()
     repository = Path(__file__).resolve().parents[1]

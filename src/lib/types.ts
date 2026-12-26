@@ -1,4 +1,5 @@
 import { Asset, NetworkName, type ExtendedVirtualCoin, type ServiceWorkerWalletMode } from '@arkade-os/sdk'
+import type { SignerRecordV1 } from './signers/types'
 
 export type Addresses = {
   boardingAddr: string
@@ -82,6 +83,7 @@ export enum SettingsOptions {
   Password = 'change password',
   Reset = 'reset wallet',
   Operator = 'operator',
+  Signer = 'hardware wallet',
   Solvers = 'solvers',
   Support = 'support',
   Theme = 'theme',
@@ -202,6 +204,7 @@ export enum Unit {
 export type Vtxo = ExtendedVirtualCoin
 
 export type Wallet = {
+  signer?: SignerRecordV1
   thresholdMs?: number
   lockedByBiometrics?: boolean
   network?: NetworkName | ''

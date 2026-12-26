@@ -206,6 +206,8 @@ export default function SendForm() {
     balance,
     isVerifiedAsset,
     issueCash,
+    signerLink,
+    wallet,
     setCacheEntry,
     svcWallet,
   } = useContext(WalletContext)
@@ -276,7 +278,9 @@ export default function SendForm() {
   const isAssetSend = activeAsset !== null
   // No destination at all is not a missing recipient: it issues an Arkade Cash
   // voucher. A pre-filled target (deep link, previous step) still wins.
+  const hardware = Boolean(wallet?.signer || signerLink)
   const isCash =
+    !hardware &&
     !isAssetSend &&
     !recipient.trim() &&
     !sendInfo.address &&
@@ -794,6 +798,7 @@ export default function SendForm() {
       })()
       return
     }
+    if (hardware && (sendInfo.invoice || sendInfo.lnUrl)) return navigate(Pages.SendDetails)
     if (!sendInfo.address && !sendInfo.arkAddress && !sendInfo.invoice && !sendInfo.pendingLnSend) return
     // Everything except an un-negotiated invoice goes straight through: an ark
     // address, an on-chain address, and an invoice whose quote is already in
@@ -829,7 +834,16 @@ export default function SendForm() {
       setSendInfo((prev) => ({ ...prev, pendingLnSend }))
     }
     negotiate().catch(handleError)
-  }, [proceed, isCash, sendInfo.address, sendInfo.arkAddress, sendInfo.invoice, sendInfo.pendingLnSend])
+  }, [
+    proceed,
+    isCash,
+    hardware,
+    sendInfo.address,
+    sendInfo.arkAddress,
+    sendInfo.invoice,
+    sendInfo.lnUrl,
+    sendInfo.pendingLnSend,
+  ])
 
   // deal with fees deduction from amount
   useEffect(() => {
@@ -1009,6 +1023,8 @@ export default function SendForm() {
             invoice: undefined,
             pendingLnSend: undefined,
           }))
+        } else if (hardware) {
+          setSendInfo((prev) => ({ ...prev, arkAddress: undefined, invoice: undefined, pendingLnSend: undefined }))
         } else {
           // The client refuses an invoice for any other amount before a solver is asked.
           if (satoshis < 1) return handleError(t('send.amountTooLow'))
@@ -1262,9 +1278,11 @@ export default function SendForm() {
                 }}
                 value={recipient}
               />
-              <Text smaller color='neutral-500'>
-                {isCash ? t('send.voucherDestination') : t('send.recipientOrVoucher')}
-              </Text>
+              {!hardware ? (
+                <Text smaller color='neutral-500'>
+                  {isCash ? t('send.voucherDestination') : t('send.recipientOrVoucher')}
+                </Text>
+              ) : null}
               <ContactPicker disabled={processing} onSelect={handleSelectContact} />
               {canSaveRecipient ? (
                 <Checkbox checked={savingAsContact} onChange={toggleSaveAsContact} text={t('contacts.saveAsContact')} />

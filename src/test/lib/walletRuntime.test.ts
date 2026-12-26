@@ -18,6 +18,9 @@ import {
 import { hex } from '@scure/base'
 import { issue } from '../../lib/arkadeCash'
 import { ForegroundWallet, watchWalletPayments } from '../../lib/walletRuntime'
+import { createSignerLink } from '../../lib/signers/link'
+import { signerIdentity } from '../../lib/signers/identity'
+import { fakeCard, fakeDevice, recordOf, secretOf } from './signers/fakes'
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
@@ -378,6 +381,39 @@ describe('what the screen reads', () => {
 })
 
 describe('an interrupted send', () => {
+  it('leaves hardware recovery to a user action, even after the operator rotates its key', async () => {
+    const card = fakeCard()
+    const device = fakeDevice({ card })
+    const link = createSignerLink({ driver: { ...device.driver, networks: ['mutinynet'] }, network: 'mutinynet' })
+    const record = recordOf(card)
+    link.adopt(record)
+    const identity = signerIdentity(link, hex.decode(record.publicKey), 'wallet')
+    await walletRepository.saveWalletState({ settings: { hasPendingTx: true } })
+    const resume = vi.spyOn(Wallet.prototype, 'resumeDeferredPendingTxs')
+    const first = await open({ identity, settlementConfig: false })
+    expect(first.hasDeferredPendingTxRecovery).toBe(true)
+    expect(hex.encode(ArkAddress.decode(await first.getAddress()).serverPubKey)).toBe(operatorKey)
+
+    await link.close()
+    device.card = undefined
+    const signerPubkey = recordOf(fakeCard({ secret: secretOf(5) })).publicKey
+    getInfo.mockResolvedValue({
+      ...operatorInfo,
+      signerPubkey,
+      deprecatedSigners: [
+        { pubkey: operatorInfo.signerPubkey, cutoffDate: BigInt(Math.floor(Date.now() / 1000) + 3600) },
+      ],
+      digest: '11'.repeat(32),
+    })
+    const wallet = await open({ identity, settlementConfig: false })
+    expect(hex.encode(ArkAddress.decode(await wallet.getAddress()).serverPubKey)).toBe(signerPubkey.slice(2))
+    expect(wallet.hasDeferredPendingTxRecovery).toBe(true)
+    expect(resume).not.toHaveBeenCalled()
+    expect(device.log).toEqual([])
+    const submit = await wallet.getSubmitProvider()
+    await expect(submit.submitTx('', [])).rejects.toThrow('recovery is required')
+  })
+
   it.each([
     ['an outage', new FetchError('offline', {}), 0],
     ['another failure, which it logs once', new Error('refused'), 1],
@@ -385,7 +421,7 @@ describe('an interrupted send', () => {
     vi.useFakeTimers()
     await walletRepository.saveWalletState({ settings: { hasPendingTx: true } })
     getInfo.mockResolvedValueOnce(operatorInfo).mockRejectedValue(failure)
-    const wallet = await open()
+    const wallet = await open({ settlementConfig: { vtxoThreshold: 1 } })
     const submit = await wallet.getSubmitProvider()
     await vi.advanceTimersByTimeAsync(10_000)
     await expect(submit.submitTx('', [])).rejects.toThrow('recovery is required')

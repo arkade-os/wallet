@@ -52,6 +52,7 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
+        .plugin(tauri_plugin_smartcard::init())
         .plugin(tauri_plugin_wallet::init())
         .plugin(tauri_plugin_wallet_sql::init())
         .setup(|app| {
@@ -132,6 +133,7 @@ mod tests {
         body: serde_json::Value,
     ) -> Result<(), serde_json::Value> {
         let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_smartcard::init())
             .plugin(tauri_plugin_wallet::init())
             .build(context())
             .unwrap();
@@ -139,7 +141,7 @@ mod tests {
             .build()
             .unwrap();
         let request = tauri::webview::InvokeRequest {
-            cmd: format!("plugin:wallet|{command}"),
+            cmd: format!("plugin:{command}"),
             callback: tauri::ipc::CallbackFn(0),
             error: tauri::ipc::CallbackFn(1),
             url: url.parse().unwrap(),
@@ -176,11 +178,58 @@ mod tests {
 
     #[test]
     fn only_the_bundled_page_in_the_main_window_may_call_commands() {
-        let call = |label, url| call(label, url, "pending_intents", json!({}));
-        assert!(call("main", BUNDLED).is_ok());
-        for (label, url) in [("main", "https://example.com"), ("other", BUNDLED)] {
-            let error = call(label, url).unwrap_err().to_string();
-            assert!(error.contains("not allowed"), "{error}");
+        for command in ["wallet|pending_intents", "smartcard|available"] {
+            let call = |label, url| call(label, url, command, json!({}));
+            assert!(call("main", BUNDLED).is_ok());
+            for (label, url) in [("main", "https://example.com"), ("other", BUNDLED)] {
+                let error = call(label, url).unwrap_err().to_string();
+                assert!(error.contains("not allowed"), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_can_ask_for_signatures_but_not_talk_to_the_card() {
+        let call =
+            |command: &str, body| call("main", BUNDLED, &format!("smartcard|{command}"), body);
+        let open = |field: &str, value: serde_json::Value| {
+            let mut body = json!({
+                "session": "a", "card": "satochip", "path": "m/86'/1'/0'/0/0", "message": "",
+                "timeoutMs": 0, "pin": "135790", "recoveryCode": "0123456789abcdef",
+                "seed": "00".repeat(64),
+            });
+            body[field] = value;
+            body
+        };
+        for command in ["open", "setup"] {
+            for (field, value, expected) in [
+                ("path", json!("m/0"), "FAILED: unknown card or path"),
+                ("card", json!("other"), "FAILED: unknown card or path"),
+                ("pin", json!("123"), "FAILED: a PIN has 4 to 16 bytes"),
+            ] {
+                assert_eq!(call(command, open(field, value)), Err(json!(expected)));
+            }
+            let error = call(command, open("lastTry", json!("yes"))).unwrap_err();
+            assert!(error.to_string().contains("lastTry"), "{error}");
+        }
+        let wrong_hex = Err(json!("FAILED: wrong hex or a wrong number of bytes"));
+        assert_eq!(
+            call("open", open("expectedIdentity", json!("00"))),
+            wrong_hex
+        );
+        assert_eq!(call("setup", open("seed", json!("00"))), wrong_hex);
+        let code = Err(json!("FAILED: a recovery code has 16 characters"));
+        assert_eq!(call("setup", open("recoveryCode", json!("short"))), code);
+
+        let sign = |digest: &str| json!({ "session": "a", "algorithm": "ecdsa", "digest": digest });
+        assert_eq!(call("sign", sign("00")), wrong_hex);
+        assert_eq!(call("sign", sign(&"00".repeat(32))), Err(json!("ABSENT")));
+        assert!(call("close", json!({ "session": "a", "success": true })).is_ok());
+
+        // What Kotlin and Swift offer to Rust.
+        for method in ["nfcStatus", "connect", "transmit", "show", "disconnect"] {
+            let error = call(method, json!({ "command": "00" })).unwrap_err();
+            assert!(error.to_string().contains("not allowed"), "{error}");
         }
     }
 
@@ -188,7 +237,7 @@ mod tests {
     fn a_plaintext_backup_is_refused_before_the_file_dialog() {
         let body = json!({ "contents": r#"{"mnemonic":"plaintext"}"#, "fileName": "wallet.json" });
         assert_eq!(
-            call("main", BUNDLED, "export_backup", body),
+            call("main", BUNDLED, "wallet|export_backup", body),
             Err(json!("INVALID_FILE"))
         );
     }

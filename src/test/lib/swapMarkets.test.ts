@@ -16,7 +16,8 @@ vi.mock('@arkade-os/swap/nostr', () => ({
   nostrCardFetcher: mockNostrCardFetcher,
 }))
 
-vi.mock('@arkade-os/swap/protocol', () => ({
+vi.mock('@arkade-os/swap/protocol', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@arkade-os/swap/protocol')>()),
   discoverMarkets: vi.fn(),
   watchMarkets: mocks.watchMarkets,
 }))

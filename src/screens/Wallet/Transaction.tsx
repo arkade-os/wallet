@@ -7,7 +7,8 @@ import { FlowContext } from '../../providers/flow'
 import { isBurn, isIssuance, prettyDate } from '../../lib/format'
 import { defaultFee } from '../../lib/constants'
 import ErrorMessage from '../../components/Error'
-import { extractError } from '../../lib/error'
+import { useSignerPayment } from '../../hooks/useSignerPayment'
+import { signerErrorText } from '../../lib/signers/errorText'
 import Header from '../../components/Header'
 import Content from '../../components/Content'
 import Info from '../../components/Info'
@@ -58,6 +59,7 @@ export default function Transaction() {
   const { backupContacts } = useContext(BackupContext)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { txInfo } = useContext(FlowContext)
+  const { canSettle, run } = useSignerPayment()
   const { cancelSwap, recoverSwap, swaps } = useContext(SwapsContext)
   const { operatorInfo, calcBestMarketHour } = useContext(OperatorContext)
   const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, vtxos, vtxoManager, wallet, svcWallet } =
@@ -146,23 +148,24 @@ export default function Transaction() {
   }, [wallet.nextRollover])
 
   useEffect(() => {
-    if (!operatorInfo || !svcWallet || !vtxoManager) return
+    if (!canSettle || !operatorInfo || !svcWallet || !vtxoManager) return
     getInputsToSettle(svcWallet, vtxoManager, wallet.thresholdMs).then(({ inputs }) => {
       setHasInputsToSettle(inputs.length > 0)
       const totalAmount = inputs.reduce((a, v) => a + v.value, 0) || 0
       setAmountAboveDust(totalAmount > operatorInfo.dust)
     })
-  }, [operatorInfo, vtxos, svcWallet, vtxoManager, wallet.thresholdMs])
+  }, [canSettle, operatorInfo, vtxos, svcWallet, vtxoManager, wallet.thresholdMs])
 
   const handleSettle = async () => {
+    if (!canSettle || settling) return
     setError('')
     setSettling(true)
     try {
-      await settlePreconfirmed()
+      await run(defaultButtonLabel, settlePreconfirmed, { batch: true })
       await sleep(2000) // give time to read last message
       setSettleSuccess(true)
     } catch (err) {
-      setError(extractError(err))
+      setError(signerErrorText(err))
     }
     setSettling(false)
   }
@@ -175,10 +178,11 @@ export default function Transaction() {
     setError('')
     setCancellingSwap(true)
     try {
-      await cancelSwap(liveSwap.id)
+      await run(t('transaction.cancelSwap'), () => cancelSwap(liveSwap.id), { swaps: true })
     } catch (err) {
-      setError(extractError(err))
-      setCancelFailed(true)
+      const message = signerErrorText(err)
+      setError(message)
+      setCancelFailed(Boolean(message))
     } finally {
       setCancellingSwap(false)
     }
@@ -193,7 +197,7 @@ export default function Transaction() {
       if (reason === 'nothing-swept' || reason === 'unknown-swap') return t('transaction.recoverNothing')
       if (reason === 'no-recovery-support' || reason === 'readonly') return t('transaction.recoverUnsupported')
     }
-    return extractError(err)
+    return signerErrorText(err)
   }
 
   const handleRecoverSwap = async () => {
@@ -206,13 +210,14 @@ export default function Transaction() {
     try {
       // A recovered deposit is written `cancelled` and announced from there,
       // which also takes this screen off the recover branch.
-      if (!(await recoverSwap(liveSwap.id))) {
+      if (!(await run(t('transaction.recoverSwap'), () => recoverSwap(liveSwap.id), { swaps: true }))) {
         setError(t('transaction.recoverNotIncluded'))
         setRecoverFailed(true)
       }
     } catch (err) {
-      setError(recoverErrorText(err))
-      setRecoverFailed(true)
+      const message = recoverErrorText(err)
+      setError(message)
+      setRecoverFailed(Boolean(message))
     } finally {
       setRecoveringSwap(false)
     }
@@ -467,7 +472,7 @@ export default function Transaction() {
     amountAboveDust &&
     !settling
 
-  const showSettleActions = showCompleteBoarding || showSettleButtons
+  const showSettleActions = canSettle && (showCompleteBoarding || showSettleButtons)
 
   const Buttons = () =>
     showCancelSwap ? (

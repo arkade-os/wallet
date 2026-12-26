@@ -1,6 +1,7 @@
 import type { Breadcrumb, ErrorEvent, EventHint } from '@sentry/react'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hex } from '@scure/base'
+import { signerErrorOf } from './signers/types'
 import { isNativeHost } from './nativeBridge'
 
 /** A packaged native app also loads from localhost. */
@@ -110,4 +111,4 @@ const isTranslateNoise = (event: ErrorEvent, hint: EventHint): boolean => {
 }
 
 export const beforeSend = (event: ErrorEvent, hint: EventHint): ErrorEvent | null =>
-  isTranslateNoise(event, hint) ? null : scrubEvent(event)
+  signerErrorOf(hint.originalException) || isTranslateNoise(event, hint) ? null : scrubEvent(event)

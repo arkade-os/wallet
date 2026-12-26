@@ -16,6 +16,7 @@ interface InputPasswordProps {
   value?: string
   autoComplete?: string
   disabled?: boolean
+  inputMode?: 'numeric'
 }
 
 export default function InputPassword({
@@ -29,6 +30,7 @@ export default function InputPassword({
   value,
   autoComplete,
   disabled,
+  inputMode,
 }: InputPasswordProps) {
   const { t } = useTranslation()
   const [visible, setVisible] = useState(false)
@@ -45,7 +47,7 @@ export default function InputPassword({
 
   return (
     <InputContainer error={error} label={label} right={right}>
-      <label className='label'>
+      <label className='label min-w-0'>
         <input
           ref={input}
           name={label}
@@ -55,6 +57,7 @@ export default function InputPassword({
           value={value}
           autoComplete={autoComplete}
           disabled={disabled}
+          inputMode={inputMode}
           placeholder={placeholder}
           type={visible ? 'text' : 'password'}
           onKeyUp={(ev) => ev.key === 'Enter' && onEnter && onEnter()}

@@ -29,6 +29,7 @@ import { walletFingerprint } from './sentry'
 import type { WalletRuntime } from './walletRuntime'
 import { getActiveLanguage } from './language'
 import { translations } from './i18n'
+import { signerErrorOf } from './signers/types'
 
 const emptyFees: FeeInfo = {
   intentFee: { offchainInput: '', offchainOutput: '', onchainInput: '', onchainOutput: '' },
@@ -118,7 +119,7 @@ const OUTPUT_FEE_ROUNDS = 8
 /** The output `out` with `out + fee(out) = amount`, 0 if none is positive. arkd prices the
  *  output it receives, so a fee taken on `amount` itself can undercount (the SDK's
  *  `settleChangeAgainstFee`, which 0.5.0-rc.25 does not export). */
-const outputAfterItsFee = (estimator: Estimator, address: string, amount: number): number => {
+export const outputAfterItsFee = (estimator: Estimator, address: string, amount: number): number => {
   const script = hex.encode(ArkAddress.decode(address).pkScript)
   let out = amount
   for (let round = 0; round < OUTPUT_FEE_ROUNDS; round++) {
@@ -137,7 +138,7 @@ export interface ExitPlan {
 }
 
 /** Every coin an exit may spend that is worth more than its own intent fee. */
-const exitCandidates = async (wallet: IWallet, estimator: Estimator) => {
+export const exitCandidates = async (wallet: IWallet, estimator: Estimator) => {
   // The SDK's own settle selector: escrowed, gated and intent-locked coins stay out.
   const vtxos = await wallet.getSpendableVtxos({ withRecoverable: true, genericallySpendableOnly: true })
   return vtxos
@@ -471,6 +472,7 @@ const captureSettleError = async (
   functionName: string,
   context: Record<string, number | undefined>,
 ): Promise<void> => {
+  if (signerErrorOf(error)) return
   const settle: Record<string, number | string | undefined> = { ...context }
   try {
     settle.wallet = walletFingerprint(await wallet.identity.xOnlyPublicKey())

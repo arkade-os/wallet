@@ -46,7 +46,7 @@ export class ForegroundWallet extends Wallet {
   /** Wipes the stored data, which `clear()` keeps. */
   clearStorage: () => Promise<void> = async () => {}
   private contracts?: Promise<ContractManager>
-  private closing?: Promise<void>
+  closing?: Promise<void>
   private subscriptions: (() => void)[] = []
 
   /**
@@ -96,9 +96,11 @@ export class ForegroundWallet extends Wallet {
       await wallet.clear()
       throw error
     }
-    void wallet.retry('Unable to finish an interrupted payment', async () => {
-      if (wallet.hasDeferredPendingTxRecovery) await wallet.resumeDeferredPendingTxs(() => !wallet.closing)
-    })
+    if (config.settlementConfig !== false) {
+      void wallet.retry('Unable to finish an interrupted payment', async () => {
+        if (wallet.hasDeferredPendingTxRecovery) await wallet.resumeDeferredPendingTxs(() => !wallet.closing)
+      })
+    }
     void wallet.retry('Unable to read the on-chain coins', async () => {
       // The stored balance counts as unknown until the chain has answered once.
       await wallet.getBoardingUtxos()

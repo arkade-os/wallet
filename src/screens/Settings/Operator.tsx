@@ -26,7 +26,7 @@ export default function Operator() {
   const { operatorInfo } = useContext(OperatorContext)
   const { backupConfig } = useContext(BackupContext)
   const { config, updateConfig } = useContext(ConfigContext)
-  const { svcWallet, resetWallet } = useContext(WalletContext)
+  const { svcWallet, resetWallet, wallet } = useContext(WalletContext)
   const { pauseForBackup } = useContext(SwapsContext)
   const { t } = useTranslation()
 
@@ -138,6 +138,7 @@ export default function Operator() {
             <ErrorMessage error={Boolean(error)} text={error} />
             {info && !error ? <WarningBox green text={t('settings.operatorFound')} /> : null}
             <WarningBox text={t('settings.operatorResetWarning')} />
+            {wallet.signer ? <WarningBox text={t('settings.unfinishedPayments')} /> : null}
           </FlexCol>
         </Padded>
       </Content>

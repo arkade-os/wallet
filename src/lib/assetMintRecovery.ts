@@ -8,6 +8,7 @@ import {
 import { hex } from '@scure/base'
 import { translations } from './i18n'
 import { getActiveLanguage } from './language'
+import { signerErrorOf } from './signers/types'
 
 const KEY = 'pendingAssetMint'
 const WAIT_MS = 60_000
@@ -134,7 +135,7 @@ export async function runNewAssetMint(
   wallet: Wallet,
   server: string,
   create: { amount: bigint; metadata: KnownMetadata; controlAmount: bigint; controlMetadata: KnownMetadata } | null,
-  onChange: (pending: PendingAssetMint) => void,
+  onChange: (pending: PendingAssetMint | null) => void,
   onControl: (pending: PendingAssetMint) => void,
   onComplete: (pending: PendingAssetMint) => void,
 ): Promise<PendingAssetMint> {
@@ -165,10 +166,18 @@ export async function runNewAssetMint(
         stage: 'issuing-control',
       }
       save(pending)
-      const control = await wallet.assetManager.issue({
-        amount: create.controlAmount,
-        metadata: create.controlMetadata,
-      })
+      let control: IssuanceResult
+      try {
+        control = await wallet.assetManager.issue({ amount: create.controlAmount, metadata: create.controlMetadata })
+      } catch (error) {
+        if (signerErrorOf(error)) {
+          clearPendingAssetMint()
+          onChange(null)
+        }
+        throw error
+      }
+      if (!control.arkTxId || !control.assetId)
+        throw new Error(translations[getActiveLanguage()].send.errorSendingTransaction)
       save({ ...pending, stage: 'control-ready', control })
     }
     if (pending.stage === 'issuing-control' || pending.stage === 'issuing-asset') {
@@ -186,7 +195,15 @@ export async function runNewAssetMint(
         controlAssetId: pending.control.assetId,
       }
       save({ ...pending, stage: 'issuing-asset' })
-      const asset = await wallet.assetManager.issue(params)
+      let asset: IssuanceResult
+      try {
+        asset = await wallet.assetManager.issue(params)
+      } catch (error) {
+        if (signerErrorOf(error)) save({ ...pending, stage: 'control-ready' })
+        throw error
+      }
+      if (!asset.arkTxId || !asset.assetId)
+        throw new Error(translations[getActiveLanguage()].send.errorSendingTransaction)
       save({ ...pending, stage: 'asset-ready', asset })
     }
     onComplete(pending)

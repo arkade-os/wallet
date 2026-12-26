@@ -7,6 +7,7 @@ import { FlowContext } from '../../providers/flow'
 import { WalletContext } from '../../providers/wallet'
 import { DevModeContext } from '../../providers/devMode'
 import { defaultPassword } from '../../lib/constants'
+import { fakeRecord } from '../components/signers/fakeLink'
 import {
   mockNavigationContextValue,
   mockFlowContextValue,
@@ -40,6 +41,19 @@ function renderUnlock(wallet: Record<string, unknown>, unlockWithPasskey = vi.fn
 }
 
 describe('Unlock screen — wallets without a password', () => {
+  it('lets a hardware wallet retry after a failed start without requesting a password', async () => {
+    vi.stubGlobal('__ARKADE_NATIVE__', { version: 1 })
+    try {
+      const { unlockWallet, unlockWithPasskey } = renderUnlock({ signer: fakeRecord })
+      expect(screen.queryByTestId('password')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      await waitFor(() => expect(unlockWallet).toHaveBeenCalledExactlyOnceWith(defaultPassword))
+      expect(unlockWithPasskey).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
     ['native host', { version: 1 }, defaultPassword],
     ['browser', undefined, ''],

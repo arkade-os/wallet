@@ -11,7 +11,8 @@ wallet capabilities.
 
 ## Software wallets and storage
 
-Create or import a static or HD wallet through the existing onboarding screens.
+Create or import a static or HD wallet through the existing onboarding screens. The key can
+also live on a hardware wallet, see [Hardware wallets](native-signers.md).
 A fresh native profile uses the operator of the build, or Mutinynet if the build names
 none; existing profiles keep their operator and mode. An unsupported saved signer profile
 blocks onboarding with its data preserved, rather than being replaced by a new software
@@ -138,7 +139,7 @@ The minimum versions are Android 10, iOS 15 and macOS 11. A build without `--deb
 the operator URL. See [Deployment values](#deployment-values).
 
 On a new iOS project, `pnpm native:ios:init` copies the privacy manifest and Spanish
-and Portuguese camera prompts into `gen/apple/Sources` before XcodeGen runs. For an
+and Portuguese camera and NFC prompts into `gen/apple/Sources` before XcodeGen runs. For an
 existing project, copy any missing files from `src-tauri/ios/resources` into that
 folder and add them to the app target's Copy Bundle Resources phase in Xcode.
 `pnpm native:ios:prepare --check` verifies the manifest's resource entry and the
@@ -164,9 +165,9 @@ Run `pnpm test:unit`, `pnpm exec tsc --noEmit`, `pnpm test:native` and
 Native CI builds the packages of every platform. It also runs:
 
 - the Rust tests on Linux, macOS and Windows
-- the JVM tests of the Android plugin
-- a release build of the Android app. Only this variant removes unused code. Its APK is
-  not signed and not uploaded.
+- the Android wallet and smart card plugin tests and the Swift NFC session tests
+- four unsigned Android release builds with code shrinking. CI verifies the native
+  architecture, stripped symbols and both plugin classes in each APK.
 - on an iOS simulator, Keychain and policy tests in a signed test host, app startup,
   a payment link with the app running and a cold launch for each registered scheme
 
@@ -178,6 +179,8 @@ first process ID seen after each launch and fail if the app stops or restarts.
 Nobody has tested the current version on a physical phone. Check on real devices:
 
 - the camera and its permission prompt
+- Satochip NFC discovery, cancellation and reconnection on Android and iOS. The
+  iPhone build needs NFC Tag Reading in the provisioning profile.
 - the Keystore and the Keychain while the phone is locked, and after a restart
 - Android reminders while the phone saves power
 - payment links from other apps, with the wallet closed and open
@@ -241,6 +244,7 @@ the branch commit in its About screen. All packages take their version from `pac
 | `Arkade-linux-x64` | DEB and archived AppImage |
 | `Arkade-macos-arm64`, `Arkade-macos-x64` | DMG and archived app bundle |
 | `Arkade-android-universal-debug` | Debug APK covering ARM64, ARMv7, x86 and x86_64 |
+| `Arkade-android-{arm64,armv7,i686,x86_64}-release` | One unsigned APK per architecture |
 | `Arkade-ios-simulator` | Archived simulator app |
 | `Arkade-ios-unsigned` | Unsigned device IPA |
 
@@ -250,7 +254,12 @@ Desktop packages are unsigned; the IPA needs signing/provisioning before install
 These jobs upload CI artifacts without publishing a release or configuring distribution
 credentials.
 
-The Android package is a debug build of more than 500 MB. Over USB debugging, a computer can
+To reproduce the ARM64 release locally, set the build operator, then use
+`pnpm native:android:build --apk --split-per-abi --ci --target aarch64 -- --locked`.
+CI also sets the Cargo release profile to strip symbols, use LTO, optimize for size
+and use one codegen unit. Each release APK needs a trusted signature before installation.
+
+The universal Android package is a debug build of more than 500 MB. Over USB debugging, a computer can
 read the data of a debug app. Every CI run signs with a new debug key, and Android refuses
 an update with another key. Before you install a newer package, export an encrypted backup
 and write down the recovery phrase. Then uninstall the old app, which deletes the wallet.
