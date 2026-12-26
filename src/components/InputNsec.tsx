@@ -12,12 +12,23 @@ interface InputNsecProps {
   cursor: number | null
   error?: string
   helperText: string
+  label?: string
   onChange: (value: string, cursor: number | null) => void
   onSubmit: () => void
-  openScan: () => void
+  /** Without it there is no scan button. */
+  openScan?: () => void
 }
 
-export default function InputNsec({ value, cursor, error, helperText, onChange, onSubmit, openScan }: InputNsecProps) {
+export default function InputNsec({
+  value,
+  cursor,
+  error,
+  helperText,
+  label,
+  onChange,
+  onSubmit,
+  openScan,
+}: InputNsecProps) {
   const { t } = useTranslation()
   const id = useId()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -44,7 +55,7 @@ export default function InputNsec({ value, cursor, error, helperText, onChange, 
 
   const handleScan = () => {
     hapticLight()
-    openScan()
+    openScan?.()
   }
 
   const hasValue = Boolean(value && value.length > 0)
@@ -52,7 +63,7 @@ export default function InputNsec({ value, cursor, error, helperText, onChange, 
   return (
     <div className='flex w-full flex-col gap-2'>
       <label htmlFor={id} className='text-sm text-neutral-500'>
-        {t('components.recoveryPhraseOrKey')}
+        {label ?? t('components.recoveryPhraseOrKey')}
       </label>
       <Autocomplete.Root
         value={value}
@@ -110,7 +121,7 @@ export default function InputNsec({ value, cursor, error, helperText, onChange, 
             ) : (
               <FlexRow gap='0.25rem'>
                 <Paste onPaste={handlePaste} />
-                <ScanButtonOnInput onClick={handleScan} />
+                {openScan ? <ScanButtonOnInput onClick={handleScan} /> : null}
               </FlexRow>
             )}
           </div>
@@ -138,7 +149,7 @@ export default function InputNsec({ value, cursor, error, helperText, onChange, 
       <p
         id={`${id}-feedback`}
         aria-live='polite'
-        className={`min-h-10 text-sm ${error ? 'text-red-700' : 'text-neutral-500'}`}
+        className={`min-h-10 text-sm ${error ? 'text-danger' : 'text-neutral-500'}`}
       >
         {error || helperText}
       </p>
