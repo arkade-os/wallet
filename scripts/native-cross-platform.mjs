@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { cpSync, existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -35,6 +35,15 @@ function run(command, args) {
   if (result.error || result.status !== 0) throw new Error(`Native command failed: ${command} (exit ${result.status ?? 'unavailable'})`)
 }
 
+// XcodeGen discovers resource files under Sources only when it generates the project.
+export function stageIosResources(project) {
+  cpSync(resolve(root, 'src-tauri/ios/resources'), resolve(project, 'Sources'), {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+  })
+}
+
 export function main([requested = 'auto', action = 'dev', ...args] = process.argv.slice(2)) {
   if (args[0] === '--') args.shift()
   const platform = resolvePlatform(requested, process.platform)
@@ -48,6 +57,7 @@ export function main([requested = 'auto', action = 'dev', ...args] = process.arg
   if (platform === 'ios' && !help) {
     const project = resolve(root, 'src-tauri/gen/apple')
     if (action === 'init' && !existsSync(project)) {
+      stageIosResources(project)
       run(process.execPath, [cli, ...tauri])
       run(process.execPath, icons)
     } else if (!existsSync(project)) throw new Error('Run pnpm native:ios:init first on a Mac with Xcode')

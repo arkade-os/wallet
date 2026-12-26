@@ -5,9 +5,24 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { resolvePlatform, tauriArguments } from './native-cross-platform.mjs'
+import { resolvePlatform, stageIosResources, tauriArguments } from './native-cross-platform.mjs'
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
+
+test('stages the privacy manifest and camera translations before XcodeGen without overwriting existing files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'arkade-ios-'))
+  try {
+    const project = join(root, 'gen/apple')
+    stageIosResources(project)
+    for (const file of ['PrivacyInfo.xcprivacy', 'es.lproj/InfoPlist.strings', 'pt.lproj/InfoPlist.strings']) {
+      const source = new URL(`../src-tauri/ios/resources/${file}`, import.meta.url)
+      assert.deepEqual(readFileSync(join(project, 'Sources', file)), readFileSync(source))
+    }
+    assert.throws(() => stageIosResources(project), { code: 'ERR_FS_CP_EEXIST' })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 test('native platform selection requires the matching desktop or Xcode host', () => {
   assert.equal(resolvePlatform('auto', 'win32'), 'windows')
