@@ -11,6 +11,8 @@ vi.mock('../../lib/nativeStateBackup', () => ({
 
 import NativeStateBackup from '../../components/NativeStateBackup'
 
+const saved = 'Encrypted wallet backup saved. Keep its password somewhere safe.'
+
 beforeEach(() => {
   mocks.native = true
   mocks.exportState.mockReset().mockResolvedValue(undefined)
@@ -39,8 +41,8 @@ describe('native state backup controls', () => {
   it.each(backgroundCases)(
     'clears unsubmitted $mode passwords on $event and waits for fresh entry',
     async ({ mode, event }) => {
-      const complete = vi.fn()
-      render(<NativeStateBackup mode={mode} onExported={complete} onRestored={complete} />)
+      const restored = vi.fn()
+      render(<NativeStateBackup mode={mode} onRestored={restored} />)
       const exporting = mode === 'export'
       fireEvent.click(
         screen.getByRole('button', { name: `${exporting ? 'Export' : 'Restore'} encrypted wallet backup` }),
@@ -65,7 +67,6 @@ describe('native state backup controls', () => {
         expect(screen.getByRole('dialog')).toBeInTheDocument()
         expect(mocks.exportState).not.toHaveBeenCalled()
         expect(mocks.importState).not.toHaveBeenCalled()
-        expect(complete).not.toHaveBeenCalled()
       } finally {
         resume()
       }
@@ -78,7 +79,8 @@ describe('native state backup controls', () => {
       fireEvent.click(
         screen.getByRole('button', { name: exporting ? 'Encrypt and save file' : 'Choose backup and restore' }),
       )
-      await waitFor(() => expect(complete).toHaveBeenCalledOnce())
+      if (exporting) await screen.findByText(saved)
+      else await waitFor(() => expect(restored).toHaveBeenCalledOnce())
       expect(exporting ? mocks.exportState : mocks.importState).toHaveBeenCalledExactlyOnceWith('fresh backup password')
       expect(exporting ? mocks.importState : mocks.exportState).not.toHaveBeenCalled()
     },
@@ -88,10 +90,10 @@ describe('native state backup controls', () => {
     let finish!: () => void
     const pending = new Promise<void>((resolve) => (finish = resolve))
     const exporting = mode === 'export'
-    const beforeExport = vi.fn(() => pending)
-    if (!exporting) mocks.importState.mockReturnValueOnce(pending)
-    const complete = vi.fn()
-    render(<NativeStateBackup mode={mode} beforeExport={beforeExport} onExported={complete} onRestored={complete} />)
+    const submitted = exporting ? mocks.exportState : mocks.importState
+    submitted.mockReturnValueOnce(pending)
+    const restored = vi.fn()
+    render(<NativeStateBackup mode={mode} onRestored={restored} />)
     fireEvent.click(screen.getByRole('button', { name: `${exporting ? 'Export' : 'Restore'} encrypted wallet backup` }))
     fireEvent.change(screen.getByLabelText('Backup password'), { target: { value: 'local backup password' } })
     if (exporting)
@@ -109,20 +111,19 @@ describe('native state backup controls', () => {
       expect(submit).toBeDisabled()
       expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
       fireEvent.click(submit)
-      expect(complete).not.toHaveBeenCalled()
-      if (exporting) {
-        expect(beforeExport).toHaveBeenCalledOnce()
-        expect(mocks.exportState).not.toHaveBeenCalled()
-      } else {
-        expect(mocks.importState).toHaveBeenCalledExactlyOnceWith('local backup password')
+      expect(submitted).toHaveBeenCalledExactlyOnceWith('local backup password')
+      if (exporting) expect(screen.queryByText(saved)).toBeNull()
+      else {
+        expect(restored).not.toHaveBeenCalled()
         expect(screen.getByRole('checkbox')).toBeChecked()
       }
     } finally {
       resume()
     }
     await act(async () => finish())
-    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
-    expect(exporting ? mocks.exportState : mocks.importState).toHaveBeenCalledExactlyOnceWith('local backup password')
+    if (exporting) expect(await screen.findByText(saved)).toBeInTheDocument()
+    else await waitFor(() => expect(restored).toHaveBeenCalledOnce())
+    expect(submitted).toHaveBeenCalledExactlyOnceWith('local backup password')
     expect(exporting ? mocks.importState : mocks.exportState).not.toHaveBeenCalled()
   })
 
@@ -137,6 +138,7 @@ describe('native state backup controls', () => {
     expect(mocks.exportState).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Export encrypted wallet backup' }))
     expect(screen.getByRole('dialog', { name: 'Back up wallet' })).toBeInTheDocument()
+    expect(screen.getByText(/Saving pauses your wallet/)).toBeInTheDocument()
     expect(screen.getByLabelText('Backup password')).toHaveAttribute('type', 'password')
     expect(screen.getByLabelText('Confirm backup password')).toHaveAttribute('type', 'password')
     fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
@@ -155,9 +157,7 @@ describe('native state backup controls', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
     await waitFor(() => expect(mocks.exportState).toHaveBeenCalledWith('local backup password'))
-    expect(
-      await screen.findByText('Encrypted wallet backup saved. Keep its password somewhere safe.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(saved)).toBeInTheDocument()
   })
 
   it('explains the original password requirement and reloads only after restoration completes', async () => {
@@ -188,18 +188,17 @@ describe('native state backup controls', () => {
     await waitFor(() => expect(restored).toHaveBeenCalledOnce())
   })
 
-  it('keeps the confirmed password unchanged while payments drain before encryption', async () => {
+  it('keeps the confirmed password unchanged while the wallet is saved', async () => {
     const user = userEvent.setup()
-    let drained!: () => void
-    const beforeExport = () => new Promise<void>((resolve) => (drained = resolve))
-    render(<NativeStateBackup mode='export' beforeExport={beforeExport} />)
+    let finish!: () => void
+    const exportState = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)))
+    render(<NativeStateBackup mode='export' exportState={exportState} />)
     fireEvent.click(screen.getByRole('button', { name: 'Export encrypted wallet backup' }))
     const password = screen.getByLabelText('Backup password')
     const confirmation = screen.getByLabelText('Confirm backup password')
     fireEvent.change(password, { target: { value: 'local backup password' } })
     fireEvent.change(confirmation, { target: { value: 'local backup password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
-    expect(mocks.exportState).not.toHaveBeenCalled()
     password.focus()
     await user.type(password, ' changed', { skipClick: true })
     confirmation.focus()
@@ -208,9 +207,10 @@ describe('native state backup controls', () => {
     expect(confirmation).toHaveValue('local backup password')
     expect(password).toBeDisabled()
     expect(confirmation).toBeDisabled()
-    drained()
-    await waitFor(() => expect(mocks.exportState).toHaveBeenCalledExactlyOnceWith('local backup password'))
-    expect(await screen.findByText(/Encrypted wallet backup saved/)).toBeInTheDocument()
+    finish()
+    expect(await screen.findByText(saved)).toBeInTheDocument()
+    expect(exportState).toHaveBeenCalledExactlyOnceWith('local backup password')
+    expect(mocks.exportState).not.toHaveBeenCalled()
   })
 
   it('keeps errors visible without claiming a successful restore', async () => {
@@ -231,50 +231,9 @@ describe('native state backup controls', () => {
     expect(restored).not.toHaveBeenCalled()
   })
 
-  it('quiesces before exporting and reports asynchronous completion after its page unmounts', async () => {
-    const order: string[] = []
-    let stop!: () => void
-    const beforeExport = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          stop = () => {
-            order.push('quiesced')
-            resolve()
-          }
-        }),
-    )
-    mocks.exportState.mockImplementation(async () => {
-      order.push('exported')
-    })
-    const complete = vi.fn()
-    const view = render(<NativeStateBackup mode='export' beforeExport={beforeExport} onExported={complete} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Export encrypted wallet backup' }))
-    expect(screen.getByText(/Saving locks your wallet/)).toBeInTheDocument()
-    fireEvent.change(screen.getByPlaceholderText('At least 12 characters'), {
-      target: { value: 'local backup password' },
-    })
-    fireEvent.change(screen.getByPlaceholderText('Repeat your backup password'), {
-      target: { value: 'local backup password' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
-    expect(mocks.exportState).not.toHaveBeenCalled()
-    view.unmount()
-    stop()
-    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
-    expect(order).toEqual(['quiesced', 'exported'])
-  })
-
-  it('reports quiescence failures outside the unmounted page and never begins export', async () => {
-    const error = vi.fn()
-    render(
-      <NativeStateBackup
-        mode='export'
-        beforeExport={async () => {
-          throw new Error('Payments still draining')
-        }}
-        onError={error}
-      />,
-    )
+  it('shows why an export failed and lets the user try again', async () => {
+    mocks.exportState.mockRejectedValueOnce(new Error('Payments still draining'))
+    render(<NativeStateBackup mode='export' />)
     fireEvent.click(screen.getByRole('button', { name: 'Export encrypted wallet backup' }))
     fireEvent.change(screen.getByPlaceholderText('At least 12 characters'), {
       target: { value: 'local backup password' },
@@ -283,15 +242,14 @@ describe('native state backup controls', () => {
       target: { value: 'local backup password' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
-    await waitFor(() => expect(error).toHaveBeenCalledWith('Payments still draining'))
-    expect(mocks.exportState).not.toHaveBeenCalled()
+    expect(await screen.findByText('Payments still draining')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
+    expect(await screen.findByText(saved)).toBeInTheDocument()
   })
 
   it('quietly handles native file-picker cancellation', async () => {
-    const onError = vi.fn()
-    const exported = vi.fn()
     mocks.exportState.mockRejectedValueOnce(new Error('USER_CANCELLED'))
-    render(<NativeStateBackup mode='export' onError={onError} onExported={exported} />)
+    render(<NativeStateBackup mode='export' />)
     fireEvent.click(screen.getByRole('button', { name: 'Export encrypted wallet backup' }))
     fireEvent.change(screen.getByPlaceholderText('At least 12 characters'), {
       target: { value: 'local backup password' },
@@ -301,9 +259,7 @@ describe('native state backup controls', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Encrypt and save file' }))
     await waitFor(() => expect(screen.queryByPlaceholderText('At least 12 characters')).toBeNull())
-    expect(onError).not.toHaveBeenCalled()
-    expect(exported).not.toHaveBeenCalled()
     expect(screen.queryByTestId('error-message')).toBeNull()
-    expect(screen.queryByText('Encrypted wallet backup saved. Keep its password somewhere safe.')).toBeNull()
+    expect(screen.queryByText(saved)).toBeNull()
   })
 })

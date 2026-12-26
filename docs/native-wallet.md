@@ -12,14 +12,29 @@ wallet capabilities.
 ## Software wallets and storage
 
 Create or import a static or HD wallet through the existing onboarding screens.
-A fresh native profile defaults to Mutinynet; existing profiles keep their server
-and mode. An unsupported saved signer profile blocks onboarding with its data
-preserved, rather than being replaced by a new software wallet.
+A fresh native profile uses the operator of the build, or Mutinynet if the build names
+none; existing profiles keep their operator and mode. An unsupported saved signer profile
+blocks onboarding with its data preserved, rather than being replaced by a new software
+wallet.
 
 Browser wallets retain `ServiceWorkerWallet`. Tauri uses `ForegroundWallet` around
 the same SDK wallet. Clearing the runtime disposes subscriptions without deleting
-repositories. Backgrounding pauses the payment driver; foreground return can resume
-it. Backup export pauses and drains processing before taking the snapshot.
+repositories. Only one runtime is open at a time: a start, a backup export and a wipe
+wait until the running one has closed. A start that fails closes what it opened and
+returns to the unlock screen. If the first start of a wallet fails, its key leaves the vault
+again, and so do the rows of a newly created wallet. A reset wipes the databases before the
+wallet record, so an interrupted one can be repeated; if it fails, the wallet opens again.
+Backgrounding pauses the payment driver; foreground return can resume it.
+
+Both runtimes and the swap client read the chain through the SDK's Electrum servers. The
+native app uses one connection for everything, tries it again after a start without a
+network, and shares one watch per address, because Electrum lets a second watch replace
+the first.
+
+The screens read the database, as in the browser app, so the wallet also opens and shows
+its coins and history while the operator or the chain is away. Two things then wait for
+the chain: the rows of on-chain deposits, and the balance, which is unknown until the
+chain has answered once. Whatever spends asks the operator for the coins.
 
 Password-encrypted credentials receive an additional Android Keystore, Windows
 Credential Manager, macOS Keychain or Linux Secret Service layer. iOS items are
@@ -53,6 +68,8 @@ are held in memory and are not durable across process/document loss. The app tak
 link once, so a page reload does not open it again. External pages open outside the
 privileged WebView; a link never authorizes payment.
 
+From `arkade` and `web+arkade` links the app accepts only `send` and `connect`.
+
 Android WorkManager schedules opt-in expiry reminders from public deadlines only;
 it never signs, renews or claims swaps. Doze/OS scheduling may delay reminders.
 iOS/desktop notifications require an open app; background expiry reminders are not
@@ -64,7 +81,9 @@ Linux needs a desktop notification service.
 Export an encrypted state backup from native wallet settings. Preserve its password,
 the original wallet password and recovery phrase. A phrase alone does not reconstruct
 unfinished swap records and their recovery information, contacts or Arkade Cash
-vouchers.
+vouchers. The export drains and pauses payments and closes the wallet runtime, so that
+nothing changes while it collects the data. Afterwards, also after a cancel or an error,
+the wallet opens again without an unlock. A wallet without a password can be exported too.
 
 An empty profile restores through **Restore wallet → Restore encrypted wallet
 backup**. The SQLite part records its own table definitions, so a backup of an older
@@ -87,8 +106,19 @@ Use the matching OS/architecture. See [`src-tauri/README.md`](../src-tauri/READM
 | Windows | Credential Manager | `pnpm native:build` |
 | Linux | Secret Service | `pnpm native:linux:build` |
 | macOS | Keychain | `pnpm native:macos:build` |
-| Android | Keystore | `pnpm native:android:init`, then `pnpm native:android:build` |
-| iOS 14+ | Keychain | `pnpm native:ios:init`, then `pnpm native:ios:build` |
+| Android | Keystore | `pnpm native:android:init`, then `pnpm native:android:build --debug --apk --target aarch64` |
+| iOS | Keychain | `pnpm native:ios:init`, then `pnpm native:ios:build` |
+
+The minimum versions are Android 10, iOS 15 and macOS 11. A build without `--debug` needs
+the operator URL. See [Deployment values](#deployment-values).
+
+`rust-toolchain.toml` pins the Rust compiler, and rustup installs it on the first use.
+CI refuses a `Cargo.lock` that does not match, Rust code that is not formatted or has
+Clippy warnings, and crates with a known vulnerability. Clippy runs on the desktop systems,
+so it does not see code that is only for Android or iOS.
+
+The Linux packages are built on Ubuntu 22.04. They need glibc 2.35 or newer and the 4.1 API
+of WebKitGTK, which Debian 12 also has.
 
 Shared Android preparation/build scripts live in `src-tauri/android/`. Linux needs
 an unlocked Secret Service/default collection and a desktop file portal for backup
@@ -97,18 +127,75 @@ main window, with remote frames blocked.
 
 Run `pnpm test:unit`, `pnpm exec tsc --noEmit`, `pnpm test:native` and
 `pnpm test:native:platforms`, plus web/native frontend and matching host builds.
-Native CI covers Linux/macOS builds and iOS compilation/simulator tests, including
-real Keychain calls in a signed simulator test host. Physical-device camera/lifecycle,
-installed OS associations, distribution signing and funded native payments need
-separate release validation.
+
+Native CI builds the packages of every platform. It also runs:
+
+- the Rust tests on Linux, macOS and Windows
+- the JVM tests of the Android plugin
+- a release build of the Android app. Only this variant removes unused code. Its APK is
+  not signed and not uploaded.
+- on an iOS simulator, the Keychain tests in a signed test host, the start of the app and
+  payment links that open it
+
+### Not verified on real devices
+
+Nobody has tested the current version on a physical phone. Check on real devices:
+
+- the camera and its permission prompt
+- the Keystore and the Keychain while the phone is locked, and after a restart
+- Android reminders while the phone saves power
+- payment links from other apps, with the wallet closed and open
+- pause and resume, the share sheet and the file pickers
+- an update of an installed app
+- payments with real money
+
+CI does not run the Android tests that need a device (`androidTest`). Its iOS simulator has
+the newest iOS version, so no job runs the app on Android 10 or iOS 15.
+
+## Deployment values
+
+A build contains its deployment values, and nothing can change them later. The names are
+the `VITE_` names from the main [`README.md`](../README.md). `pnpm native:frontend` prints
+the names that have no value.
+
+| Name | Without a value |
+| --- | --- |
+| `VITE_OPERATOR_URL` | A release build stops. A debug build uses Mutinynet. |
+| `VITE_LNURL_SERVER` | The wallet has no Lightning address. |
+| `VITE_LNURL_DOMAIN` | The host of `VITE_LNURL_SERVER` is the domain. |
+| `VITE_VERIFIED_ASSETS_URL` | No asset is marked as verified. |
+| `VITE_SENTRY_DSN` | The app sends no crash reports. |
+| `VITE_NOSTR_RELAY_URL` | The default relays are used. |
+| `VITE_EXECUTOR_URL` | The Executor of the network is used. |
+| `VITE_EXECUTOR_ENABLED` | The Executor is on. |
+
+For local builds, put the values into `.env.production.local`, which git ignores. CI reads
+repository variables with the same names. A pull request from a fork cannot read them, so
+CI uses Mutinynet when there is no operator. Everybody can read the values in the app, so
+never put a secret there.
+
+With a DSN, only Windows and Android send crash reports. The other platforms load the page
+from `localhost`, which the wallet treats as a development machine. The support chat does
+not work in the native app: the content policy blocks its script.
 
 ## CI binary downloads
 
-The **Native platforms** Actions workflow builds on pushes, pull requests and manual
-runs. Push/PR runs for the same source branch share a concurrency group, so only the
-newest build continues. Download packages from the workflow run's **Artifacts** section.
-Artifacts are retained for 14 days and include `SOURCE.json` with the actual build
-commit and `SHA256SUMS` for the packaged files.
+The **Native platforms** Actions workflow builds on pushes to `master`, on pull requests
+that change native files, and on manual runs. `scripts/native-changes.mjs` lists the native
+files. Changes that touch only web code skip the native builds; the normal CI still checks
+the types and the native scripts and builds the native frontend for every pull request.
+The last job, **Native gate**, always reports. It fails when a build failed and passes when
+all builds were skipped.
+
+Download packages from the workflow run's **Artifacts** section. Use only runs of
+`arkade-os/wallet` that a push to `master` started. Their page says **Triggered via push**. A
+pull request contains code that is not reviewed yet. It can also change this workflow and
+upload anything under the names below, even from a fork.
+
+Artifacts are retained for 14 days and include `SOURCE.json` and `SHA256SUMS` for the
+packaged files. In `SOURCE.json`, `head` is the commit of the branch. `commit` is the tree
+that was built: for a pull request, a temporary merge with the base branch. The app shows
+the branch commit in its About screen. All packages take their version from `package.json`.
 
 | Artifact | Packages |
 | --- | --- |
@@ -122,6 +209,36 @@ commit and `SHA256SUMS` for the packaged files.
 App bundles and AppImages are archived before upload to preserve executable modes
 and symlinks. Every requested package format must exist for upload to succeed.
 Desktop packages are unsigned; the IPA needs signing/provisioning before installation.
-Android APKs use the runner's debug key, so updates over earlier installations are
-not guaranteed. These jobs upload CI artifacts without publishing a release or
-configuring distribution credentials.
+These jobs upload CI artifacts without publishing a release or configuring distribution
+credentials.
+
+The Android package is a debug build of more than 500 MB. Over USB debugging, a computer can
+read the data of a debug app. Every CI run signs with a new debug key, and Android refuses
+an update with another key. Before you install a newer package, export an encrypted backup
+and write down the recovery phrase. Then uninstall the old app, which deletes the wallet.
+
+## Before the first public release
+
+The owners of the project must decide these points:
+
+- **App identifier.** `io.arkade.wallet.test` is a test name. The data folder and the vault
+  entries use it, so an app with another identifier starts empty.
+- **Page origin.** Web storage belongs to the page address. Windows and Android use
+  `http://tauri.localhost`. The Tauri option `useHttpsScheme` changes it to `https`, and the
+  app then no longer finds its old data.
+- **Signing keys.** Windows, macOS, iOS and Android each need their own key. Android accepts
+  an update only with the key of the installed app. A stable key for the Android test
+  packages would make updates possible. Never commit a key: with it, anybody can build an
+  update that reads the wallet data.
+- **Update channel.** The app has no updater. Without a store, a user gets a fix only by
+  installing a new package.
+- **Required checks.** Require only **Native gate**, never a single build job: the names of
+  the build jobs change with the list of platforms. A pull request that has no run of this
+  workflow yet reports the gate after its next push.
+- **Workflows from forks.** By default, GitHub asks for approval only for first-time
+  contributors. After one merged pull request, anybody can run a changed workflow here and
+  upload packages. In the Actions settings, choose **Require approval for all external
+  contributors**.
+- **Operator and network.** Set the repository variables from
+  [Deployment values](#deployment-values). `VITE_OPERATOR_URL` also decides the network of a
+  new wallet. Without it, CI builds a Mutinynet app.

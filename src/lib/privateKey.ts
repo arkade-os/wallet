@@ -1,7 +1,7 @@
 import { getPublicKey, nip19 } from 'nostr-tools'
 import { defaultPassword } from './constants'
 import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
-import { getSecretStore, hasSecret } from './secretStore'
+import { getSecretStore, hasSecret, saveSecret } from './secretStore'
 
 export const invalidPrivateKey = (key: Uint8Array): string => {
   if (key.length === 0) return ''
@@ -43,12 +43,16 @@ export const getPrivateKey = async (password: string): Promise<Uint8Array> => {
   return decryptPrivateKey(encryptedPrivateKey, password)
 }
 
-export const setPrivateKey = async (privateKey: Uint8Array, password: string): Promise<void> => {
+/** `oldPassword` opens the stored key, which the native vault replaces only with itself. */
+export const setPrivateKey = async (
+  privateKey: Uint8Array,
+  password: string,
+  oldPassword = password,
+): Promise<void> => {
   try {
     const encryptedPrivateKey = await encryptPrivateKey(privateKey, password)
-    const store = getSecretStore()
-    await store.setItem(NSEC_STORAGE_KEY, encryptedPrivateKey)
-    await store.removeItem(MNEMONIC_STORAGE_KEY)
+    const isSame = async () => (await getPrivateKey(oldPassword)).join() === privateKey.join()
+    await saveSecret(NSEC_STORAGE_KEY, encryptedPrivateKey, isSame)
   } catch {
     throw new Error('Failed to set private key')
   }

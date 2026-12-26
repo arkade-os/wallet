@@ -84,6 +84,18 @@ export function hasSecret(key: SecretKey): boolean {
   return present.has(key)
 }
 
+export const hasStoredSecret = (): boolean => keys.some(hasSecret)
+
+/** An entry of the vault can outlive its wallet and be the last copy of its key, so only the same secret replaces it. */
+export async function saveSecret(key: SecretKey, value: string, isSame: () => Promise<boolean>): Promise<void> {
+  const store = getSecretStore()
+  if (isNativeHost())
+    for (const stored of keys)
+      if (hasSecret(stored) && !(stored === key && (await isSame()))) throw new Error('The vault holds another key')
+  await store.setItem(key, value)
+  for (const other of keys) if (other !== key) await store.removeItem(other)
+}
+
 export async function clearSecrets(): Promise<void> {
   const store = getSecretStore()
   for (const key of keys) await store.removeItem(key)

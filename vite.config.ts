@@ -33,10 +33,12 @@ export default defineConfig({
     port: 3002,
     host: true,
     allowedHosts: ['.trycloudflare.com'],
+    watch: { ignored: ['**/src-tauri/**'] },
   },
   build: {
     emptyOutDir: true,
-    sourcemap: true,
+    // Tauri embeds every file of the build in the app, once for each architecture.
+    sourcemap: process.env.ARKADE_NATIVE_BUILD !== '1',
     rollupOptions: {
       external: ['fs'],
     },

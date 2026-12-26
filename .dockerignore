@@ -8,3 +8,6 @@ dist
 .vscode
 playwright-report
 test-results
+docs
+native-artifacts
+src-tauri

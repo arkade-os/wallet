@@ -3,7 +3,7 @@ name: CI
 on:
   workflow_dispatch:
   push:
-    branches: [ master, next ]
+    branches: [ master ]
   # No branches filter. pull_request.branches matches the BASE, so any list here
   # silently runs zero tests on every PR stacked onto an integration branch.
   pull_request:
@@ -55,8 +55,20 @@ jobs:
     - name: Generate git commit info
       run: pnpm git-info
 
+    - name: Check types
+      run: pnpm exec tsc --noEmit
+
     - name: Run unit tests
       run: pnpm test:unit
 
+    - name: Check native build scripts
+      run: |
+        pnpm test:native
+        pnpm test:native:platforms
+        python3 scripts/native-artifacts.check.py
+
     - name: Run build
-      run: pnpm build 
+      run: pnpm build
+
+    - name: Build the native frontend
+      run: pnpm native:frontend

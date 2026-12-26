@@ -6,6 +6,7 @@ import { NavigationContext } from '../../providers/navigation'
 import { FlowContext } from '../../providers/flow'
 import { WalletContext } from '../../providers/wallet'
 import { DevModeContext } from '../../providers/devMode'
+import { defaultPassword } from '../../lib/constants'
 import {
   mockNavigationContextValue,
   mockFlowContextValue,
@@ -37,6 +38,19 @@ function renderUnlock(wallet: Record<string, unknown>, unlockWithPasskey = vi.fn
   )
   return { unlockWallet, unlockWithPasskey }
 }
+
+describe('Unlock screen — wallets without a password', () => {
+  it.each([
+    ['native host', { version: 1 }, defaultPassword],
+    ['browser', undefined, ''],
+  ])('hands over what the user typed, or on a native host the default password (%s)', async (_, host, password) => {
+    vi.stubGlobal('__ARKADE_NATIVE__', host)
+    const { unlockWallet } = renderUnlock({})
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock wallet' }))
+    await waitFor(() => expect(unlockWallet).toHaveBeenCalledExactlyOnceWith(password))
+    vi.unstubAllGlobals()
+  })
+})
 
 describe('Unlock screen — passkey wallets', () => {
   it('unlocks a passkey-derived wallet with its passkey, never asking for a password', async () => {

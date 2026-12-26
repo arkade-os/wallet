@@ -3,6 +3,8 @@ import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from '../../lib/storageKeys'
 
 type HostWindow = Window & { __ARKADE_NATIVE__?: unknown; __TAURI__?: unknown }
 const host = window as HostWindow
+const phrase = 'abandon '.repeat(11) + 'about'
+const key = new Uint8Array(32).fill(1)
 
 function vault(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial))
@@ -139,7 +141,6 @@ describe('native credential storage', () => {
     await initializeSecretStore()
     let mnemonic = await import('../../lib/mnemonic')
     let passwords = await import('../../lib/privateKey')
-    const phrase = 'abandon '.repeat(11) + 'about'
     await mnemonic.setMnemonic(phrase, 'test-password')
     expect(mnemonic.hasMnemonic()).toBe(true)
     expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)).toBeNull()
@@ -155,25 +156,50 @@ describe('native credential storage', () => {
     expect(await mnemonic.getMnemonic('test-password')).toBe(phrase)
     expect(await passwords.isValidPassword('test-password')).toBe(true)
 
-    await mnemonic.setMnemonic(phrase, 'new-password')
+    await mnemonic.setMnemonic(phrase, 'new-password', 'test-password')
     expect(await passwords.isValidPassword('test-password')).toBe(false)
     expect(await passwords.isValidPassword('new-password')).toBe(true)
   })
 
-  it('switches to a private-key wallet without leaving the previous mnemonic in either store', async () => {
-    const native = vault()
-    const store = await import('../../lib/secretStore')
-    await store.initializeSecretStore()
+  it('switches to a private-key wallet in the browser without leaving the previous mnemonic', async () => {
     const mnemonic = await import('../../lib/mnemonic')
     const privateKey = await import('../../lib/privateKey')
-    await mnemonic.setMnemonic('abandon '.repeat(11) + 'about', 'test-password')
-    const key = new Uint8Array(32).fill(1)
-    await privateKey.setPrivateKey(key, 'test-password')
-    expect(store.hasSecret(MNEMONIC_STORAGE_KEY)).toBe(false)
-    expect(store.hasSecret(NSEC_STORAGE_KEY)).toBe(true)
-    expect(native.values.has(MNEMONIC_STORAGE_KEY)).toBe(false)
-    expect(await privateKey.getPrivateKey('test-password')).toEqual(key)
-    expect(await privateKey.isValidPassword('wrong-password')).toBe(false)
+    await mnemonic.setMnemonic(phrase, 'test-password')
+    await privateKey.setPrivateKey(key, 'other-password')
+    expect(mnemonic.hasMnemonic()).toBe(false)
+    expect(await privateKey.getPrivateKey('other-password')).toEqual(key)
+    await mnemonic.setMnemonic(phrase, 'test-password')
     expect(localStorage.getItem(NSEC_STORAGE_KEY)).toBeNull()
+    await mnemonic.forgetStoredSecret()
+    expect(mnemonic.hasMnemonic()).toBe(false)
+  })
+
+  it('creates a private-key wallet in the vault and changes its password', async () => {
+    const native = vault()
+    await (await import('../../lib/secretStore')).initializeSecretStore()
+    const privateKey = await import('../../lib/privateKey')
+    await privateKey.setPrivateKey(key, 'test-password')
+    expect(native.values.has(NSEC_STORAGE_KEY)).toBe(true)
+    expect(localStorage.getItem(NSEC_STORAGE_KEY)).toBeNull()
+    expect(await privateKey.isValidPassword('wrong-password')).toBe(false)
+    await privateKey.setPrivateKey(key, 'new-password', 'test-password')
+    expect(await privateKey.getPrivateKey('new-password')).toEqual(key)
+  })
+
+  it.each(['words', 'private key'])('never replaces the %s of another wallet in the vault', async (kind) => {
+    const native = vault()
+    await (await import('../../lib/secretStore')).initializeSecretStore()
+    const { forgetStoredSecret, setMnemonic } = await import('../../lib/mnemonic')
+    const { setPrivateKey } = await import('../../lib/privateKey')
+    if (kind === 'words') await setMnemonic(phrase, 'test-password')
+    else await setPrivateKey(key, 'test-password')
+    const stored = [...native.values]
+    await expect(setMnemonic('zoo '.repeat(11) + 'wrong', 'test-password')).rejects.toThrow('holds another key')
+    await expect(setPrivateKey(new Uint8Array(32).fill(2), 'test-password')).rejects.toThrow('Failed to set')
+    // Without the old password nobody can tell whether it is the same secret.
+    if (kind === 'words') await expect(setMnemonic(phrase, 'new-password')).rejects.toThrow('holds another key')
+    else await expect(setPrivateKey(key, 'new-password')).rejects.toThrow('Failed to set')
+    await expect(forgetStoredSecret()).rejects.toThrow('holds another key')
+    expect([...native.values]).toEqual(stored)
   })
 })

@@ -100,8 +100,8 @@ def collect(kind, root, output):
                 target.add(path, arcname=path.name)
         else:
             shutil.copy2(path, output / name)
-    metadata = {"kind": kind, "commit": commit, "run_id": os.environ.get("GITHUB_RUN_ID"),
-                "ref": os.environ.get("GITHUB_REF")}
+    metadata = {"kind": kind, "commit": commit, "head": os.environ.get("ARKADE_SOURCE_SHA") or commit,
+                "run_id": os.environ.get("GITHUB_RUN_ID"), "ref": os.environ.get("GITHUB_REF")}
     (output / "SOURCE.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     checksums = []
     for path in sorted(output.iterdir()):
