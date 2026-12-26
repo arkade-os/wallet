@@ -1,12 +1,6 @@
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { isNativeHost } from '../lib/nativeBridge'
-import {
-  invokeWalletHost,
-  isNativeAndroid,
-  isNativeMobile,
-  listenWalletHost,
-  nativeAppIntent,
-} from '../lib/nativePlatform'
+import { invokeWalletHost, isNativeAndroid, listenWalletHost, nativeAppIntent } from '../lib/nativePlatform'
 import { configureNativeBackground } from '../lib/nativeBackground'
 import { getNativeBackCount, subscribeNativeBack } from '../lib/nativeBack'
 import { useNativeHostEvents } from '../hooks/useNativeHostEvents'
@@ -49,7 +43,6 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isNativeHost()) return
-    const mobile = isNativeMobile()
     let stopped = false
     const disposers: (() => void)[] = []
     const listen = async (name: string, callback: (value: any) => void) => {
@@ -76,17 +69,13 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
       reads = reads
         .then(async () => {
           if (stopped) return
-          const value = await invokeWalletHost(mobile ? 'initial_intent' : 'pending_intents')
-          if (mobile) receive(value)
-          else if (Array.isArray(value)) value.forEach(receive)
+          const urls = await invokeWalletHost('pending_intents')
+          if (Array.isArray(urls)) urls.forEach(receive)
         })
         .catch(consoleError)
       return reads
     }
-    void listen('intent', (value) => {
-      if (mobile) receive(value?.url)
-      else void readPending()
-    })
+    void listen('intent', () => void readPending())
       .then(readPending)
       .catch(consoleError)
     return () => {

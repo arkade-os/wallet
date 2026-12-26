@@ -10,7 +10,7 @@ import {
 import { copyToClipboard, pasteFromClipboard } from '../../lib/clipboard'
 import { canBrowserShareData, shareData } from '../../lib/share'
 import { configureNativeBackground } from '../../lib/nativeBackground'
-import { pwaCanInstall } from '../../lib/pwa'
+import { pwaCanInstall, pwaIsInstalled } from '../../lib/pwa'
 
 const host = window as any
 const invoke = vi.fn()
@@ -27,7 +27,9 @@ afterEach(() => {
 describe('native wallet adapters', () => {
   it('uses native clipboard and reports failures without false success', async () => {
     expect(await copyToClipboard('payment request')).toBe(true)
-    expect(invoke).toHaveBeenCalledWith('plugin:wallet|clipboard_write', { text: 'payment request' })
+    expect(invoke).toHaveBeenCalledWith('plugin:wallet|clipboard_write', { text: 'payment request', sensitive: false })
+    expect(await copyToClipboard('recovery phrase', true)).toBe(true)
+    expect(invoke).toHaveBeenCalledWith('plugin:wallet|clipboard_write', { text: 'recovery phrase', sensitive: true })
     invoke.mockResolvedValueOnce('pasted request')
     expect(await pasteFromClipboard()).toBe('pasted request')
     invoke.mockRejectedValueOnce(new Error('permission denied'))
@@ -71,6 +73,7 @@ describe('native wallet adapters', () => {
   it('keeps ordinary browsers outside native IPC and hides native install prompts', async () => {
     expect(isNativeAndroid()).toBe(true)
     expect(pwaCanInstall()).toBe(false)
+    expect(pwaIsInstalled()).toBe(true)
     delete host.__ARKADE_NATIVE__
     expect(isNativeAndroid()).toBe(false)
     await expect(invokeWalletHost('secret_get')).rejects.toThrow('unavailable')
@@ -79,12 +82,13 @@ describe('native wallet adapters', () => {
 })
 
 describe('native payment links', () => {
-  it('uses desktop local core events and releases the listener without a mobile plugin channel', async () => {
-    host.__ARKADE_NATIVE__.platform = 'desktop'
-    let signal!: (event: { payload: unknown }) => void
+  it.each(['desktop', 'ios'])('listens to Rust on %s and releases the listener', async (platform) => {
+    host.__ARKADE_NATIVE__.platform = platform
+    let signal!: () => void
     const unlisten = vi.fn()
+    host.__TAURI__.core.addPluginListener = vi.fn()
     host.__TAURI__.event = {
-      listen: vi.fn(async (_name: string, callback: (event: { payload: unknown }) => void) => {
+      listen: vi.fn(async (_name: string, callback: () => void) => {
         signal = callback
         return unlisten
       }),
@@ -92,11 +96,11 @@ describe('native payment links', () => {
     const received = vi.fn()
     const dispose = await listenWalletHost('intent', received)
     expect(host.__TAURI__.event.listen).toHaveBeenCalledWith('wallet:intent', expect.any(Function))
-    signal({ payload: null })
-    expect(received).toHaveBeenCalledWith(null)
+    signal()
+    expect(received).toHaveBeenCalledOnce()
     dispose()
     expect(unlisten).toHaveBeenCalledOnce()
-    expect(invoke).not.toHaveBeenCalled()
+    expect(host.__TAURI__.core.addPluginListener).not.toHaveBeenCalled()
   })
   const payment = 'bitcoin:tb1qtest?amount=0.0001'
   it('keeps BIP21 requests behind the existing consent/send flow', () => {

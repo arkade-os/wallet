@@ -20,7 +20,7 @@
     "@sentry/react": "^9.15.0",
     "@tanstack/react-virtual": "^3.13.19",
     "@tauri-apps/plugin-barcode-scanner": "2.5.3",
-    "@tauri-apps/plugin-notification": "^2.8.0",
+    "@tauri-apps/plugin-notification": "2.8.1",
     "@web3icons/react": "4.1.24",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -85,7 +85,7 @@
     "test:native:platforms": "node --test scripts/native-cross-platform.check.mjs",
     "native:android:init": "tauri android init && node src-tauri/android/prepare-host.mjs",
     "test:native": "node --test scripts/native-host.check.mjs src-tauri/android/*.check.mjs",
-    "native:android": "node src-tauri/android/prepare-host.mjs && tauri android dev --config src-tauri/tauri.android.conf.json",
+    "native:android": "node src-tauri/android/prepare-host.mjs && tauri android dev --no-dev-server --config src-tauri/tauri.android.conf.json",
     "native:android:build": "node src-tauri/android/build-host.mjs"
   },
   "eslintConfig": {
@@ -109,7 +109,7 @@
     "@eslint/compat": "^1.3.2",
     "@playwright/test": "^1.65.0",
     "@tailwindcss/vite": "^4.2.2",
-    "@tauri-apps/cli": "2.12.4",
+    "@tauri-apps/cli": "2.13.1",
     "@testing-library/jest-dom": "^6.8.0",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.1",

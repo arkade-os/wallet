@@ -273,18 +273,23 @@ describe('native recovery export and restore', () => {
     expect(args.contents).not.toContain(secret)
     expect(args.contents).not.toContain(publicKey)
 
-    mocks.invoke.mockRejectedValueOnce(new Error('USER_CANCELLED'))
-    await expect(exportNativeStateBackup(password)).rejects.toThrow('USER_CANCELLED')
+    for (const cancelled of ['USER_CANCELLED', 'USER_CANCELLED: picker closed']) {
+      mocks.invoke.mockRejectedValueOnce(new Error(cancelled))
+      await expect(exportNativeStateBackup(password)).rejects.toThrow(/^USER_CANCELLED$/)
+    }
     expect(mocks.consoleError).not.toHaveBeenCalled()
-    mocks.invoke.mockRejectedValueOnce(new Error('EACCES'))
+    const failure = new Error('WRITE_FAILED: permission denied')
+    mocks.invoke.mockRejectedValueOnce(failure)
     await expect(exportNativeStateBackup(password)).rejects.toThrow('could not be saved')
-    expect(mocks.consoleError).toHaveBeenCalledWith(new Error('EACCES'), 'Wallet backup file')
+    expect(mocks.consoleError).toHaveBeenCalledWith(failure, 'Wallet backup file')
   })
 
   it('names the reason when the file is not a wallet backup', async () => {
     mocks.invoke.mockResolvedValueOnce('not a backup')
     await expect(importNativeStateBackup(password)).rejects.toThrow('invalid or unsupported')
-    mocks.invoke.mockRejectedValueOnce(new Error('EACCES'))
+    mocks.invoke.mockRejectedValueOnce(new Error('INVALID_FILE: too large'))
+    await expect(importNativeStateBackup(password)).rejects.toThrow('invalid or unsupported')
+    mocks.invoke.mockRejectedValueOnce(new Error('UNAVAILABLE'))
     await expect(importNativeStateBackup(password)).rejects.toThrow('could not be opened')
   })
 

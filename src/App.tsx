@@ -303,7 +303,8 @@ export default function App() {
 
   const intentReady = Boolean(
     wallet.pubkey &&
-      authState === 'authenticated' &&
+      // A new wallet without a password stays "passwordless" until the next start. Native apps get links before that.
+      (authState === 'authenticated' || (isNativeHost() && authState === 'passwordless')) &&
       initialized &&
       (dataReady || isConnectIntent) &&
       !operatorUnavailable &&

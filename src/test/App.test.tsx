@@ -143,6 +143,28 @@ it('opens later payment links and intentional repeats within the same app sessio
   expect(setSendInfo).toHaveBeenLastCalledWith(expect.objectContaining({ recipient: first.request }))
 })
 
+it('opens a payment link while a new wallet without a password still runs in the native app', async () => {
+  setupTestEnvironment()
+  const host = window as any
+  host.__ARKADE_NATIVE__ = { version: 1, platform: 'desktop' }
+  host.__TAURI__ = { core: { invoke: vi.fn() } }
+  try {
+    const setSendInfo = vi.fn()
+    const request = 'bitcoin:tb1qfirst?amount=0.00000123'
+    const { navigate } = renderApp({
+      authState: 'passwordless',
+      initialized: true,
+      screen: Pages.Wallet,
+      flow: { setAppIntent: vi.fn(), setSendInfo, appIntent: { status: 'send', request } },
+    })
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendForm))
+    expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ recipient: request }))
+  } finally {
+    delete host.__ARKADE_NATIVE__
+    delete host.__TAURI__
+  }
+})
+
 function setupTestEnvironment() {
   sessionStorage.clear()
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({

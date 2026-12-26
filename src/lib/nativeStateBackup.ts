@@ -700,7 +700,9 @@ function hostDatabaseFailure(error: unknown): never {
 }
 
 function hostFileFailure(error: unknown, message: string): never {
-  if (error instanceof Error && error.message === 'USER_CANCELLED') throw error
+  const code = error instanceof Error ? error.message : ''
+  if (code.startsWith('USER_CANCELLED')) throw new Error('USER_CANCELLED')
+  if (code.startsWith('INVALID_FILE')) throw invalid()
   consoleError(error, 'Wallet backup file')
   throw new Error(message)
 }

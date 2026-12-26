@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "io.arkade.wallet.test",
   "build": {
-    "beforeDevCommand": "pnpm native:frontend",
+    "beforeDevCommand": { "script": "pnpm native:frontend", "wait": true },
     "beforeBuildCommand": "pnpm native:frontend",
     "frontendDist": "../dist"
   },

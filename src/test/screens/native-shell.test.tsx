@@ -26,9 +26,13 @@ vi.mock('@tauri-apps/plugin-barcode-scanner', () => ({
 }))
 const host = window as any
 const invoke = vi.fn()
-const listeners = new Map<string, (value: any) => void>()
+const listeners = new Map<string, (value?: any) => void>()
+const mailbox: string[] = []
 beforeEach(() => {
-  invoke.mockReset().mockResolvedValue(null)
+  mailbox.length = 0
+  invoke.mockReset().mockImplementation(async (command) => {
+    return command.endsWith('|pending_intents') ? mailbox.splice(0) : null
+  })
   listeners.clear()
   host.__ARKADE_NATIVE__ = { version: 1, platform: 'android' }
   host.__TAURI__ = {
@@ -129,6 +133,12 @@ function requestWallet(page: Pages, overlay = false) {
 
 const payment = 'bitcoin:tb1qtest?amount=0.00000123'
 
+async function openLinks(event: 'intent' | 'wallet:intent', ...urls: string[]) {
+  await waitFor(() => expect(listeners.has(event)).toBe(true))
+  mailbox.push(...urls)
+  await act(async () => listeners.get(event)?.())
+}
+
 it('consumes a cold desktop batch through the existing request UI without mobile services', async () => {
   host.__ARKADE_NATIVE__.platform = 'desktop'
   const batches = [[payment], []]
@@ -140,7 +150,6 @@ it('consumes a cold desktop batch through the existing request UI without mobile
   expect(listeners.has('wallet:intent')).toBe(true)
   expect(listeners.has('back')).toBe(false)
   expect(listeners.has('lifecycle')).toBe(false)
-  expect(invoke).not.toHaveBeenCalledWith('plugin:wallet|initial_intent')
   expect(invoke).not.toHaveBeenCalledWith('plugin:wallet|set_back_handler', expect.anything())
   expect(invoke).not.toHaveBeenCalledWith('plugin:wallet|configure_background', expect.anything())
 })
@@ -236,9 +245,8 @@ it('handles iOS links and lifecycle without Android Back or background schedulin
   window.addEventListener('arkade-native-resumed', resumed)
   try {
     const wallet = requestWallet(Pages.Wallet)
-    await waitFor(() => expect(listeners.has('intent')).toBe(true))
+    await openLinks('wallet:intent', payment)
     expect(listeners.has('back')).toBe(false)
-    act(() => listeners.get('intent')?.({ url: payment }))
     expect(wallet.accepted).toHaveBeenCalledWith({ status: 'send', request: payment, callback: undefined })
     act(() => listeners.get('lifecycle')?.({ state: 'paused' }))
     act(() => listeners.get('lifecycle')?.({ state: 'resumed' }))
@@ -256,8 +264,7 @@ it('queues iOS links behind a sheet until it is dismissed', async () => {
   host.__ARKADE_NATIVE__.platform = 'ios'
   const wallet = requestWallet(Pages.Wallet, true)
   await waitFor(() => expect(getNativeBackCount()).toBe(1))
-  await waitFor(() => expect(listeners.has('intent')).toBe(true))
-  act(() => listeners.get('intent')?.({ url: payment }))
+  await openLinks('wallet:intent', payment)
   expect(wallet.accepted).not.toHaveBeenCalled()
   expect(screen.getByText('Open request').closest('button')).toBeDisabled()
   wallet.closeOverlay()
@@ -271,8 +278,7 @@ it.each([Pages.SendForm, Pages.SendDetails])(
   'queues a link on manual send page %s until the user returns and opens it',
   async (page) => {
     const wallet = requestWallet(page)
-    await waitFor(() => expect(listeners.has('intent')).toBe(true))
-    act(() => listeners.get('intent')?.({ url: payment }))
+    await openLinks('intent', payment)
     expect(wallet.accepted).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Open request' })).toBeDisabled()
     expect(screen.getByText(/return to your wallet/i)).toBeInTheDocument()
@@ -286,8 +292,7 @@ it.each([Pages.SendForm, Pages.SendDetails])(
 it('retains a link behind a root overlay after its banner is dismissed', async () => {
   const wallet = requestWallet(Pages.Wallet, true)
   await waitFor(() => expect(getNativeBackCount()).toBe(1))
-  await waitFor(() => expect(listeners.has('intent')).toBe(true))
-  act(() => listeners.get('intent')?.({ url: payment }))
+  await openLinks('intent', payment)
   expect(wallet.accepted).not.toHaveBeenCalled()
   expect(screen.getByText('Open request').closest('button')).toBeDisabled()
   expect(screen.getByText('Dismiss').closest('button')).toBeEnabled()
@@ -300,8 +305,7 @@ it('retains a link behind a root overlay after its banner is dismissed', async (
 
 it('retains a deferred request when its banner is dismissed and opens it once ready', async () => {
   const wallet = requestWallet(Pages.SendForm)
-  await waitFor(() => expect(listeners.has('intent')).toBe(true))
-  act(() => listeners.get('intent')?.({ url: payment }))
+  await openLinks('intent', payment)
   expect(wallet.accepted).not.toHaveBeenCalled()
   expect(screen.getByRole('status')).toHaveTextContent('A new wallet request is waiting')
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
@@ -315,22 +319,33 @@ it('retains a deferred request when its banner is dismissed and opens it once re
 })
 
 it.each([Pages.Init, Pages.Unlock, Pages.Loading])('accepts a cold launch link on root page %s', async (page) => {
-  invoke.mockImplementation(async (command) => (command.endsWith('|initial_intent') ? payment : null))
+  mailbox.push(payment)
   const wallet = requestWallet(page)
   await waitFor(() =>
     expect(wallet.accepted).toHaveBeenCalledExactlyOnceWith({ status: 'send', request: payment, callback: undefined }),
   )
 })
 
-it('accepts an idle root link immediately and queues a successive request in the same tick', async () => {
+it('accepts the first link of a batch on an idle root page and queues the newest', async () => {
   const wallet = requestWallet(Pages.Wallet)
-  await waitFor(() => expect(listeners.has('intent')).toBe(true))
-  act(() => {
-    listeners.get('intent')?.({ url: payment })
-    listeners.get('intent')?.({ url: 'bitcoin:tb1qother?amount=0.00000456' })
-  })
+  await openLinks('intent', payment, 'bitcoin:tb1qother?amount=0.00000456')
   expect(wallet.accepted).toHaveBeenCalledExactlyOnceWith({ status: 'send', request: payment, callback: undefined })
   expect(screen.getByRole('button', { name: 'Open request' })).toBeDisabled()
+})
+
+it.each([
+  ['android', 'intent'],
+  ['ios', 'wallet:intent'],
+  ['desktop', 'wallet:intent'],
+] as const)('does not open a link again after a page reload on %s', async (platform, event) => {
+  host.__ARKADE_NATIVE__.platform = platform
+  const wallet = requestWallet(Pages.Wallet)
+  await openLinks(event, payment)
+  expect(wallet.accepted).toHaveBeenCalledOnce()
+  wallet.unmount()
+  const reloaded = requestWallet(Pages.Wallet)
+  await openLinks(event)
+  expect(reloaded.accepted).not.toHaveBeenCalled()
 })
 
 it('preserves durable reminders through config boot and locked wallet states', async () => {
