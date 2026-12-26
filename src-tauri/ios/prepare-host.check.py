@@ -12,6 +12,9 @@ spec = importlib.util.spec_from_file_location("prepare_host", SOURCE / "prepare-
 host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 
+AIDS = "com.apple.developer.nfc.readersession.iso7816.select-identifiers"
+FORMATS = "com.apple.developer.nfc.readersession.formats"
+
 
 class IosHostTests(unittest.TestCase):
     def fixture(self, root):
@@ -97,8 +100,46 @@ class IosHostTests(unittest.TestCase):
             self.assertFalse((app / "arkade_iOS.entitlements").exists())
             self.assertEqual((app / "Info.plist").read_bytes(), info_before)
             host.prepare(root)
-            self.assertEqual(host.read_plist(app / "arkade_iOS.entitlements"), {})
+            self.assertEqual(host.read_plist(app / "arkade_iOS.entitlements")[FORMATS], ["TAG"])
             host.prepare(root, check=True)
+
+    def test_missing_nfc_metadata_fails_check_and_is_repaired(self):
+        for name, key in [("Info.plist", "NFCReaderUsageDescription"), ("Info.plist", AIDS),
+                          ("arkade_iOS.entitlements", FORMATS)]:
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                app, _ = self.fixture(root)
+                host.prepare(root)
+                path = app / name
+                metadata = host.read_plist(path)
+                self.assertTrue(metadata.pop(key))
+                host.write_plist(path, metadata)
+                before = path.read_bytes()
+                with self.assertRaisesRegex(ValueError, "needs preparation"):
+                    host.prepare(root, check=True)
+                self.assertEqual(path.read_bytes(), before)
+                host.prepare(root)
+                host.prepare(root, check=True)
+                self.assertTrue(host.read_plist(app / "Info.plist")["NFCReaderUsageDescription"].strip())
+                self.assertEqual(host.read_plist(app / "Info.plist")[AIDS], ["5361746F43686970"])
+                self.assertEqual(host.read_plist(app / "arkade_iOS.entitlements")[FORMATS], ["TAG"])
+
+    def test_preserves_other_card_applications_and_declared_formats(self):
+        info = host.read_plist(SOURCE / "Info.plist")
+        existing = {"NFCReaderUsageDescription": "My reader", AIDS: ["A000000001"]}
+        merged = host.merge_info(existing, info)
+        self.assertEqual(merged[AIDS], ["A000000001", "5361746F43686970"])
+        self.assertEqual(merged["NFCReaderUsageDescription"], "My reader")
+        self.assertEqual(host.merge_info(merged, info), merged)
+        entitlements = host.read_plist(SOURCE / "Entitlements.plist")
+        combined = host.merge_entitlements({FORMATS: ["NDEF"]}, entitlements)
+        self.assertEqual(combined[FORMATS], ["NDEF", "TAG"])
+        with self.assertRaises(ValueError):
+            host.merge_info({"NFCReaderUsageDescription": " "}, info)
+        with self.assertRaises(ValueError):
+            host.merge_info({AIDS: "invalid"}, info)
+        with self.assertRaises(ValueError):
+            host.merge_entitlements({FORMATS: "invalid"}, entitlements)
 
     def test_malformed_existing_arrays_are_refused(self):
         required_info = host.read_plist(SOURCE / "Info.plist")
