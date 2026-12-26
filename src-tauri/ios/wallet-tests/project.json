@@ -26,6 +26,7 @@
       "settings": {
         "base": {
           "PRODUCT_BUNDLE_IDENTIFIER": "io.arkade.wallet.tests.keychain-host",
+          "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
           "CODE_SIGN_ENTITLEMENTS": "TestHost.entitlements"
         }
       }
