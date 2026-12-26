@@ -4,6 +4,7 @@ import { makeHandle } from '@arkade-os/sdk'
 import type { SetStateAction } from 'react'
 import type { AppIntentState } from '../../../lib/appIntent'
 import { PRICING_BUDGET_MS } from '../../../lib/sendRouter'
+import { cardPayment } from '../signerPayment'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import { readAllTransactionActivityMetadata } from '../../../lib/storage'
 import { InsufficientFundsError } from '../../../lib/operator'
@@ -79,7 +80,7 @@ const solverOption = (quote: { amount: number; total: number }, sent: () => void
     fee: quote.total - quote.amount,
     send: async () => {
       sent()
-      return fundedHandle({ railId: 'onchain-swap', swapId: 'rfq-1' })
+      return fundedHandle({ railId: 'onchain-swap', swapId: 'rfq-1', txid: 'funding-txid' })
     },
   }),
 })
@@ -102,7 +103,7 @@ const solverThatGetsDearer = (
         fee: quote.total - quote.amount,
         send: async () => {
           sent()
-          return fundedHandle({ railId: 'onchain-swap', swapId: 'rfq-1' })
+          return fundedHandle({ railId: 'onchain-swap', swapId: 'rfq-1', txid: 'funding-txid' })
         },
       }
     },
@@ -157,6 +158,7 @@ const renderSign = (
     setAppIntent = mockFlowContextValue.setAppIntent as (value: AppIntentState | undefined) => void,
     intentFee = undefined as Record<string, string> | undefined,
     svcWallet = mockSvcWallet as object,
+    wallet = {},
     availableBalance = mockWalletContextValue.availableBalance,
     reloadWallet = mockWalletContextValue.reloadWallet,
     navigate = mockNavigationContextValue.navigate,
@@ -199,6 +201,7 @@ const renderSign = (
                 <WalletContext.Provider
                   value={{
                     ...mockWalletContextValue,
+                    ...wallet,
                     balance: 1_000_000,
                     availableBalance,
                     svcWallet: svcWallet as never,
@@ -248,6 +251,51 @@ describe('signing an on-chain send', () => {
     consoleError.mockClear()
     consoleLog.mockClear()
     optionsFor = () => []
+  })
+
+  it('allows the desktop exit rail only after the reader is known and the PIN is accepted', async () => {
+    const card = cardPayment('session')
+    optionsFor = (req) => [exitOption(req)]
+    collaborativeExitWithFees.mockImplementationOnce(async () => {
+      await card.sign()
+      return 'desktop-exit'
+    })
+    const view = renderSign({ address: ADDRESS, satoshis: 40_000 }, { wallet: card.context, config: satsConfig })
+    await waitFor(() => expect(screen.getByTestId('Total')).toHaveTextContent(/40.?500/))
+    await sign()
+    await card.cancel()
+    expect(collaborativeExitWithFees).not.toHaveBeenCalled()
+    await sign()
+    await card.approve()
+    await waitFor(() => expect(view.sendInfo.txid).toBe('desktop-exit'))
+    expect(collaborativeExitWithFees).toHaveBeenCalledOnce()
+  })
+
+  it('prices send max on the solver and keeps a phone away from the exit rail', async () => {
+    const card = cardPayment()
+    const paid = vi.fn()
+    const exit = vi.fn()
+    optionsFor = ({ amount }) => [
+      { railId: 'onchain', quote: exit },
+      solverOption({ amount: amount!, total: amount! + 200 }, paid),
+    ]
+    const view = renderSign(
+      { address: ADDRESS, satoshis: 40_000 },
+      {
+        availableBalance: 40_000,
+        wallet: card.context,
+        config: satsConfig,
+      },
+    )
+    await sign()
+    await card.cancel()
+    expect(paid).not.toHaveBeenCalled()
+    await sign()
+    await card.approve()
+    await waitFor(() => expect(view.sendInfo.txid).toBe('funding-txid'))
+    expect(view.sendInfo.total).toBe(40_000)
+    expect(paid).toHaveBeenCalledOnce()
+    expect(exit).not.toHaveBeenCalled()
   })
 
   it('retains the exact tagged swap id with its funding result before settlement', async () => {

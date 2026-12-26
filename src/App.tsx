@@ -23,16 +23,15 @@ import { OptionsContext } from './providers/options'
 import { SettingsOptions } from './lib/types'
 import { isNativeHost } from './lib/nativeBridge'
 import { canOpenWithCachedOperator } from './lib/operator'
+import CashUnavailable from './screens/Wallet/Cash/Unavailable'
 
 const PASSWORDLESS_AUTO_RELOAD_KEY = 'passwordless-auto-reload-attempted'
+const CASH_PAGES = new Set([Pages.Cash, Pages.CashDetail, Pages.CashIssue, Pages.CashClaim])
 const DESKTOP_WALLET_PAGES = new Set([
   Pages.Activity,
   Pages.AccountDetail,
   Pages.BitcoinDetail,
-  Pages.Cash,
-  Pages.CashDetail,
-  Pages.CashIssue,
-  Pages.CashClaim,
+  ...CASH_PAGES,
   Pages.AppAssets,
   Pages.AppAssetDetail,
   Pages.AppAssetImport,
@@ -389,6 +388,8 @@ export default function App() {
       ) : hasDevAutoInit ? (
         <LoadingLogo text={loadingStatus} />
       ) : null
+    ) : wallet.signer && CASH_PAGES.has(page) ? (
+      <CashUnavailable />
     ) : (
       pageComponent(page)
     )

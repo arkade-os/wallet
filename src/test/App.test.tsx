@@ -20,7 +20,8 @@ import type { Outcome } from '@arkade-os/swap'
 import { redirectToCallback } from '../lib/appIntent'
 import { defaultPassword } from '../lib/constants'
 import { detectJSCapabilities } from '../lib/jsCapabilities'
-import { SettingsOptions } from '@/lib/types'
+import { SettingsOptions, type Wallet } from '@/lib/types'
+import { fakeRecord } from './components/signers/fakeLink'
 
 vi.mock('../lib/appIntent', async (original) => ({
   ...(await original<typeof import('../lib/appIntent')>()),
@@ -74,7 +75,7 @@ function renderApp({
   flow?: Partial<typeof mockFlowContextValue>
   outcomeOf?: (id: string) => Outcome | undefined
   dataReady?: boolean
-  wallet?: { nextRollover: number; pubkey?: string }
+  wallet?: Wallet
 }) {
   const navigate = vi.fn()
 
@@ -142,6 +143,22 @@ it('opens later payment links and intentional repeats within the same app sessio
   await waitFor(() => expect(setSendInfo).toHaveBeenCalledTimes(3))
   expect(setSendInfo).toHaveBeenLastCalledWith(expect.objectContaining({ recipient: first.request }))
 })
+
+it.each([Pages.CashClaim, Pages.Cash, Pages.CashDetail, Pages.CashIssue])(
+  'explains why a hardware wallet cannot open voucher page %s',
+  async (page) => {
+    setupTestEnvironment()
+    renderApp({
+      authState: 'authenticated',
+      initialized: true,
+      screen: page,
+      wallet: { nextRollover: 0, signer: fakeRecord, pubkey: fakeRecord.publicKey },
+    })
+    expect(await screen.findByText(/Arkade Cash vouchers are unavailable/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Voucher code')).toBeNull()
+    expect(screen.queryByText('Unlock the wallet first')).toBeNull()
+  },
+)
 
 it('opens a payment link while a new wallet without a password still runs in the native app', async () => {
   setupTestEnvironment()

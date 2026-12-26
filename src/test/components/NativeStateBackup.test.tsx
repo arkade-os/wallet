@@ -171,12 +171,14 @@ describe('native state backup controls', () => {
     const restored = vi.fn()
     render(<NativeStateBackup mode='import' onRestored={restored} />)
     fireEvent.click(screen.getByRole('button', { name: 'Restore encrypted wallet backup' }))
-    expect(screen.getByText(/You will still need the original wallet password/)).toBeInTheDocument()
+    expect(screen.getByText(/You will still need the original wallet password if you set one/)).toHaveTextContent(
+      'If you use a hardware wallet, you will need it to sign payments.',
+    )
     fireEvent.change(screen.getByPlaceholderText('At least 12 characters'), {
       target: { value: 'local backup password' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Choose backup and restore' }))
-    expect(screen.getByText('Confirm that you have the original wallet password.')).toBeInTheDocument()
+    expect(screen.getByText('Confirm that you have the original wallet password if you set one.')).toBeInTheDocument()
     expect(mocks.importState).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: 'Choose backup and restore' }))

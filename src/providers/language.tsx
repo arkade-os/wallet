@@ -68,6 +68,7 @@ export const SETTINGS_OPTION_KEY: Record<SettingsOptions, string> = {
   [SettingsOptions.Password]: 'settings.changePassword',
   [SettingsOptions.Reset]: 'settings.resetWallet',
   [SettingsOptions.Operator]: 'settings.operator',
+  [SettingsOptions.Signer]: 'signer.hardwareWallet',
   [SettingsOptions.Solvers]: 'settings.solvers',
   [SettingsOptions.Support]: 'settings.support',
   [SettingsOptions.Theme]: 'settings.theme',

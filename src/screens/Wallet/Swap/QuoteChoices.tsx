@@ -29,6 +29,7 @@ interface QuoteChoicesProps {
   onOpenChange: (open: boolean) => void
   onSmartRouting: () => void
   onChoose: (quote: Quote, offer: OpenRfqOffer) => void
+  onReviewOffer?: (auctionId: string, offer: OpenRfqOffer) => void
 }
 
 export default function QuoteChoices({
@@ -44,6 +45,7 @@ export default function QuoteChoices({
   onOpenChange,
   onSmartRouting,
   onChoose,
+  onReviewOffer,
 }: QuoteChoicesProps) {
   const { openSwapQuotes, cancelOpenSwapQuotes, chooseSwapQuote } = useContext(SwapsContext)
   const api = useRef({ openSwapQuotes, cancelOpenSwapQuotes, chooseSwapQuote })
@@ -125,6 +127,7 @@ export default function QuoteChoices({
 
   const choose = async (offer: OpenRfqOffer) => {
     if (!auction || loading || selection.current || offer.expiresAt <= Math.floor(Date.now() / 1000)) return
+    if (onReviewOffer) return onReviewOffer(auction.id, offer)
     const started = epoch.current
     selection.current = offer.id
     setSelecting(offer.id)

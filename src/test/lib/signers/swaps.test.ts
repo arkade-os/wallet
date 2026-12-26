@@ -29,6 +29,7 @@ import { ArkError, RestOperatorProvider } from '@arkade-os/sdk'
 import { QuoteExpired, type Outcome } from '@arkade-os/swap'
 import { RefundNotLocallyPossibleError } from '@arkade-os/swap/protocol'
 import { guardSwapOperator, InterruptedSendError, PaymentUnknownError, runSwapWork } from '../../../lib/signers/swaps'
+import { listSignerTasks } from '../../../lib/signers/tasks'
 import { SignerError } from '../../../lib/signers/types'
 import { sendOffChain } from '../../../lib/operator'
 import { createSendRouter, fundedResult } from '../../../lib/sendRouter'
@@ -268,6 +269,13 @@ describe('a refund that is three hours late', () => {
     await pass(20)
     expect(await outcomes()).toEqual(['needs_recovery'])
     world.offline = false
+    await pass(60)
+    // Coming back online cannot authorize recovery of an interrupted hardware payment.
+    expect(await outcomes()).toEqual(['needs_recovery'])
+    expect(world.calls).toEqual(['submit'])
+    const [recovery] = await listSignerTasks(wallet, client, false)
+    expect(recovery.kind).toBe('interrupted-send')
+    await recovery.run()
     await pass(60)
     expect(await outcomes()).toEqual(['refunded'])
     expect(world.calls).toEqual(['submit', 'submit'])

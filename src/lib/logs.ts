@@ -1,4 +1,5 @@
 import { extractError } from './error'
+import { signerErrorOf } from './signers/types'
 
 enum LogLevel {
   Log = 'log',
@@ -45,6 +46,7 @@ export const consoleLog = (...args: any[]) => {
 }
 
 export const consoleError = (err: any, msg = '') => {
+  if (signerErrorOf(err)) return
   const str = (msg ? `${msg}: ` : '') + extractError(err)
   addLog(LogLevel.Error, [str])
   console.error(str)

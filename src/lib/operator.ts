@@ -29,6 +29,7 @@ import { walletFingerprint } from './sentry'
 import type { WalletRuntime } from './walletRuntime'
 import { getActiveLanguage } from './language'
 import { translations } from './i18n'
+import { signerErrorOf } from './signers/types'
 
 const emptyFees: FeeInfo = {
   intentFee: { offchainInput: '', offchainOutput: '', onchainInput: '', onchainOutput: '' },
@@ -471,6 +472,7 @@ const captureSettleError = async (
   functionName: string,
   context: Record<string, number | undefined>,
 ): Promise<void> => {
+  if (signerErrorOf(error)) return
   const settle: Record<string, number | string | undefined> = { ...context }
   try {
     settle.wallet = walletFingerprint(await wallet.identity.xOnlyPublicKey())

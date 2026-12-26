@@ -181,6 +181,38 @@ describe('native backup encryption', () => {
 })
 
 describe('native recovery export and restore', () => {
+  const signer = { version: 1, driver: 'satochip', publicKey, capabilities: ['tapscript', 'ownership-proof'] }
+
+  it('backs up and restores the public signer record with no vault credential', async () => {
+    localStorage.setItem('wallet', JSON.stringify({ ...wallet, signer }))
+    localStorage.setItem('config', JSON.stringify(config))
+    const backup = await collectNativeState()
+    expect(Object.values(backup.credentials)).toEqual([null, null])
+    localStorage.clear()
+    await restoreNativeState(await encrypted(backup), password)
+    expect(JSON.parse(localStorage.getItem('wallet')!)).toMatchObject({ signer })
+    expect(mocks.setSecret).not.toHaveBeenCalled()
+  })
+
+  it.each([{ version: 2 }, { driver: 'unknown' }, { publicKey: '03' + publicKey.slice(2) }, { capabilities: [] }])(
+    'rejects an incompatible signer record %j before writing the wallet',
+    async (changes) => {
+      const value = payload()
+      value.localStorage.wallet = JSON.stringify({ ...wallet, signer: { ...signer, ...changes } })
+      value.credentials[MNEMONIC_STORAGE_KEY] = null
+      await expect(restoreNativeState(await encrypted(value), password)).rejects.toThrow('invalid or unsupported')
+      expect(mocks.restoreSql).not.toHaveBeenCalled()
+      expect(localStorage.getItem('wallet')).toBeNull()
+    },
+  )
+
+  it('rejects a signer record next to a software credential', async () => {
+    const value = payload()
+    value.localStorage.wallet = JSON.stringify({ ...wallet, signer })
+    await expect(restoreNativeState(await encrypted(value), password)).rejects.toThrow('invalid or unsupported')
+    expect(mocks.restoreSql).not.toHaveBeenCalled()
+  })
+
   it.each([true, false])(
     'rejects a signer profile with software credentials present=%s before changing storage',
     async (withCredential) => {

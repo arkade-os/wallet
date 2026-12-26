@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import SendDetails from '../../../screens/Wallet/Send/Details'
+import { cardPayment } from '../signerPayment'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 import { Currencies } from '../../../lib/types'
 import { OperatorContext } from '../../../providers/operator'
@@ -104,6 +105,7 @@ describe('Send details refresh', () => {
     send: () => Promise<string>,
     sendInfo: SendInfo = { arkAddress: 'tark1destination', satoshis: 1_000 },
     backupContacts = vi.fn(() => Promise.resolve()),
+    wallet = {},
   ) =>
     render(
       <NavigationContext.Provider value={mockNavigationContextValue}>
@@ -117,6 +119,7 @@ describe('Send details refresh', () => {
                       ...mockWalletContextValue,
                       balance: 10_000,
                       reloadWallet,
+                      ...wallet,
                       svcWallet: { ...mockSvcWallet, send } as any,
                     }}
                   >
@@ -131,6 +134,30 @@ describe('Send details refresh', () => {
         </ConfigContext.Provider>
       </NavigationContext.Provider>,
     )
+
+  it('keeps an Arkade payment ready after a lost card and sends only once on retry', async () => {
+    const card = cardPayment()
+    const held = card.device.card
+    card.device.card = undefined
+    const paid = vi.fn()
+    const reload = vi.fn(async () => {})
+    const send = async () => {
+      await card.sign()
+      paid()
+      return 'paid'
+    }
+    renderArkSend(reload, send, undefined, undefined, card.context)
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+    await card.approve()
+    expect(await screen.findByText(/hardware wallet was not found/)).toBeInTheDocument()
+    expect(paid).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+    card.device.card = held
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+    await card.approve()
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+    expect(paid).toHaveBeenCalledOnce()
+  })
 
   // The worker only broadcasts VTXO_UPDATE off the indexer subscription, which
   // can arrive late or never for a transaction this wallet submitted itself —

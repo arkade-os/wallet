@@ -9,6 +9,7 @@ import { copyToClipboard } from '../../../lib/clipboard'
 import { defaultPassword } from '../../../lib/constants'
 import { ToastProvider } from '../../../components/Toast'
 import { mockConfigContextValue, mockWalletContextValue } from '../mocks'
+import { fakeRecord } from '../../components/signers/fakeLink'
 
 const staleWords = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
 
@@ -32,7 +33,7 @@ const renderBackup = (wallet: Record<string, unknown>) =>
     </ToastProvider>,
   )
 
-describe('Backup screen — passkey wallets', () => {
+describe('Backup screen — recovery words', () => {
   beforeEach(() => {
     localStorage.clear()
     vi.clearAllMocks()
@@ -46,6 +47,20 @@ describe('Backup screen — passkey wallets', () => {
     expect(await screen.findByText('Unlock with your passkey')).toBeInTheDocument()
     expect(getMnemonic).not.toHaveBeenCalled()
     expect(screen.queryByText(staleWords)).toBeNull()
+  })
+
+  it('keeps encrypted export for a hardware wallet without reading or offering software secrets', () => {
+    vi.stubGlobal('__ARKADE_NATIVE__', { version: 1 })
+    try {
+      renderBackup({ signer: fakeRecord })
+      expect(screen.getByText(/Your recovery words restore this wallet/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Export encrypted wallet backup' })).toBeInTheDocument()
+      expect(screen.queryByTestId('private-key')).toBeNull()
+      expect(screen.queryByTestId('toggle-backup')).toBeNull()
+      expect(getMnemonic).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('still reads them for an ordinary mnemonic wallet', async () => {

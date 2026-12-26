@@ -12,16 +12,18 @@ import { WalletContext } from '../providers/wallet'
 import { ConfigContext } from '../providers/config'
 import { useTranslation } from '../providers/language'
 import Button from './Button'
+import SignerPrompt from './signers/SignerPrompt'
 
 const ROOT_SCREENS = new Set([Pages.Wallet, Pages.Init, Pages.Unlock, Pages.Loading, Pages.Unavailable])
 
 export default function NativeAppShell({ children }: { children: ReactNode }) {
   const { screen, goBack } = useContext(NavigationContext)
   const { appIntent, setAppIntent } = useContext(FlowContext)
-  const { reloadWallet, wallet, authState, dataReady } = useContext(WalletContext)
+  const { reloadWallet, wallet, signerLink, authState, dataReady } = useContext(WalletContext)
   const { config, configLoaded } = useContext(ConfigContext)
   const { t } = useTranslation()
   const [incoming, setIncoming] = useState<AppIntentState>()
+  const [voucherLink, setVoucherLink] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [resumeCount, setResumeCount] = useState(0)
   const overlayCount = useSyncExternalStore(subscribeNativeBack, getNativeBackCount)
@@ -54,7 +56,10 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
       if (stopped || typeof url !== 'string' || (url === seen.current?.url && Date.now() - seen.current.at < 1500))
         return
       const intent = nativeAppIntent(url)
-      if (!intent) return
+      if (!intent) {
+        if (/^(?:https:\/\/arkade\.money\/?#)?(?:(?:web\+)?arkade:\/\/)?t?arkadecash1/i.test(url)) setVoucherLink(true)
+        return
+      }
       seen.current = { url, at: Date.now() }
       if (current.current.canOpenRequest && !current.current.appIntent) {
         current.current.appIntent = intent
@@ -86,12 +91,18 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isNativeAndroid() || !configLoaded || (config.notifications && !dataReady)) return
-    void configureNativeBackground(config.notifications, wallet.nextRollover).catch(consoleError)
-  }, [config.notifications, configLoaded, wallet.nextRollover, dataReady, resumeCount])
+    void configureNativeBackground(config.notifications, wallet.signer ? 0 : wallet.nextRollover).catch(consoleError)
+  }, [config.notifications, configLoaded, wallet.nextRollover, wallet.signer, dataReady, resumeCount])
 
   if (!isNativeHost()) return <>{children}</>
   return (
     <div className='native-app-shell'>
+      {wallet.signer && voucherLink ? (
+        <div role='status' className='native-incoming-link'>
+          <p>{t('cash.unavailableForWallet')}</p>
+          <Button secondary label={t('common.dismiss')} onClick={() => setVoucherLink(false)} />
+        </div>
+      ) : null}
       {incoming && (!dismissed || canOpenRequest) ? (
         <div role='status' className='native-incoming-link flex-wrap'>
           <div className='w-full min-w-0'>
@@ -118,6 +129,7 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
       <div className='native-app-content' data-wallet-locked={authState === 'locked'}>
         {children}
       </div>
+      {signerLink ? <SignerPrompt link={signerLink} /> : null}
     </div>
   )
 }

@@ -11,7 +11,8 @@ vi.mock('../../../lib/nativeRepositories', () => ({
   clearNativeRepositories: async () => undefined,
 }))
 vi.mock('../../../lib/logs', () => ({ consoleError: vi.fn() }))
-vi.mock('../../../lib/electrum', () => ({ electrumProvider: () => ({}) }))
+// The native wallet supplies its own on-chain provider. Use the same simulated chain as the operator.
+vi.mock('../../../lib/electrum', () => ({ electrumProvider: () => world.chain }))
 vi.mock('../../../lib/swapMarkets', () => ({ discoveryOptions: () => ({ snapshot: markets }) }))
 vi.mock('@arkade-os/swap', async (importOriginal) => {
   const original = await importOriginal<typeof import('@arkade-os/swap')>()

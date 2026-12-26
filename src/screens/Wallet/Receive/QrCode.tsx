@@ -45,6 +45,7 @@ import { FiatContext } from '../../../providers/fiat'
 import { OperatorContext } from '../../../providers/operator'
 import { AssetsContext } from '../../../providers/assets'
 import { useSwapRail } from '../../../lib/receive/swapRail'
+import { useSignerPayment } from '../../../hooks/useSignerPayment'
 import SwapRailStatus from './SwapRail'
 import { configuredLnurlServer, useLnurlRail, useLnurlRails } from '../../../lib/receive/lnurlRail'
 import {
@@ -142,6 +143,7 @@ export default function ReceiveQRCode() {
     executorSettled,
     executorSettledCount,
   } = useContext(WalletContext)
+  const { hardware, canSettle } = useSignerPayment()
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { t } = useTranslation()
 
@@ -171,8 +173,10 @@ export default function ReceiveQRCode() {
     offchainAddr: string
     boardingAddr: string
     settledCount: number
+    canSettle: boolean
+    watchCheck: number
   }>()
-  const ownAddresses = addresses?.wallet === svcWallet ? addresses : undefined
+  const ownAddresses = addresses?.wallet === svcWallet && addresses?.canSettle === canSettle ? addresses : undefined
   const addressesCurrent = addressesLoaded && Boolean(ownAddresses)
   const [qrTransform, setQrTransform] = useState('')
 
@@ -220,7 +224,18 @@ export default function ReceiveQRCode() {
 
   const [noPaymentMethods, setNoPaymentMethods] = useState(false)
   const [arkAddress, setArkAddress] = useState(offchainAddr)
-  const [btcAddress, setBtcAddress] = useState(boardingAddr)
+  const [btcAddress, setBtcAddress] = useState(canSettle ? boardingAddr : '')
+  const [watchCheck, setWatchCheck] = useState(0)
+  useEffect(() => {
+    if (canSettle) return
+    const refresh = () => setWatchCheck((previous) => previous + 1)
+    const timer = setInterval(refresh, 15_000)
+    window.addEventListener('arkade-native-resumed', refresh)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('arkade-native-resumed', refresh)
+    }
+  }, [canSettle])
   const [bip21Uri, setBip21Uri] = useState('')
 
   // Fetch addresses on mount, and again once the Executor registration settles: until then the SDK may answer with
@@ -229,7 +244,8 @@ export default function ReceiveQRCode() {
     if (!svcWallet) return
     const current = ownAddresses?.offchainAddr === offchainAddr && ownAddresses?.boardingAddr === boardingAddr
     // An Executor settle since the last read: read again in place, keeping the QR up.
-    const settleOnly = current && ownAddresses?.settledCount !== executorSettledCount
+    const settleOnly =
+      current && (ownAddresses?.settledCount !== executorSettledCount || ownAddresses?.watchCheck !== watchCheck)
     if (current && !settleOnly) return
     let stale = false
     if (!settleOnly) setAddressesLoaded(false)
@@ -237,12 +253,17 @@ export default function ReceiveQRCode() {
       .then(({ displayOffchainAddr, boardingAddr }) => {
         if (stale) return
         if (!displayOffchainAddr) throw 'Unable to get offchain address'
-        if (!boardingAddr) throw 'Unable to get boarding address'
+        if (!boardingAddr && canSettle) throw 'Unable to get boarding address'
+        // The SDK falls back to our own address precisely when it has no live boarding watch.
+        if (!canSettle && (!('ownBoardingAddress' in svcWallet) || boardingAddr === svcWallet.ownBoardingAddress()))
+          boardingAddr = ''
         setAddresses({
           wallet: svcWallet,
           offchainAddr: displayOffchainAddr,
           boardingAddr,
           settledCount: executorSettledCount,
+          canSettle,
+          watchCheck,
         })
         // Functional: a late settle must not wipe an amount or invoice entered while the read was running
         setRecvInfo((prev) => ({ ...prev, boardingAddr, offchainAddr: displayOffchainAddr, addressError: undefined }))
@@ -258,10 +279,10 @@ export default function ReceiveQRCode() {
     return () => {
       stale = true
     }
-  }, [svcWallet, offchainAddr, boardingAddr, executorSettled, executorSettledCount])
+  }, [svcWallet, offchainAddr, boardingAddr, executorSettled, executorSettledCount, canSettle, watchCheck])
 
   // A pending Receive-screen claim must not leave a swap invoice taking the QR's lightning= from the LNURL.
-  const lnurlConfigured = Boolean(configuredLnurlServer())
+  const lnurlConfigured = !hardware && Boolean(configuredLnurlServer())
   const lnurlRail = useLnurlRail({
     enabled: lnurlConfigured && !isAssetReceive,
     identity: svcWallet?.identity,
@@ -305,7 +326,7 @@ export default function ReceiveQRCode() {
   const activeToken = tokenRails.rails.find((r) => r.id === tokenId)
   const inputs: ReceiveInputs = {
     ark: addressesCurrent ? arkAddress : '',
-    btc: addressesCurrent ? btcAddress : '',
+    btc: addressesCurrent && ownAddresses?.boardingAddr === btcAddress ? btcAddress : '',
     invoice,
     lnurl,
     lightningAddress,
@@ -598,7 +619,7 @@ export default function ReceiveQRCode() {
   const amountLabel = hasAmount ? t('receive.editAmount') : t('receive.addAmount')
   const unitLabel = assetMeta ? assetPresentation.ticker : 'sats'
 
-  if (showScanner)
+  if (!hardware && showScanner)
     return (
       <Scanner
         label={t('receive.claimVoucher')}
@@ -778,6 +799,9 @@ export default function ReceiveQRCode() {
       <Content noFade>
         <Padded>
           <FlexCol gap='0.75rem' centered>
+            {addressesCurrent && !canSettle && !isAssetReceive && utxoTxsAllowed() && !ownAddresses?.boardingAddr ? (
+              <TextSecondary centered>{t('signer.boardingUnavailable')}</TextSecondary>
+            ) : null}
             {hasError ? (
               <ErrorMessage error text={t('receive.failedToGetAddress', { error: addressError ?? '' })} />
             ) : !addressesCurrent || (!bip21Uri && !noPaymentMethods) ? (
@@ -946,7 +970,9 @@ export default function ReceiveQRCode() {
       <ButtonsOnBottom>
         <FlexRow gap='0.75rem'>
           <Button label={amountLabel} onClick={openAmountEntry} secondary />
-          <Button label={t('receive.claimVoucher')} onClick={() => navigate(Pages.CashClaim)} secondary />
+          {!hardware ? (
+            <Button label={t('receive.claimVoucher')} onClick={() => navigate(Pages.CashClaim)} secondary />
+          ) : null}
         </FlexRow>
       </ButtonsOnBottom>
 

@@ -11,7 +11,9 @@ import FlexCol from '../../components/FlexCol'
 import { Vtxo } from '../../lib/types'
 import FlexRow from '../../components/FlexRow'
 import { ConfigContext } from '../../providers/config'
-import { extractError } from '../../lib/error'
+import { useSignerPayment } from '../../hooks/useSignerPayment'
+import { signerErrorText } from '../../lib/signers/errorText'
+import { signerErrorOf } from '../../lib/signers/types'
 import ErrorMessage from '../../components/Error'
 import Info from '../../components/Info'
 import LoadingIcon from '../../icons/Loading'
@@ -47,6 +49,7 @@ export default function Vtxos() {
   const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
   const { language, t } = useTranslation()
 
+  const { canSettle, hardware, run } = useSignerPayment()
   const defaultLabel = t('vtxos.renewVirtualCoins')
 
   const [aboveDust, setAboveDust] = useState(false)
@@ -130,7 +133,7 @@ export default function Vtxos() {
 
   // Fetch inputs to settle
   useEffect(() => {
-    if (!operatorInfo || !svcWallet || !vtxoManager) return
+    if (!canSettle || !operatorInfo || !svcWallet || !vtxoManager) return
     let cancelled = false
     const fetchInputs = async () => {
       try {
@@ -150,7 +153,7 @@ export default function Vtxos() {
     return () => {
       cancelled = true
     }
-  }, [allUtxos, allVtxos, operatorInfo, svcWallet, vtxoManager, wallet.thresholdMs])
+  }, [canSettle, allUtxos, allVtxos, operatorInfo, svcWallet, vtxoManager, wallet.thresholdMs])
 
   // Automatically reset `success` after 5s, with cleanup on unmount or re-run
   useEffect(() => {
@@ -165,18 +168,24 @@ export default function Vtxos() {
   const listableVtxos = allVtxos.filter((vtxo) => vtxo.isSpent === false)
 
   const handleRollover = async () => {
-    if (operatorUnavailable) return
+    if (operatorUnavailable || rollingover || !canSettle) return
+    setError('')
     try {
       setRollingover(true)
-      await settleVtxos(svcWallet, vtxoManager, operatorInfo.dust, wallet.thresholdMs, operatorInfo.fees?.intentFee)
+      await run(
+        label,
+        () => settleVtxos(svcWallet, vtxoManager, operatorInfo.dust, wallet.thresholdMs, operatorInfo.fees?.intentFee),
+        { batch: true },
+      )
       await reloadWallet()
       setRollingover(false)
       setSuccess(true)
     } catch (err) {
-      Sentry.captureException(err, {
-        tags: { function: 'renewVtxos:handleRollover' },
-      })
-      setError(extractError(err))
+      if (!signerErrorOf(err))
+        Sentry.captureException(err, {
+          tags: { function: 'renewVtxos:handleRollover' },
+        })
+      setError(signerErrorText(err))
       setRollingover(false)
     }
   }
@@ -399,7 +408,7 @@ export default function Vtxos() {
                   <TextSecondary>
                     {t('vtxos.firstExpiration', { time: localizedAgo(wallet.nextRollover, t) })}
                   </TextSecondary>
-                  {wallet.thresholdMs ? (
+                  {!hardware && wallet.thresholdMs ? (
                     <TextSecondary>
                       {t('vtxos.automaticRenewal', { time: localizedDelta(Math.floor(wallet.thresholdMs / 1_000), t) })}
                     </TextSecondary>
@@ -422,7 +431,7 @@ export default function Vtxos() {
           </FlexCol>
         </Padded>
       </Content>
-      {utxoTxsAllowed() && vtxoTxsAllowed() ? (
+      {canSettle && utxoTxsAllowed() && vtxoTxsAllowed() ? (
         <>
           <ButtonsOnBottom>
             {hasInputsToSettle && !hideUtxos ? (

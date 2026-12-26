@@ -27,7 +27,7 @@ import {
 import { RestOperatorProvider } from '@arkade-os/sdk'
 import type { SwapRecord } from '@arkade-os/swap'
 import { InterruptedSendError, PaymentUnknownError } from '../../../lib/signers/swaps'
-import { listSignerTasks } from '../../../lib/signers/tasks'
+import { findSwapWork, listSignerTasks } from '../../../lib/signers/tasks'
 import { SignerError, type SignerTask } from '../../../lib/signers/types'
 import { HOUR, pass, REFUND_AFTER, START } from './arkadeWorld'
 
@@ -177,13 +177,16 @@ describe('swaps', () => {
 
   it('has a Lightning payment that arrived, with the time at which its sender can take it back', async () => {
     card.refuse = refuseSwaps
-    await client.receive({ amount: 4950n, via: 'lightning' })
+    const request = await client.receive({ amount: 4950n, via: 'lightning' })
     await pass(20)
     expect(await tasks()).toEqual([])
+    expect(await findSwapWork(wallet, client, request.id)).toBeUndefined()
     world.fundReceive()
     await pass(20)
     const [task] = await tasks()
     expect(task).toMatchObject({ kind: 'swaps', deadline: START + REFUND_AFTER })
+    expect(await findSwapWork(wallet, client, 'rfq:other')).toBeUndefined()
+    expect(await findSwapWork(wallet, client, request.id)).toMatchObject({ deadline: START + REFUND_AFTER })
 
     card.signatures = 0
     card.refuse = agree

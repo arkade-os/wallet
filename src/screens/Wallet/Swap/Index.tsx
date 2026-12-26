@@ -20,6 +20,8 @@ import SwapIcon from '../../../icons/Swap'
 import { EASE_IN_OUT_QUINT_TUPLE, EASE_OUT_QUINT_TUPLE } from '../../../lib/animations'
 import { atomicToUnits, unitsToAtomic } from '../../../lib/assets'
 import { extractError } from '../../../lib/error'
+import { useSignerPayment } from '../../../hooks/useSignerPayment'
+import { signerErrorText } from '../../../lib/signers/errorText'
 import { formatFiatAmountParts, normalizeBitcoinUnit, prettyFiatAmount, prettyNumber } from '../../../lib/format'
 import { hapticLight, hapticSubtle, hapticTap } from '../../../lib/haptics'
 import { swapRouteTicker } from '../../../lib/swapDisplay'
@@ -98,6 +100,7 @@ export default function WalletSwap() {
   const { operatorInfo } = useContext(OperatorContext)
   const {
     quoteExchange,
+    chooseSwapQuote,
     acceptSwapQuote,
     markets,
     allMarkets = [],
@@ -112,6 +115,7 @@ export default function WalletSwap() {
   const { rows } = usePortfolioFiat()
   const prefersReduced = useReducedMotion()
   const { t } = useTranslation()
+  const { hardware, checkAmount, quoteWarning, run } = useSignerPayment()
   const solverNetwork = isNetwork(operatorInfo.network) ? operatorInfo.network : undefined
 
   const btcUnit = normalizeBitcoinUnit(config.unit)
@@ -218,9 +222,11 @@ export default function WalletSwap() {
   const [swapTurn, setSwapTurn] = useState(0)
   const [confirming, setConfirming] = useState(false)
   const [confirmError, setConfirmError] = useState('')
+  const [uncertainPayment, setUncertainPayment] = useState<string>()
   const [successQuote, setSuccessQuote] = useState<SwapQuote>()
   const [selectedOffer, setSelectedOffer] = useState<{
-    quote: Quote
+    quote?: Quote
+    auctionId?: string
     offer: OpenRfqOffer
     inputKey: string
     destination?: string
@@ -339,10 +345,11 @@ export default function WalletSwap() {
   const inputKey = `${operatorInfo.network}:${fromAsset.assetId}:${fromAsset.decimals}:${toAsset?.assetId}:${toAsset?.decimals}:${amountAtomic}:${destination}`
   const chosen = selectedOffer?.inputKey === inputKey ? selectedOffer : undefined
   const firmHere = firmQuotes[inputKey]
-  const selected: { quote: Quote; offer?: OpenRfqOffer; plan?: OfferPlan; destination?: string } | undefined =
+  const selected: { quote?: Quote; offer?: OpenRfqOffer; plan?: OfferPlan; destination?: string } | undefined =
     chosen ?? (firmHere && 'quote' in firmHere ? firmHere : undefined)
   const quoteNow = Math.max(quoteClock, Math.floor(Date.now() / 1000))
-  const selectedExpired = Boolean(selected && selected.quote.expiresAt <= quoteNow)
+  const expiresAt = selected?.quote?.expiresAt ?? selected?.offer?.expiresAt
+  const selectedExpired = expiresAt !== undefined && expiresAt <= quoteNow
   const awaitingFirm = firmQuoting.has(inputKey) && !chosen
   const firmError = !chosen && !awaitingFirm && firmHere && 'error' in firmHere ? firmHere.error : ''
 
@@ -465,11 +472,12 @@ export default function WalletSwap() {
     )
     return { ...display, feeLabel: quoteFeeLabel(display, firm) }
   }
-  const reviewQuote = !selected
-    ? quote
-    : selected.plan
+  const reviewQuote =
+    selected?.plan && selected.quote
       ? firmDisplay(selected.plan, selected.quote)
-      : selectedQuoteDisplay(quote, selected.quote)
+      : selected?.quote || selected?.offer
+        ? selectedQuoteDisplay(quote, selected.quote ?? selected.offer!, t('swap.pending'))
+        : quote
 
   const stageTransition = prefersReduced ? { duration: 0 } : { duration: 0.28, ease: EASE_IN_OUT_QUINT_TUPLE }
 
@@ -642,7 +650,7 @@ export default function WalletSwap() {
 
   // Fetched as the review opens so Confirm is one tap; keyed to the input it was asked for.
   const requestFirmQuote = async () => {
-    if (!plan || !canContinue || firmQuoting.has(inputKey)) return
+    if (hardware || !plan || !canContinue || firmQuoting.has(inputKey)) return
     if (!planMatchesPair()) {
       setConfirmError(t('swap.quoteUnavailable'))
       return
@@ -668,7 +676,12 @@ export default function WalletSwap() {
     const name = (error as Error)?.name
     const expired = name === 'QuoteExpired' || name === 'SendDeadlineExceededError'
     const unavailable = name === 'QuoteUnavailable'
-    const message = expired ? t('swap.offerExpired') : extractError(error)
+    if (name === 'PaymentUnknownError') setUncertainPayment(inputKey)
+    const message = expired
+      ? t('swap.offerExpired')
+      : name === 'PaymentUnknownError'
+        ? t('signer.paymentUnknown')
+        : signerErrorText(error)
     if (offer && (expired || unavailable))
       setSelectedOffer((current) => (current?.offer === offer ? { ...current, lost: true } : current))
     if (!offer && unavailable) setFirmQuotes((current) => ({ ...current, [inputKey]: { error: message } }))
@@ -676,86 +689,113 @@ export default function WalletSwap() {
     setConfirmError(message)
   }
 
-  const confirmSwap = async () => {
-    if (submitting.current || !toAsset || confirming || awaitingFirm || fundsShort || chosen?.lost) return
-    const lapsed = selected && (selectedExpired || selected.quote.expiresAt <= Math.floor(Date.now() / 1000))
-    if (selected?.offer && lapsed) {
-      setConfirmError(t('swap.offerExpired'))
-      return
-    }
-    // A lapsed firm quote falls through to smart routing, which quotes again.
-    if (selected && !lapsed) {
-      if (selected.quote.give.amount !== amountAtomic || selected.quote.take.amount <= 0n) return
-      const offer = selected.offer
-      submitting.current = true
-      setConfirming(true)
-      setConfirmError('')
-      try {
-        await acceptSwapQuote(
-          selected.quote,
-          selected.plan
-            ? buildQuoteSnapshot(selected.plan, reviewQuote, config.currency)
-            : {
-                fromTicker: fromAsset.ticker,
-                fromDecimals: fromAsset.decimals,
-                toTicker: toAsset.ticker,
-                toDecimals: toAsset.decimals,
-              },
-        )
-        setDrawer(null)
-        setSuccessQuote(reviewQuote)
-        if (offer && rememberSolver && solverNetwork) {
-          try {
-            const cards = readSolverCards()
-            const duplicate = cards.some(
-              (input) =>
-                input.network === solverNetwork &&
-                (input.card as { discovery_pubkey?: string }).discovery_pubkey === offer.solverPubkey,
-            )
-            if (!duplicate)
-              saveSolverCards([
-                ...cards,
-                { network: solverNetwork, label: offer.solverName.slice(0, 64), card: offer.signedCard },
-              ])
-          } catch (cause) {
-            toast.error(extractError(cause))
-          }
-        }
-        hapticLight()
-      } catch (error) {
-        reportConfirmError(error, offer)
-      } finally {
-        submitting.current = false
-        setConfirming(false)
-      }
-      return
-    }
-    if (!plan || !pair?.market || !canContinue) return
-    if (!planMatchesPair()) {
-      setConfirmError(t('swap.quoteUnavailable'))
-      return
-    }
+  const verifiedDestination = (firm: Quote) => {
+    if (!toAsset?.external) return
+    const take = firm.route.take
+    if (
+      take.corridor !== 'onchain' ||
+      take.instrument.kind !== 'address' ||
+      take.asset !== toAsset.assetId ||
+      firm.take.asset !== toAsset.assetId
+    )
+      throw new Error(t('swap.destinationChanged'))
+    const expected = l1ScriptForAddress(destination.trim(), l1NetworkOf(operatorInfo.network))
+    const prepared = l1ScriptForAddress(take.instrument.address, l1NetworkOf(operatorInfo.network))
+    if (expected.length !== prepared.length || !expected.every((value, index) => value === prepared[index]))
+      throw new Error(t('swap.destinationChanged'))
+    return take.instrument.address
+  }
 
-    // Never fund below the amount the review shows: show the new firm terms instead.
-    const shown = selected?.plan ? selected.quote.take.amount : plan.receive.atomic
-    setConfirmError('')
-    submitting.current = true
-    setConfirming(true)
-    try {
-      const firm = await quoteExchange(plan)
-      // Kept before funding: a retry must accept this quote, not ask for its terms again.
-      setFirmQuotes((current) => ({ ...current, [inputKey]: { quote: firm, plan } }))
-      if (firm.take.amount < shown) {
-        setConfirmError(t('swap.quoteTermsUpdated'))
+  const confirmSwap = async () => {
+    if (
+      submitting.current ||
+      !toAsset ||
+      confirming ||
+      awaitingFirm ||
+      fundsShort ||
+      chosen?.lost ||
+      uncertainPayment === inputKey
+    )
+      return
+    const lapsed = expiresAt !== undefined && (selectedExpired || expiresAt <= Math.floor(Date.now() / 1000))
+    if (chosen && lapsed) return setConfirmError(t('swap.offerExpired'))
+    const live = !lapsed ? selected?.quote : undefined
+    if (!chosen && !live && (!plan || !pair?.market || !canContinue || !planMatchesPair()))
+      return setConfirmError(t('swap.quoteUnavailable'))
+
+    const offer = chosen?.offer
+    const fund = async () => {
+      let firm = live
+      let display = reviewQuote
+      let estimate = selected?.plan
+      if (!firm && chosen?.auctionId) {
+        if (chosen.offer.expiresAt <= Math.floor(Date.now() / 1000)) throw new Error(t('swap.offerExpired'))
+        firm = await chooseSwapQuote(chosen.auctionId, chosen.offer.id)
+        const address = verifiedDestination(firm)
+        if (firm.give.amount !== amountAtomic || firm.give.amount > chosen.offer.fromAmount || firm.take.amount <= 0n)
+          throw new Error(t('swap.offerTermsChanged'))
+        setSelectedOffer({ ...chosen, quote: firm, destination: address })
+        if (firm.take.amount < chosen.offer.toAmount) return setConfirmError(t('swap.quoteTermsUpdated'))
+        display = selectedQuoteDisplay(quote, firm, t('swap.pending'))
+      } else if (!firm && !chosen && plan) {
+        const shown = selected?.quote?.take.amount ?? plan.receive.atomic
+        firm = await quoteExchange(plan)
+        estimate = plan
+        // Keep the prepared quote through a cancelled signature or a second review.
+        setFirmQuotes((current) => ({ ...current, [inputKey]: { quote: firm!, plan } }))
+        if (firm.take.amount < shown) return setConfirmError(t('swap.quoteTermsUpdated'))
+        display = firmDisplay(plan, firm)
+      }
+      if (!firm || firm.give.amount !== amountAtomic || firm.take.amount <= 0n)
+        throw new Error(t('swap.offerTermsChanged'))
+      if (firm.expiresAt <= Math.floor(Date.now() / 1000)) throw new Error(t('swap.offerExpired'))
+      const funded = await acceptSwapQuote(
+        firm,
+        estimate
+          ? buildQuoteSnapshot(estimate, display, config.currency)
+          : {
+              fromTicker: fromAsset.ticker,
+              fromDecimals: fromAsset.decimals,
+              toTicker: toAsset.ticker,
+              toDecimals: toAsset.decimals,
+            },
+      )
+      if (!funded?.fundingTxid) {
+        setUncertainPayment(inputKey)
+        setConfirmError(t('signer.paymentUnknown'))
         return
       }
-      const funded = firmDisplay(plan, firm)
-      await acceptSwapQuote(firm, buildQuoteSnapshot(plan, funded, config.currency))
       setDrawer(null)
-      setSuccessQuote(funded)
+      setSuccessQuote(display)
+      if (offer && rememberSolver && solverNetwork) {
+        try {
+          const cards = readSolverCards()
+          const duplicate = cards.some(
+            (input) =>
+              input.network === solverNetwork &&
+              (input.card as { discovery_pubkey?: string }).discovery_pubkey === offer.solverPubkey,
+          )
+          if (!duplicate)
+            saveSolverCards([
+              ...cards,
+              { network: solverNetwork, label: offer.solverName.slice(0, 64), card: offer.signedCard },
+            ])
+        } catch (cause) {
+          toast.error(extractError(cause))
+        }
+      }
       hapticLight()
+    }
+
+    submitting.current = true
+    setConfirming(true)
+    setConfirmError('')
+    try {
+      const amount = `${reviewQuote.fromAmount} ${fromAsset.ticker}`
+      // Funding is a wallet send. A background refund must still wait for its own approval.
+      await run(t('signer.swapAmount', { amount }), fund)
     } catch (error) {
-      reportConfirmError(error)
+      reportConfirmError(error, offer)
     } finally {
       submitting.current = false
       setConfirming(false)
@@ -888,28 +928,24 @@ export default function WalletSwap() {
             if (!firmHere || !('quote' in firmHere) || firmHere.quote.expiresAt <= Math.floor(Date.now() / 1000))
               void requestFirmQuote()
           }}
+          onReviewOffer={
+            hardware
+              ? (auctionId, offer) => {
+                  setRememberSolver(false)
+                  setSelectedOffer({
+                    auctionId,
+                    offer,
+                    inputKey,
+                    destination: toAsset.external ? destination.trim() : undefined,
+                  })
+                  openDrawer('review')
+                }
+              : undefined
+          }
           onChoose={(verifiedQuote, offer) => {
-            let verifiedDestination: string | undefined
-            if (toAsset.external) {
-              const take = verifiedQuote.route.take
-              if (
-                take.corridor !== 'onchain' ||
-                take.instrument.kind !== 'address' ||
-                take.asset !== toAsset.assetId ||
-                verifiedQuote.take.asset !== toAsset.assetId
-              )
-                throw new Error(t('swap.destinationChanged'))
-              const expectedScript = l1ScriptForAddress(destination.trim(), l1NetworkOf(operatorInfo.network))
-              const preparedScript = l1ScriptForAddress(take.instrument.address, l1NetworkOf(operatorInfo.network))
-              if (
-                expectedScript.length !== preparedScript.length ||
-                !expectedScript.every((value, index) => value === preparedScript[index])
-              )
-                throw new Error(t('swap.destinationChanged'))
-              verifiedDestination = take.instrument.address
-            }
+            const address = verifiedDestination(verifiedQuote)
             setRememberSolver(false)
-            setSelectedOffer({ quote: verifiedQuote, offer, inputKey, destination: verifiedDestination })
+            setSelectedOffer({ quote: verifiedQuote, offer, inputKey, destination: address })
             openDrawer('review')
           }}
         />
@@ -922,22 +958,28 @@ export default function WalletSwap() {
         destination={selected?.destination}
         rememberSolver={rememberSolver}
         onRememberSolverChange={selected?.offer && solverNetwork ? setRememberSolver : undefined}
-        canConfirm={!awaitingFirm && !fundsShort && !reviewNeedsQuotes}
+        canConfirm={!awaitingFirm && !fundsShort && !reviewNeedsQuotes && uncertainPayment !== inputKey}
         confirming={confirming}
         error={
-          fundsShort && !swapCommitted
-            ? swapValidationText(validationMessage, t)
-            : reviewNeedsQuotes && selectedExpired
-              ? t('swap.offerExpired')
-              : confirmError || firmError || (reviewNeedsQuotes ? t('swap.quoteUnavailable') : '')
+          uncertainPayment === inputKey
+            ? t('signer.paymentUnknown')
+            : fundsShort && !swapCommitted
+              ? swapValidationText(validationMessage, t)
+              : reviewNeedsQuotes && selectedExpired
+                ? t('swap.offerExpired')
+                : confirmError || firmError || (reviewNeedsQuotes ? t('swap.quoteUnavailable') : '')
         }
-        note={
-          selected?.plan && selected.quote.take.amount < selected.plan.receive.atomic
+        note={[
+          selected?.plan && selected.quote && selected.quote.take.amount < selected.plan.receive.atomic
             ? t('swap.quoteBelowEstimate')
-            : undefined
-        }
+            : '',
+          checkAmount,
+          quoteWarning(expiresAt),
+        ]
+          .filter(Boolean)
+          .join(' ')}
         quoteLoading={awaitingFirm || (selected ? false : quoteLoading)}
-        expiresIn={selected && !selectedExpired && !chosen?.lost ? selected.quote.expiresAt - quoteNow : undefined}
+        expiresIn={expiresAt && !selectedExpired && !chosen?.lost ? expiresAt - quoteNow : undefined}
         onViewQuotes={
           reviewNeedsQuotes && canViewQuotes && !confirming ? () => openDrawer('refresh-quotes') : undefined
         }
@@ -1770,22 +1812,24 @@ function MetricRow({ label, value, loading }: { label: ReactNode; value: string;
   )
 }
 
-function selectedQuoteDisplay(display: SwapQuote, quote: Quote): SwapQuote {
+function selectedQuoteDisplay(display: SwapQuote, quote: Quote | OpenRfqOffer, pending: string): SwapQuote {
+  const receive = 'take' in quote ? quote.take.amount : quote.toAmount
+  const deposit = 'give' in quote ? quote.give.amount : quote.fromAmount
   const to = display.toAsset
   if (!to) return display
   const from = display.fromAsset
   const fromDecimals = from.assetId === BTC_ASSET_ID ? 8 : from.decimals
   const toDecimals = to.assetId === BTC_ASSET_ID || to.external ? 8 : to.decimals
-  const rate = new Decimal(quote.take.amount.toString())
+  const rate = new Decimal(receive.toString())
     .div(new Decimal(10).pow(toDecimals))
-    .div(new Decimal(quote.give.amount.toString()).div(new Decimal(10).pow(fromDecimals)))
+    .div(new Decimal(deposit.toString()).div(new Decimal(10).pow(fromDecimals)))
   return {
     ...display,
-    fromAmount: formatQuoteAmount(quote.give.amount, from.decimals),
-    toAmount: formatQuoteAmount(quote.take.amount, to.decimals),
+    fromAmount: formatQuoteAmount(deposit, from.decimals),
+    toAmount: formatQuoteAmount(receive, to.decimals),
     toCurrency: '',
     toCurrencyValue: 0,
-    feeLabel: quoteFeeLabel(display, quote),
+    feeLabel: 'fee' in quote ? quoteFeeLabel(display, quote) : pending,
     rateLabel: rate.toSignificantDigits(10).toFixed(),
     rateToTicker: to.external ? 'BTC' : display.rateToTicker,
   }

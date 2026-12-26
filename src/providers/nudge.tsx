@@ -42,7 +42,7 @@ export const NudgeProvider = ({ children }: { children: ReactNode }) => {
   }
 
   useEffect(() => {
-    if (!wallet || !balance || dismissed) {
+    if (!wallet || wallet.signer || !balance || dismissed) {
       setShouldShow(false)
       setCheckComplete(true)
       return
@@ -68,7 +68,7 @@ export const NudgeProvider = ({ children }: { children: ReactNode }) => {
 
   const nudgeVisible = Boolean(shouldShow && !dismissed)
 
-  const nudge = (
+  const nudge = wallet?.signer ? null : (
     <DismissibleBanner
       id='password-nudge'
       icon={<LogoIconAnimated />}

@@ -4,6 +4,7 @@ import { OperatorInfo } from '../providers/operator'
 import { getConfirmedAndNotExpiredUtxos } from './utxo'
 import { IWallet } from '@arkade-os/sdk'
 import { Indexer } from './indexer'
+import { driverForRecord } from './signers/drivers'
 
 const DERIVATION_PATH = "m/44/1237/0'"
 
@@ -13,9 +14,11 @@ export const deriveKeyFromSeed = (seed: Uint8Array): Uint8Array => {
   return key.privateKey!
 }
 
-/** Whether the wallet's key lives in an external signer, which only the build that stored it can use. */
-export const needsExternalSigner = (wallet?: Wallet): boolean =>
-  (wallet as { signer?: unknown } | undefined)?.signer !== undefined
+export const needsExternalSigner = (wallet?: Wallet): boolean => wallet?.signer !== undefined
+
+/** Keep onboarding out of the way if this build cannot reopen the recorded signer. */
+export const unsupportedSigner = (wallet?: Wallet): boolean =>
+  wallet?.signer !== undefined && !driverForRecord(wallet.signer, wallet.network, wallet.pubkey)
 
 export const calcNextRollover = async (vtxos: Vtxo[], wallet: IWallet, operatorInfo: OperatorInfo): Promise<number> => {
   if (vtxos.length === 0) {

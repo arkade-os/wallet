@@ -18,6 +18,9 @@ import { FlowContext } from '../../../providers/flow'
 import { WalletContext } from '../../../providers/wallet'
 import { consoleError } from '../../../lib/logs'
 import { extractError } from '../../../lib/error'
+import { signerErrorText } from '../../../lib/signers/errorText'
+import { signerErrorOf } from '../../../lib/signers/types'
+import { useSignerPayment } from '../../../hooks/useSignerPayment'
 import { readConfigFromStorage, saveConfigToStorage, saveTransactionActivityMetadata } from '../../../lib/storage'
 import {
   clearPendingAssetMint,
@@ -30,7 +33,7 @@ import {
 import type { AssetDetails, IssuanceParams, KnownMetadata } from '@arkade-os/sdk'
 import Input from '../../../components/Input'
 import AssetCard from '../../../components/AssetCard'
-import { MAX_DECIMALS, unitsToAtomic } from '../../../lib/assets'
+import { MAX_DECIMALS, prettyAssetAmount, unitsToAtomic } from '../../../lib/assets'
 import { isInvalidDecimals, isInvalidMintAmount, isValidUrl } from '../../../lib/validators'
 import InputAssetAmount from '@/components/InputAssetAmount'
 import InputAssetDecimals from '@/components/InputAssetDecimals'
@@ -51,6 +54,7 @@ export default function AppAssetMint() {
   const { setAssetInfo } = useContext(FlowContext)
   const { svcWallet, assetBalances, assetMetadataCache, setCacheEntry, iconApprovalManager } = useContext(WalletContext)
   const { t } = useTranslation()
+  const { run, checkAmount, hardware } = useSignerPayment()
 
   const [amountTextValue, setAmountTextValue] = useState('')
   const [amount, setAmount] = useState(BigInt(0))
@@ -61,6 +65,7 @@ export default function AppAssetMint() {
   const [iconUrl, setIconUrl] = useState('')
   const [error, setError] = useState('')
   const [minting, setMinting] = useState(false)
+  const [signerError, setSignerError] = useState('')
 
   const [controlAssetId, setControlAssetId] = useState('')
   const [showControlDropdown, setShowControlDropdown] = useState(false)
@@ -138,7 +143,7 @@ export default function AppAssetMint() {
   }, [amountTextValue, decimalsText, iconUrl, recovery.pending, recovery.error, t])
 
   const handleMint = async () => {
-    if (!svcWallet) return
+    if (!svcWallet || minting) return
 
     if (!recovery.pending && controlMode !== 'New') {
       try {
@@ -170,8 +175,9 @@ export default function AppAssetMint() {
 
     setMinting(true)
     setError('')
+    setSignerError('')
 
-    try {
+    const issue = async () => {
       const metadata: KnownMetadata = {}
       if (name) metadata.name = name
       if (ticker) metadata.ticker = ticker
@@ -237,6 +243,7 @@ export default function AppAssetMint() {
       if (resolvedControlAssetId) params.controlAssetId = resolvedControlAssetId
 
       const result = await svcWallet.assetManager.issue(params)
+      if (!result.arkTxId || !result.assetId) throw new Error(t('send.errorSendingTransaction'))
       saveTransactionActivityMetadata(result.arkTxId, { assetAction: 'issued' })
       const newAssetId = result.assetId
       iconApprovalManager.approve(newAssetId)
@@ -260,9 +267,20 @@ export default function AppAssetMint() {
       setAssetInfo(assetDetails)
       pendingNav.current = () => replace(Pages.AppAssetMintSuccess, Pages.AppAssets)
       setMintDone(true)
+    }
+    try {
+      const title = recovery.pending
+        ? t('mint.resumeMint')
+        : controlMode === 'New'
+          ? t('signer.mintBoth')
+          : t('mint.mint')
+      await run(title, issue)
     } catch (err) {
-      consoleError(err, 'error minting asset')
-      setError(err instanceof ControlAssetTimeoutError ? t('mint.controlWaitTimeout') : extractError(err))
+      if (signerErrorOf(err)) setSignerError(signerErrorText(err))
+      else {
+        consoleError(err, 'error minting asset')
+        setError(err instanceof ControlAssetTimeoutError ? t('mint.controlWaitTimeout') : extractError(err))
+      }
       setMinting(false)
     }
   }
@@ -307,9 +325,18 @@ export default function AppAssetMint() {
         <Content>
           <Padded>
             <FlexCol gap='1rem'>
-              <ErrorMessage error={Boolean(error || recovery.error)} text={error || recovery.error} />
+              <ErrorMessage
+                error={Boolean(error || recovery.error || signerError)}
+                text={error || recovery.error || signerError}
+              />
               <Text>{t(uncertain || recovery.error ? 'mint.recoveryUnknown' : 'mint.recoveryPending')}</Text>
               {pending?.metadata.name ? <Text>{pending.metadata.name}</Text> : null}
+              {hardware && pending && !uncertain ? (
+                <Text wrap>
+                  {prettyAssetAmount(BigInt(pending.amount), pending.metadata.decimals ?? 0)} {pending.metadata.ticker}
+                </Text>
+              ) : null}
+              {checkAmount && pending && !uncertain ? <Text wrap>{checkAmount}</Text> : null}
               {pending?.control ? <Text copy={pending.control.assetId}>{pending.control.assetId}</Text> : null}
             </FlexCol>
           </Padded>
@@ -326,6 +353,7 @@ export default function AppAssetMint() {
                   await withAssetMintLock(async () => clearPendingAssetMint())
                   setRecovery({ pending: null, error: '' })
                   setError('')
+                  setSignerError('')
                 } catch (err) {
                   setError(extractError(err))
                 }
@@ -343,7 +371,8 @@ export default function AppAssetMint() {
       <Content>
         <Padded>
           <FlexCol gap='1rem'>
-            <ErrorMessage error={Boolean(error)} text={error} />
+            <ErrorMessage error={Boolean(error || signerError)} text={error || signerError} />
+            {checkAmount ? <Text wrap>{checkAmount}</Text> : null}
             <AssetCard
               assetId='preview'
               balance={amount}
@@ -358,6 +387,7 @@ export default function AppAssetMint() {
                   label={t('mint.name')}
                   maxLength={40}
                   testId='asset-name'
+                  value={hardware ? name : undefined}
                   placeholder={t('mint.myToken')}
                   onChange={(v: string) => setName(v.slice(0, 40))}
                 />
@@ -368,6 +398,7 @@ export default function AppAssetMint() {
                   label={t('mint.ticker')}
                   placeholder='TKN'
                   testId='asset-ticker'
+                  value={hardware ? ticker : undefined}
                   onChange={(v: string) => setTicker(v.slice(0, 8))}
                 />
               </div>
@@ -379,6 +410,7 @@ export default function AppAssetMint() {
                   label={t('mint.amount')}
                   placeholder='1000'
                   testId='asset-amount'
+                  value={hardware ? amountTextValue : undefined}
                   onChange={setAmountTextValue}
                 />
               </div>
@@ -387,6 +419,7 @@ export default function AppAssetMint() {
                   placeholder='0'
                   label={t('mint.decimals')}
                   testId='asset-decimals'
+                  value={hardware ? decimalsText : undefined}
                   onChange={setDecimalsText}
                 />
               </div>
@@ -496,6 +529,7 @@ export default function AppAssetMint() {
                     type='number'
                     label={t('mint.controlAmount')}
                     testId='control-asset-amount'
+                    value={hardware ? ctrlAmount || '' : undefined}
                     onChange={(v: string) => setCtrlAmount(Number(v))}
                   />
                 </FlexCol>

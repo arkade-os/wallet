@@ -1,4 +1,4 @@
-import { ReactElement, ReactNode, createContext, useCallback, useEffect, useRef, useState } from 'react'
+import { ReactElement, ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import BackupIcon from '../icons/Backup'
 import CurrencyIcon from '../icons/CurrencyIcon'
 import InfoIcon from '../icons/Info'
@@ -20,6 +20,8 @@ import SolverIcon from '@/icons/Solver'
 import GlobeOutlineIcon from '@/icons/GlobeOutline'
 import BoltOutlineIcon from '@/icons/BoltOutline'
 import UsersRound from '../icons/UsersRound'
+import HardwareWalletIcon from '../icons/HardwareWallet'
+import { WalletContext } from './wallet'
 
 export interface Option {
   icon: ReactElement
@@ -27,7 +29,7 @@ export interface Option {
   section: SettingsSections
 }
 
-export const options: Option[] = [
+const allOptions: Option[] = [
   {
     icon: <UsersRound />,
     option: SettingsOptions.Contacts,
@@ -119,6 +121,11 @@ export const options: Option[] = [
     section: SettingsSections.General,
   },
   {
+    icon: <HardwareWalletIcon />,
+    option: SettingsOptions.Signer,
+    section: SettingsSections.Security,
+  },
+  {
     icon: <BackupIcon />,
     option: SettingsOptions.Backup,
     section: SettingsSections.Security,
@@ -155,12 +162,14 @@ export interface SectionResponse {
   options: Option[]
 }
 
-const allOptions: SectionResponse[] = [SettingsSections.General, SettingsSections.Security].map((section) => {
-  return {
-    section,
-    options: options.filter((o) => o.section === section),
-  }
-})
+export const options = allOptions.filter((row) => row.option !== SettingsOptions.Signer)
+const softwareOnly = [SettingsOptions.Cash, SettingsOptions.Lock, SettingsOptions.Password, SettingsOptions.Lnurl]
+const hardwareOptions = allOptions.filter((row) => !softwareOnly.includes(row.option))
+
+export function useWalletOptions() {
+  const { wallet } = useContext(WalletContext)
+  return wallet.signer ? hardwareOptions : options
+}
 
 export type SettingsDirection = 'forward' | 'back' | 'none'
 
@@ -183,6 +192,7 @@ export const OptionsContext = createContext<OptionsContextProps>({
 })
 
 export const OptionsProvider = ({ children }: { children: ReactNode }) => {
+  const available = useWalletOptions()
   const [option, setOption] = useState(SettingsOptions.Menu)
   const [direction, setDirection] = useState<SettingsDirection>('forward')
 
@@ -193,7 +203,7 @@ export const OptionsProvider = ({ children }: { children: ReactNode }) => {
   const optionBackStack = useRef<SettingsOptions[]>([])
 
   const optionSection = (opt: SettingsOptions): SettingsSections => {
-    return options.find((o) => o.option === opt)?.section || SettingsSections.General
+    return allOptions.find((o) => o.option === opt)?.section || SettingsSections.General
   }
 
   const getParentOption = (current: SettingsOptions): SettingsOptions => {
@@ -264,7 +274,10 @@ export const OptionsProvider = ({ children }: { children: ReactNode }) => {
   }, [internalGoBack])
 
   const validOptions = (): SectionResponse[] => {
-    return allOptions
+    return [SettingsSections.General, SettingsSections.Security].map((section) => ({
+      section,
+      options: available.filter((o) => o.section === section),
+    }))
   }
 
   return (
@@ -272,7 +285,7 @@ export const OptionsProvider = ({ children }: { children: ReactNode }) => {
       value={{
         direction,
         option,
-        options,
+        options: available,
         goBack,
         setOption: navigateToOption,
         validOptions,

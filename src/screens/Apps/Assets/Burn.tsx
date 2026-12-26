@@ -14,7 +14,9 @@ import { NavigationContext, Pages } from '../../../providers/navigation'
 import { FlowContext } from '../../../providers/flow'
 import { WalletContext } from '../../../providers/wallet'
 import { consoleError } from '../../../lib/logs'
-import { extractError } from '../../../lib/error'
+import { signerErrorText } from '../../../lib/signers/errorText'
+import { signerErrorOf } from '../../../lib/signers/types'
+import { useSignerPayment } from '../../../hooks/useSignerPayment'
 import Input from '../../../components/Input'
 import AssetCard from '../../../components/AssetCard'
 import { atomicToUnits, prettyAssetAmount, unitsToAtomic } from '../../../lib/assets'
@@ -26,6 +28,7 @@ export default function AppAssetBurn() {
   const { assetInfo } = useContext(FlowContext)
   const { assetBalances, svcWallet, reloadWallet } = useContext(WalletContext)
   const { t } = useTranslation()
+  const { run, checkAmount } = useSignerPayment()
 
   const [amount, setAmount] = useState(BigInt(0))
   const [error, setError] = useState('')
@@ -66,14 +69,16 @@ export default function AppAssetBurn() {
     setError('')
 
     try {
-      const txid = await svcWallet.assetManager.burn({ assetId: assetInfo.assetId, amount })
+      const title = t('mint.burnTitle', { ticker: ticker || name })
+      const txid = await run(title, () => svcWallet.assetManager.burn({ assetId: assetInfo.assetId, amount }))
+      if (!txid) throw new Error(t('send.errorSendingTransaction'))
       saveTransactionActivityMetadata(txid, { assetAction: 'burned' })
       await reloadWallet()
       pendingNav.current = () => replace(Pages.AppAssetDetail, Pages.AppAssets)
       setOpDone(true)
     } catch (err) {
-      consoleError(err, 'error burning asset')
-      setError(extractError(err))
+      if (!signerErrorOf(err)) consoleError(err, 'error burning asset')
+      setError(signerErrorText(err))
       setProcessing(false)
     }
   }
@@ -112,6 +117,7 @@ export default function AppAssetBurn() {
             <Text centered wrap color='neutral-500'>
               {t('mint.burnWarning', { amount: prettyAssetAmount(amount, decimals), ticker: ticker || name })}
             </Text>
+            {checkAmount ? <Text wrap>{checkAmount}</Text> : null}
           </FlexCol>
           <FlexRow>
             <Button onClick={() => setShowConfirm(false)} label={t('common.cancel')} secondary />

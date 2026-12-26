@@ -11,13 +11,20 @@ import { OperatorContext } from '../../../providers/operator'
 import { SwapsContext } from '../../../providers/swaps'
 import Header from '../../../components/Header'
 import { defaultFee } from '../../../lib/constants'
-import { prettyNumber } from '../../../lib/format'
+import { prettyAmount, prettyNumber } from '../../../lib/format'
+import { prettyAssetAmount } from '../../../lib/assets'
+import { useSignerPayment } from '../../../hooks/useSignerPayment'
+import { signerErrorText } from '../../../lib/signers/errorText'
+import { signerErrorOf } from '../../../lib/signers/types'
 import Content from '../../../components/Content'
 import FlexCol from '../../../components/FlexCol'
 import { operatorErrorText, InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/operator'
 import {
   ASSET_RAIL,
   LNURL_ARKADE_RAIL,
+  LIGHTNING_RAIL,
+  lnSendRequest,
+  quoteLnurl,
   ONCHAIN_ROUTE_LOG,
   ONCHAIN_SWAP_RAIL,
   WALLET_EXIT_RAIL,
@@ -64,6 +71,8 @@ export default function SendDetails() {
   const { sendRouter } = useContext(SwapsContext)
   const { backupContacts } = useContext(BackupContext)
   const { t } = useTranslation()
+  const { hardware, canSettle, maySettle, run, checkAmount, quoteWarning } = useSignerPayment()
+  const submitting = useRef(false)
   const operatorError = operatorInfo.unreachable
     ? operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))
     : revalidatingOperator
@@ -105,7 +114,11 @@ export default function SendDetails() {
   }
 
   const { address, arkAddress, invoice, lnUrl, pendingLnSend, satoshis } = sendInfo
-  const lnurlRoute = Boolean(lnUrl && pendingLnSend && isLnurlRail(pendingLnSend.railId))
+  const lnurlRoute = Boolean(
+    lnUrl && (hardware ? !arkAddress && !invoice : pendingLnSend && isLnurlRail(pendingLnSend.railId)),
+  )
+  const lightningRoute = Boolean(invoice && (hardware || pendingLnSend))
+  const timing = lnurlRoute || lightningRoute || (address && !arkAddress) ? quoteWarning() : ''
   const amountDisplay = buildTransactionAmountDisplay({
     ...displayContext,
     assets: sendInfo.account
@@ -151,7 +164,7 @@ export default function SendDetails() {
         ? lnUrl!
         : arkAddress && vtxoTxsAllowed()
           ? arkAddress
-          : invoice && pendingLnSend && vtxoTxsAllowed()
+          : lightningRoute && vtxoTxsAllowed()
             ? invoice
             : address && utxoTxsAllowed()
               ? address
@@ -184,9 +197,9 @@ export default function SendDetails() {
     // from the card; 0 today), so total == satoshis on the Lightning path.
     // Onchain, the amount typed arrives and the output fee goes on top; send-max pays it out of the amount.
     // Both are provisional until the router prices the send below.
-    const outputFee = destinationType === 'mainnet' ? calcOnchainOutputFee() : 0
+    const outputFee = destinationType === 'mainnet' && canSettle ? calcOnchainOutputFee() : 0
     const sendMax = satoshis === availableBalance
-    const total = pendingLnSend ? pendingLnSend.total : satoshis + (sendMax ? 0 : outputFee)
+    const total = !hardware && pendingLnSend ? pendingLnSend.total : satoshis + (sendMax ? 0 : outputFee)
     const amount = sendMax ? satoshis - outputFee : satoshis
     const fees = total - amount > 0 ? total - amount : 0
     setDetails({
@@ -202,7 +215,7 @@ export default function SendDetails() {
       return setPricing(true)
     }
     offerToSign(total)
-  }, [sendInfo])
+  }, [sendInfo, canSettle])
 
   useEffect(() => {
     if (!pricing || !details?.destination || !details.satoshis) return
@@ -220,8 +233,18 @@ export default function SendDetails() {
       setButtonLabel(t('send.insufficientFunds'))
       setError(t('send.insufficientFundsMax', { max: prettyNumber(priced.most) }))
     }
-    const priced = sendRouter({ outputFee: calcOnchainOutputFee, intentFee })
+    const priced = sendRouter(canSettle ? { outputFee: calcOnchainOutputFee, intentFee } : {})
       .then(async (router): Promise<Priced | undefined> => {
+        if (!canSettle) {
+          let cost = await previewOnchainCost(router, details.destination!, asked, ONCHAIN_SWAP_RAIL)
+          if (satoshis === availableBalance) {
+            for (let tries = 0; cost && cost.total > asked && tries < 2; tries++) {
+              if (cost.fee >= asked) return
+              cost = await previewOnchainCost(router, details.destination!, asked - cost.fee, ONCHAIN_SWAP_RAIL)
+            }
+          }
+          return cost && { cost }
+        }
         // Send-max is priced on the exit alone: a solver charging more than the balance must not block it.
         const rail = satoshis === availableBalance ? WALLET_EXIT_RAIL : undefined
         const cost = await previewOnchainCost(router, details.destination!, asked, rail)
@@ -250,7 +273,7 @@ export default function SendDetails() {
     return () => {
       live = false
     }
-  }, [pricing, details?.destination, details?.satoshis])
+  }, [pricing, details?.destination, details?.satoshis, canSettle])
 
   const handleTxid = (txid: string) => {
     if (!txid) return handleError(t('send.errorSendingTransaction'))
@@ -277,18 +300,11 @@ export default function SendDetails() {
     backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
   }
 
-  /** Unlike {@link handleTxid} a missing txid is not an error: the solver rail
-   *  commits by funding. The fee comes off the QUOTE, not the screen — a rail
-   *  may charge less than was displayed.
-   *
-   *  No fallback key: the store and every row builder are keyed BY the funding
-   *  txid, so anything else would never be looked up. What made this miss was
-   *  WHEN it ran — on the terminal outcome, minutes after the user had gone. */
+  /** Keep the fee of the accepted quote, which can be lower than the review. */
   const handleSent = (txid: string | undefined, total: number, fee: number, railId: string, swapId?: string) => {
+    if (!txid) return handleError(t('signer.paymentUnknown'))
     rememberDestination()
-    if (txid) {
-      saveTransactionActivityMetadata(txid, { destination: details?.destination, networkFee: fee })
-    }
+    saveTransactionActivityMetadata(txid, { destination: details?.destination, networkFee: fee })
     reloadWallet().catch(consoleError)
     if (
       railId === ONCHAIN_SWAP_RAIL &&
@@ -308,14 +324,23 @@ export default function SendDetails() {
 
   const handleExitComplete = () => {
     if (!ownsFlow() || latest.current.screen !== Pages.SendDetails) return
-    if (error) return setSending(false)
-    else navigate(Pages.SendSuccess)
+    if (error || !ownership.result?.txid) return setSending(false)
+    navigate(Pages.SendSuccess)
   }
 
-  const handleError = (err: any) => {
-    consoleError(err, 'error sending payment')
+  const handleError = (err: unknown) => {
     if (!ownsFlow()) return
-    setError(extractError(err))
+    const name = err instanceof Error ? err.name : ''
+    if (hardware && name !== 'PaymentUnknownError') {
+      const expired = name === 'QuoteExpired' || name === 'SendDeadlineExceededError'
+      if (expired || signerErrorOf(err)) {
+        setNotice(expired ? t('swap.offerExpired') : signerErrorText(err))
+        setSending(false)
+        return
+      }
+    }
+    if (!signerErrorOf(err)) consoleError(err, 'error sending payment')
+    setError(name === 'PaymentUnknownError' ? t('signer.paymentUnknown') : extractError(err))
     setSendDone(true)
   }
 
@@ -326,7 +351,9 @@ export default function SendDetails() {
    *  is why the success copy says "on the way" for both rails. The invoice is
    *  re-checked because the quote came from the previous screen. */
   const payLightning = async (quote: RouteQuote, shownInvoice: string) => {
+    if (hardware && quote.amount !== details?.satoshis) return handleError(t('send.quoteForDifferentPayment'))
     if (!quoteIsForThisInvoice(quote, shownInvoice)) return handleError(t('send.quoteForDifferentInvoice'))
+    if (quote.total > (details?.total ?? 0)) return askToSignAgain(quote)
     const result = await fundedResult(await quote.send())
     handleSent(result?.txid, quote.total, quote.fee, quote.railId, result?.swapId)
   }
@@ -334,8 +361,9 @@ export default function SendDetails() {
   /** The quote came from the previous screen, so it is held to what this one shows. */
   const payLnurl = async (quote: RouteQuote, target: string) => {
     const lnurlMeta = lnurlQuoteMeta(quote)
-    if (lnurlMeta?.target !== target || quote.amount !== satoshis)
+    if (lnurlMeta?.target !== target || quote.amount !== details?.satoshis)
       return handleError(t('send.quoteForDifferentPayment'))
+    if (quote.total > (details?.total ?? 0)) return askToSignAgain(quote)
     const handle = await quote.send()
     recordLnurlSend(handle, quote, target)
     const result = await fundedResult(handle)
@@ -367,7 +395,8 @@ export default function SendDetails() {
    *  what THIS screen is showing — at the moment of the spend, so no carried
    *  quote exists to go stale. A rail that cannot quote is skipped. */
   const payOnchain = async (address: string, shown: DetailsProps): Promise<void> => {
-    const router = await sendRouter({ outputFee: calcOnchainOutputFee, intentFee })
+    // Unlocking can discover a different transport from the one used for pricing.
+    const router = await sendRouter(maySettle() ? { outputFee: calcOnchainOutputFee, intentFee } : {})
     // Receiver-exact: `details` shows what arrives.
     const options = await router.options({ raw: address, amount: shown.satoshis! })
     let repriced: RouteQuote | undefined
@@ -375,6 +404,7 @@ export default function SendDetails() {
     let otherwiseRefused = false
 
     for (const option of options) {
+      if (option.railId !== ONCHAIN_SWAP_RAIL && !maySettle()) continue
       let quote
       try {
         quote = await option.quote()
@@ -393,6 +423,7 @@ export default function SendDetails() {
         )
         continue
       }
+      if (option.railId === WALLET_EXIT_RAIL && !maySettle()) continue
       consoleLog(`${ONCHAIN_ROUTE_LOG} paying via ${option.railId}`)
       // Deliberately NOT caught, and the funding is why: this reaches
       // `ServiceWorkerWallet.send`, whose worker submits the Ark tx and only
@@ -416,39 +447,69 @@ export default function SendDetails() {
   }
 
   const handleContinue = async () => {
+    if (submitting.current || sending || error) return
     if (!ownsFlow() || !details || !svcWallet || pricing || operatorError) return
-    if (!isAssetSend && (!details.total || !details.satoshis)) return
+    if (!isAssetSend && !details.total) return handleError(t('send.missingTotalAmount'))
+    if (!isAssetSend && !details.satoshis) return handleError(t('send.missingSatoshisAmount'))
     if (isAssetSend && !arkAddress) {
       setError(t('send.assetsOnlyToArkade'))
       return
     }
 
+    if (!details.destination && address) {
+      return handleError('On-chain sends are not permitted on this account')
+    }
+
+    const pay = async () => {
+      if (!ownsFlow()) return
+      if (isAssetSend && arkAddress) {
+        if (!sendInfo.assets?.length) throw new Error('Missing assets list')
+        return payAssets(arkAddress, sendInfo.assets)
+      }
+      if (lnUrl && lnurlRoute && details.destination === lnUrl) {
+        if (!hardware) return payLnurl(pendingLnSend!, lnUrl)
+        const router = await sendRouter({ swapsOptional: true })
+        const amount = details.satoshis!
+        const quote = await quoteLnurl(router, lnUrl, amount)
+        if (amount === availableBalance && quote.total > amount && quote.fee < amount) {
+          const smaller = await quoteLnurl(router, lnUrl, amount - quote.fee)
+          if (smaller.amount !== amount - quote.fee) throw new Error(t('send.quoteForDifferentPayment'))
+          setDetails({ ...details, satoshis: smaller.amount, fees: smaller.fee, total: smaller.total })
+          setNotice(t('send.feesDeductedFromAmount'))
+          offerToSign(smaller.total)
+          setSending(false)
+          return
+        }
+        return payLnurl(quote, lnUrl)
+      }
+      if (lnurlRoute && !address) throw new Error(t('send.sendingOffchainNotAllowed'))
+      if (arkAddress && details.destination === arkAddress) {
+        return handleTxid(await sendOffChain(svcWallet, details.total!, arkAddress))
+      }
+      if (invoice && lightningRoute && details.destination === invoice) {
+        if (!hardware) return payLightning(pendingLnSend!, invoice)
+        const router = await sendRouter()
+        const options = await router.options(lnSendRequest(invoice, details.satoshis))
+        const rail = options.find((option) => option.railId === LIGHTNING_RAIL)
+        if (!rail) throw new Error(t('receive.noLightningSolver'))
+        return payLightning(await rail.quote(), invoice)
+      }
+      if (address && details.destination === address) return payOnchain(address, details)
+      throw new Error(t(address ? 'send.sendingOnchainNotAllowed' : 'send.sendingOffchainNotAllowed'))
+    }
+
+    submitting.current = true
     setNotice('')
     setSending(true)
-
-    if (isAssetSend && arkAddress) {
-      if (!sendInfo.assets || sendInfo.assets.length === 0) return handleError('Missing assets list')
-      payAssets(arkAddress, sendInfo.assets).catch(handleError)
-    } else if (lnurlRoute && details.destination === lnUrl) {
-      payLnurl(pendingLnSend!, lnUrl!).catch(handleError)
-    } else if (lnurlRoute && !address) {
-      return handleError(t('send.sendingOffchainNotAllowed'))
-    } else if (arkAddress) {
-      if (!details.total) return handleError(t('send.missingTotalAmount'))
-      sendOffChain(svcWallet, details.total, arkAddress)
-        .then((txId: string) => handleTxid(txId))
-        .catch(handleError)
-    } else if (invoice && pendingLnSend) {
-      // RFQ Lightning send. The address the rail funds is the wallet's OWN
-      // derivation of the lockup covenant (the client refuses a mismatched
-      // quote), so funding it IS the acceptance — no further message exists.
-      payLightning(pendingLnSend, invoice).catch(handleError)
-    } else if (address) {
-      if (!details.total) return handleError(t('send.missingTotalAmount'))
-      if (!details.satoshis) return handleError(t('send.missingSatoshisAmount'))
-      // Blanked by the limit, not by routing: every rail fails `quoteIsForThisSend`.
-      if (!details.destination) return handleError('On-chain sends are not permitted on this account')
-      payOnchain(address, details).catch(handleError)
+    try {
+      const amount = isAssetSend
+        ? `${prettyAssetAmount(assetAmountValue, assetDecimals)} ${sendInfo.account?.ticker ?? assetMeta?.metadata?.ticker ?? t('send.asset')}`
+        : prettyAmount(details.satoshis!, 'sats', 0)
+      await run(t('signer.sendAmount', { amount }), pay)
+    } catch (error) {
+      handleError(error)
+    } finally {
+      submitting.current = false
     }
   }
 
@@ -483,6 +544,8 @@ export default function SendDetails() {
               {details && amountDisplay ? (
                 <TransactionAmountSummary amount={amountDisplay} label={t('send.amountToSend')} />
               ) : null}
+              {checkAmount ? <p className='text-sm'>{checkAmount}</p> : null}
+              {timing ? <p className='text-sm'>{timing}</p> : null}
               <Details
                 details={
                   details ? { ...details, amountDisplay, total: isAssetSend ? undefined : details.total } : undefined

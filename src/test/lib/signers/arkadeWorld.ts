@@ -11,7 +11,6 @@ import {
   ConditionWitness,
   CosignerPublicKey,
   CSVMultisigTapscript,
-  EsploraProvider,
   InMemoryContractRepository,
   InMemoryIntentRepository,
   InMemoryWalletRepository,
@@ -176,15 +175,28 @@ export class ArkadeWorld {
   private readonly operatorKeys = [SingleKey.fromPrivateKey(secret(3)), SingleKey.fromPrivateKey(secret(5))]
   private register: (intent: Registration) => void = () => undefined
 
+  private async answer<T>(value: () => T | Promise<T>): Promise<T> {
+    if (this.offline) throw new ProviderUnavailableError('arkade request failed')
+    return value()
+  }
+
+  readonly chain = {
+    getChainTip: () => this.answer(() => ({ height: 1000, time: this.medianTime(1000), hash: '00'.repeat(32) })),
+    getMedianTimePast: (height: number) => this.answer(() => this.medianTime(height)),
+    getCoins: (address: string) =>
+      this.answer(() => [...this.deposits.values()].filter((coin) => coin.address === address)),
+    broadcastTransaction: (tx: string) => this.answer(() => this.broadcast(Transaction.fromRaw(hex.decode(tx)))),
+    getTransactions: () => this.answer(() => []),
+    getTxOutspends: () => this.answer(() => []),
+    getFeeRate: () => this.answer(() => 1),
+    watchAddresses: () => this.answer(() => () => undefined),
+  }
+
   constructor() {
-    const answer = <T>(value: () => T | Promise<T>) => {
-      if (this.offline) throw new ProviderUnavailableError('arkade request failed')
-      return value()
-    }
     const replace = <T extends object>(target: T, methods: Partial<Record<keyof T, (...args: never[]) => unknown>>) => {
       for (const [name, method] of Object.entries(methods) as [string, (...args: never[]) => unknown][])
-        vi.spyOn(target as Record<string, () => unknown>, name).mockImplementation(async (...args) =>
-          answer(() => method(...(args as never[]))),
+        vi.spyOn(target as Record<string, () => unknown>, name).mockImplementation((...args) =>
+          this.answer(() => method(...(args as never[]))),
         )
     }
     replace(RestOperatorProvider.prototype, {
@@ -219,16 +231,6 @@ export class ArkadeWorld {
     vi.spyOn(RestIndexerProvider.prototype, 'getSubscription').mockImplementation((_id, signal) =>
       this.subscription(signal),
     )
-    replace(EsploraProvider.prototype, {
-      getChainTip: () => ({ height: 1000, time: this.medianTime(1000), hash: '00'.repeat(32) }),
-      getMedianTimePast: (height: number) => this.medianTime(height),
-      getCoins: (address: string) => [...this.deposits.values()].filter((deposit) => deposit.address === address),
-      broadcastTransaction: (tx: string) => this.broadcast(Transaction.fromRaw(hex.decode(tx))),
-      getTransactions: () => [],
-      getTxOutspends: () => [],
-      getFeeRate: () => 1,
-      watchAddresses: () => () => undefined,
-    })
   }
 
   private async *subscription(signal: AbortSignal): AsyncIterableIterator<Update> {

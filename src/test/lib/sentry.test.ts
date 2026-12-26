@@ -1,11 +1,28 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import type { ErrorEvent } from '@sentry/react'
-import { isProduction, scrubBreadcrumb, scrubEvent, shouldInitializeSentry, walletFingerprint } from '../../lib/sentry'
+import {
+  beforeSend,
+  isProduction,
+  scrubBreadcrumb,
+  scrubEvent,
+  shouldInitializeSentry,
+  walletFingerprint,
+} from '../../lib/sentry'
+import { SignerError } from '../../lib/signers/types'
+import { consoleError, getLogs } from '../../lib/logs'
 import fixtures from '../fixtures.json'
 import { hex } from '@scure/base'
 import { sha256 } from '@noble/hashes/sha2.js'
 
 describe('Sentry utilities', () => {
+  it('does not report or store a wrapped error from a signer', () => {
+    const error = new Error('SDK wrapper', { cause: new SignerError('cancelled') })
+    expect(beforeSend({ type: undefined }, { originalException: error })).toBeNull()
+    const before = getLogs()
+    consoleError(error)
+    expect(getLogs()).toEqual(before)
+  })
+
   let originalHostname: string
 
   beforeEach(() => {

@@ -14,9 +14,10 @@ import CenterScreen from '../../components/CenterScreen'
 import FlexCol from '../../components/FlexCol'
 import { useTranslation } from '../../providers/language'
 import { SwapsContext } from '../../providers/swaps'
+import WarningBox from '../../components/Warning'
 
 export default function Reset() {
-  const { resetWallet } = useContext(WalletContext)
+  const { resetWallet, wallet } = useContext(WalletContext)
   const { pauseForBackup } = useContext(SwapsContext)
   const { t } = useTranslation()
 
@@ -56,6 +57,7 @@ export default function Reset() {
             <Wallet />
             <Text>{t('settings.didYouBackup')}</Text>
             <TextSecondary>{t('settings.cannotUndo')}</TextSecondary>
+            {wallet?.signer ? <WarningBox text={t('settings.unfinishedPayments')} /> : null}
           </CenterScreen>
         </Padded>
       </Content>

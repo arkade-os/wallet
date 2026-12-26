@@ -93,6 +93,19 @@ describe('secure storage bootstrap recovery', () => {
     expect(localStorage.getItem('encrypted_mnemonic')).toBe('existing encrypted credential')
   })
 
+  it('opens a supported hardware wallet without a software credential', async () => {
+    const pubkey = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+    const signer = { version: 1, driver: 'satochip', publicKey: pubkey, capabilities: ['tapscript', 'ownership-proof'] }
+    const wallet = JSON.stringify({ nextRollover: 0, network: 'regtest', pubkey, signer })
+    localStorage.setItem('wallet', wallet)
+    mocks.initialize.mockResolvedValue(undefined)
+
+    await start()
+
+    expect(await screen.findByText('Wallet providers ready')).toBeInTheDocument()
+    expect(localStorage.getItem('wallet')).toBe(wallet)
+  })
+
   it('retries storage in place and keeps wallet providers closed until access succeeds', async () => {
     let unlock!: () => void
     const unlocked = new Promise<void>((resolve) => {

@@ -1,5 +1,5 @@
 import Header from './Header'
-import { options } from '../../providers/options'
+import { useWalletOptions } from '../../providers/options'
 import Content from '../../components/Content'
 import { SettingsSections } from '../../lib/types'
 import Menu from '../../components/Menu'
@@ -12,6 +12,7 @@ import { useTranslation } from '../../providers/language'
 export default function SettingsMenu() {
   const { navigate } = useContext(NavigationContext)
   const { t } = useTranslation()
+  const options = useWalletOptions()
 
   const displayRows = options.filter((o) => o.section === SettingsSections.General)
   const securityRows = options.filter((o) => o.section === SettingsSections.Security)

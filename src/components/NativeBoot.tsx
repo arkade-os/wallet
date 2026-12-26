@@ -3,7 +3,7 @@ import { isNativeHost } from '../lib/nativeBridge'
 import { hasPendingNativeStateRestore } from '../lib/nativeStateBackup'
 import { initializeSecretStore } from '../lib/secretStore'
 import { readWalletFromStorage } from '../lib/storage'
-import { needsExternalSigner } from '../lib/wallet'
+import { unsupportedSigner } from '../lib/wallet'
 import { LanguageProvider, useTranslation } from '../providers/language'
 import Button from './Button'
 import NativeRecoveryShell from './NativeRecoveryShell'
@@ -13,7 +13,7 @@ type Stage = 'opening' | 'unavailable' | 'unsupported' | 'restoring' | 'ready'
 
 const firstStage = (): Stage => {
   if (!isNativeHost()) return 'ready'
-  return needsExternalSigner(readWalletFromStorage()) ? 'unsupported' : 'opening'
+  return unsupportedSigner(readWalletFromStorage()) ? 'unsupported' : 'opening'
 }
 
 /** Opens the operating system's credential vault before any provider reads the stored wallet. */

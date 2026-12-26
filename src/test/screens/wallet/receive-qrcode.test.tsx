@@ -29,6 +29,7 @@ import { Currencies, Language, Unit } from '../../../lib/types'
 import ReceiveQRCode from '../../../screens/Wallet/Receive/QrCode'
 import { CashContext } from '../../../providers/cash'
 import fixtures from '../../fixtures.json'
+import { cardPayment } from '../signerPayment'
 
 // Mock qr module used by QrCode component
 vi.mock('qr', () => ({
@@ -214,6 +215,48 @@ describe('Receive QR Code screen', () => {
     backupAndUpdateConfig.mockClear()
     updateConfig.mockClear()
     backupConfig.mockClear()
+  })
+
+  it.each([false, true])('only includes Bitcoin while a boarding watch is live (%s)', async (watched) => {
+    const card = cardPayment()
+    const fixture = tapFixture()
+    const svcWallet = {
+      ...mockSvcWallet,
+      getAddress: async () => 'ark1testaddr',
+      getBoardingAddress: async () => (watched ? 'bc1watched' : 'bc1own'),
+      ownBoardingAddress: () => 'bc1own',
+    }
+    renderReceiveQrCode({ ...fixture, wallet: { ...card.context, svcWallet: svcWallet as never } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    const copied = copyToClipboardMock.mock.calls.at(-1)?.[0]
+    expect(copied).toContain('ark1testaddr')
+    expect(copied).not.toContain('bc1own')
+    expect(copied).not.toContain('bc1testaddr')
+    expect(copied.includes('bc1watched')).toBe(watched)
+    expect(Boolean(screen.queryByText(/Bitcoin deposits need the renewal service/))).toBe(!watched)
+    expect(card.device.log).toEqual([])
+  })
+
+  it('drops the previous Bitcoin address from the QR when the watch ends on resume', async () => {
+    const card = cardPayment()
+    let address = 'bc1watched'
+    const svcWallet = {
+      ...mockSvcWallet,
+      getAddress: async () => 'ark1testaddr',
+      getBoardingAddress: async () => address,
+      ownBoardingAddress: () => 'bc1own',
+    }
+    const fixture = tapFixture({ off: 'ark1testaddr', bd: 'bc1watched' })
+    renderReceiveQrCode({ ...fixture, wallet: { ...card.context, svcWallet: svcWallet as never } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    expect(copyToClipboardMock.mock.calls.at(-1)?.[0]).toContain('bc1watched')
+    address = 'bc1own'
+    act(() => {
+      window.dispatchEvent(new Event('arkade-native-resumed'))
+    })
+    expect(await screen.findByText(/Bitcoin deposits need the renewal service/)).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    expect(copyToClipboardMock.mock.calls.at(-1)?.[0]).not.toMatch(/bc1watched|bc1own/)
   })
 
   // Regression for the switched-QR path. We can't drive the Copy sheet in

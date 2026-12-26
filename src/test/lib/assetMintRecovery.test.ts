@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ArkAddress, type NormalizedExtendedVirtualCoin } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
+import { SignerError } from '../../lib/signers/types'
 import {
   readPendingAssetMint,
   runNewAssetMint,
@@ -65,6 +66,29 @@ afterEach(() => {
 })
 
 describe('new asset mint recovery', () => {
+  it.each(['cancelled', 'absent'] as const)('rolls back only the unsigned mint stage after %s', async (kind) => {
+    const w = wallet()
+    const refusal = new Error('SDK wrapper', { cause: new SignerError(kind) })
+    w.assetManager.issue
+      .mockReset()
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce(control)
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce(asset)
+    const onChange = vi.fn()
+    const mint = (next: typeof create | null) => runNewAssetMint(w, 'server', next, onChange, vi.fn(), vi.fn())
+
+    await expect(mint(create)).rejects.toBe(refusal)
+    expect(readPendingAssetMint()).toBeNull()
+    expect(onChange).toHaveBeenLastCalledWith(null)
+    await expect(mint(create)).rejects.toBe(refusal)
+    expect(readPendingAssetMint()).toMatchObject({ stage: 'control-ready', control })
+    expect(onChange).toHaveBeenLastCalledWith(readPendingAssetMint())
+    await expect(mint(null)).resolves.toMatchObject({ stage: 'asset-ready', control, asset })
+    expect(w.assetManager.issue).toHaveBeenCalledTimes(4)
+    expect(readPendingAssetMint()).toBeNull()
+  })
+
   it('records each issuance before submission and imports the control asset before continuing', async () => {
     const w = wallet()
     const onControl = vi.fn(() => {

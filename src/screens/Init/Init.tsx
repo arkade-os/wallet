@@ -1,7 +1,7 @@
-import { ReactElement, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { lazy, ReactElement, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { generateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english'
-import { PasskeyCancelled, PrfUnavailable, type ServiceWorkerWalletMode } from '@arkade-os/sdk'
+import { PasskeyCancelled, PrfUnavailable, type NetworkName, type ServiceWorkerWalletMode } from '@arkade-os/sdk'
 import Button from '../../components/Button'
 import ButtonsOnBottom from '../../components/ButtonsOnBottom'
 import { NavigationContext, Pages } from '../../providers/navigation'
@@ -23,6 +23,7 @@ import { motion } from 'framer-motion'
 import { onboardStaggerContainer, EASE_OUT_QUINT_TUPLE } from '../../lib/animations'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import OnboardingLogo from '../../components/OnboardingLogo'
+import LoadingLogo from '../../components/LoadingLogo'
 import PixelSunrise from '../../components/PixelSunrise'
 import SmallLogo from '../../components/SmallLogo'
 import BoltOutlineIcon from '../../icons/BoltOutline'
@@ -32,6 +33,16 @@ import { WalletContext } from '../../providers/wallet'
 import { DevModeContext } from '../../providers/devMode'
 import Toggle from '../../components/Toggle'
 import { useTranslation } from '../../providers/language'
+import { isNativeHost } from '../../lib/nativeBridge'
+import { useSignerOffers } from '../../hooks/useSignerOffers'
+
+const ConnectSigner = lazy(() => import('../../components/signers/ConnectSigner'))
+
+function ConnectButton({ network, onClick }: { network: NetworkName; onClick: () => void }) {
+  const { t } = useTranslation()
+  const { offers } = useSignerOffers(network)
+  return offers?.length ? <Button label={t('signer.connect')} onClick={onClick} secondary /> : null
+}
 
 function BulletPoint({ icon, text }: { icon: ReactElement; text: string }) {
   return (
@@ -62,7 +73,7 @@ export default function Init() {
   const { operatorInfo } = useContext(OperatorContext)
   const { setInitInfo } = useContext(FlowContext)
   const { navigate } = useContext(NavigationContext)
-  const { authState, wallet } = useContext(WalletContext)
+  const { authState, wallet, initWallet } = useContext(WalletContext)
   const { devMode, handleTap } = useContext(DevModeContext)
 
   const prefersReduced = useReducedMotion()
@@ -70,6 +81,7 @@ export default function Init() {
   const [error, setError] = useState(false)
   const [showPasskeyUI, setShowPasskeyUI] = useState(false)
   const [showCreateOptions, setShowCreateOptions] = useState(false)
+  const [signerNetwork, setSignerNetwork] = useState<NetworkName>()
   const [passkeyError, setPasskeyError] = useState('')
   const [passkeyStep, setPasskeyStep] = useState<'intro' | 'waiting' | PasskeyWallet | null>(null)
   const [hdRotation, setHdRotation] = useState(false)
@@ -91,6 +103,7 @@ export default function Init() {
   }, [])
 
   const operatorReady = !!operatorInfo.signerPubkey || operatorInfo.unreachable
+  const network = operatorInfo.network as NetworkName
 
   useEffect(() => {
     if (wallet.pubkey && authState === 'authenticated') navigate(Pages.Wallet)
@@ -193,6 +206,18 @@ export default function Init() {
   const handleLogoComplete = useCallback(() => {
     setContentReady(true)
   }, [])
+
+  if (signerNetwork) {
+    return (
+      <Suspense fallback={<LoadingLogo />}>
+        <ConnectSigner
+          network={signerNetwork}
+          onClose={() => setSignerNetwork(undefined)}
+          onConnected={({ record, link, restoring }) => initWallet({ signer: record, link, restoring })}
+        />
+      </Suspense>
+    )
+  }
 
   const titleStyle = {
     margin: 0,
@@ -340,6 +365,16 @@ export default function Init() {
         <ButtonsOnBottom>
           <Button disabled={error || !operatorReady} onClick={handleNewWallet} label={t('init.createWallet')} />
           <Button disabled={error} onClick={handleOldWallet} label={t('init.restoreWallet')} secondary />
+          {isNativeHost() && operatorInfo.signerPubkey && !operatorInfo.unreachable ? (
+            <ConnectButton
+              key={network}
+              network={network}
+              onClick={() => {
+                abandonPasskeyAttempt()
+                setSignerNetwork(network)
+              }}
+            />
+          ) : null}
           {isBiometricsSupported() ? (
             <div style={{ padding: '1rem 0' }}>
               <Text centered color='neutral-500'>

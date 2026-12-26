@@ -1,4 +1,4 @@
-import type { SignerDriver } from '../types'
+import { parseSignerRecord, type SignerDriver } from '../types'
 import { smartcardDriver } from './smartcard'
 
 export const signerDrivers: readonly SignerDriver[] = [
@@ -14,3 +14,12 @@ export const signerDrivers: readonly SignerDriver[] = [
 ]
 
 export const findDriver = (id: string): SignerDriver | undefined => signerDrivers.find((driver) => driver.id === id)
+
+/** A stored record and its backup must belong to this wallet, on a network the device supports. */
+export function driverForRecord(value: unknown, network: unknown, publicKey: unknown): SignerDriver | undefined {
+  const record = parseSignerRecord(value)
+  if (!record || record.publicKey !== publicKey) return
+  if (!record.capabilities.includes('tapscript') || !record.capabilities.includes('ownership-proof')) return
+  const driver = findDriver(record.driver)
+  if (driver?.networks.some((name) => name === network)) return driver
+}

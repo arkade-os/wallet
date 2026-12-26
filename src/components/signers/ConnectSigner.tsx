@@ -356,7 +356,7 @@ export default function ConnectSigner({ network, onClose, onConnected }: Connect
   return (
     <>
       {page()}
-      {link ? (
+      {link && busy !== 'opening' ? (
         // A new one for each run: a PIN that was typed in the last run is not the one that the card refuses now.
         <SignerPrompt key={runs} link={link} pinText={busy === 'writing' ? t('signer.cardHasPin') : undefined} />
       ) : null}

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cardPayment } from '../signerPayment'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { hex } from '@scure/base'
 import { getEmulatorPubkeyForNetwork } from '../../../lib/constants'
@@ -18,6 +19,7 @@ import { OptionsContext } from '../../../providers/options'
 import { WalletContext } from '../../../providers/wallet'
 import fixtures from '../../fixtures.json'
 import { decodeInvoice } from '../../../lib/bolt11'
+import { LNURL_LIGHTNING_RAIL } from '../../../lib/sendRouter'
 import {
   mockOperatorContextValue,
   mockConfigContextValue,
@@ -83,7 +85,7 @@ const lnQuote = (over: { paymentHash?: string; total?: number } = {}, sent = vi.
 
 const setSendInfo = vi.fn()
 
-const renderSign = (sendInfo: SendInfo) => {
+const renderSign = (sendInfo: SendInfo, wallet = {}) => {
   let currentSendInfo = sendInfo
   const updateSendInfo = (update: SetStateAction<SendInfo>) => {
     const next = typeof update === 'function' ? update(currentSendInfo) : update
@@ -102,7 +104,12 @@ const renderSign = (sendInfo: SendInfo) => {
                 value={{ ...mockFlowContextValue, sendInfo: currentSendInfo, setSendInfo: updateSendInfo }}
               >
                 <WalletContext.Provider
-                  value={{ ...mockWalletContextValue, balance: 1_000_000, svcWallet: mockSvcWallet as never }}
+                  value={{
+                    ...mockWalletContextValue,
+                    balance: 1_000_000,
+                    svcWallet: mockSvcWallet as never,
+                    ...wallet,
+                  }}
                 >
                   <SwapsContext.Provider value={swaps as never}>
                     <LimitsContext.Provider value={mockLimitsContextValue}>
@@ -130,6 +137,135 @@ describe('signing a Lightning send', () => {
     consoleError.mockClear()
     setSendInfo.mockClear()
     optionsFor = () => []
+  })
+
+  it('asks before quoting, keeps a changed total for a second approval and signs through the handle', async () => {
+    const card = cardPayment()
+    const paid = vi.fn()
+    const quote = vi.fn(async () => ({
+      ...lnQuote({ total: INVOICE_SATS + 5 }),
+      send: async () =>
+        makeHandle('lightning', async (emit) => {
+          await card.sign()
+          paid()
+          const result = { railId: 'lightning', txid: 'paid-once' }
+          emit({ status: 'sent', result })
+          return result
+        }),
+    }))
+    optionsFor = () => [{ railId: 'lightning', quote }]
+    renderSign({ invoice: INVOICE, satoshis: INVOICE_SATS }, card.context)
+    expect(await screen.findByText(/The card cannot show it/)).toBeInTheDocument()
+    await sign()
+    expect((await card.prompt()).title).toMatch(/^Send .* sats$/)
+    await card.cancel()
+    expect(quote).not.toHaveBeenCalled()
+    await sign()
+    await card.approve()
+    expect(await screen.findByText(/network fee changed/i)).toBeInTheDocument()
+    expect(paid).not.toHaveBeenCalled()
+    await sign()
+    const pin = await card.prompt()
+    await act(async () => pin.submit('0000'))
+    await card.approve(true)
+    await waitFor(() => expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ txid: 'paid-once' })))
+    expect(paid).toHaveBeenCalledOnce()
+  })
+
+  it('never reports a funded payment without the funding transaction id', async () => {
+    const quote = {
+      ...lnQuote(),
+      send: async () =>
+        makeHandle('lightning', async (emit) => {
+          const result = { railId: 'lightning' }
+          emit({ status: 'sent', result })
+          return result
+        }),
+    }
+    renderSign({ invoice: INVOICE, satoshis: INVOICE_SATS, pendingLnSend: quote })
+    await sign()
+    await waitFor(() => expect(sendFailure()).toMatch(/may have been sent/i))
+    expect(setSendInfo).not.toHaveBeenCalled()
+  })
+
+  it('quotes LNURL only after unlocking and reviews the smaller payout for send max', async () => {
+    const card = cardPayment()
+    const paid = vi.fn()
+    const target = 'alice@pay.example'
+    const options = vi.fn(({ amount = 0 }: { amount?: number }) => [
+      {
+        railId: LNURL_LIGHTNING_RAIL,
+        quote: async () => ({
+          railId: LNURL_LIGHTNING_RAIL,
+          amount,
+          fee: 100,
+          total: amount + 100,
+          meta: { lnurl: { target, via: 'lightning' } },
+          send: async () =>
+            makeHandle(LNURL_LIGHTNING_RAIL, async (emit) => {
+              await card.sign()
+              paid(amount)
+              const result = { railId: LNURL_LIGHTNING_RAIL, txid: 'lnurl-lockup' }
+              emit({ status: 'sent', result })
+              return result
+            }),
+        }),
+      },
+    ])
+    optionsFor = options
+    renderSign({ lnUrl: target, satoshis: 5_000 }, { ...card.context, availableBalance: 5_000 })
+    await sign()
+    await card.cancel()
+    expect(options).not.toHaveBeenCalled()
+    await sign()
+    await card.approve()
+    await waitFor(() => expect(options).toHaveBeenLastCalledWith({ raw: target, amount: 4_900 }))
+    expect(paid).not.toHaveBeenCalled()
+    await sign()
+    expect((await card.prompt()).title).toMatch(/4.?900 sats/)
+    await card.approve()
+    await waitFor(() =>
+      expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ txid: 'lnurl-lockup', total: 5_000 })),
+    )
+    expect(paid).toHaveBeenCalledExactlyOnceWith(4_900)
+  })
+
+  it('blocks another payment before unlocking while an interrupted send waits', async () => {
+    const card = cardPayment()
+    const quote = vi.fn()
+    optionsFor = () => [{ railId: 'lightning', quote }]
+    renderSign(
+      { invoice: INVOICE, satoshis: INVOICE_SATS },
+      {
+        ...card.context,
+        svcWallet: { ...mockSvcWallet, hasDeferredPendingTxRecovery: true, deferPendingTxRecovery: async () => true },
+        vtxos: { spendable: Array(20).fill({}) },
+      },
+    )
+    expect(await screen.findByText(/60 seconds/)).toBeInTheDocument()
+    await sign()
+    expect(await screen.findByText(/Other payments wait/)).toBeInTheDocument()
+    expect(card.context.signerLink.getSnapshot().prompt).toBeUndefined()
+    expect(quote).not.toHaveBeenCalled()
+    expect(setSendInfo).not.toHaveBeenCalled()
+  })
+
+  it('leaves the invoice ready after a missed signing deadline', async () => {
+    const card = cardPayment()
+    optionsFor = () => [
+      {
+        railId: 'lightning',
+        quote: async () => {
+          throw Object.assign(new Error('expired'), { name: 'QuoteExpired' })
+        },
+      },
+    ]
+    renderSign({ invoice: INVOICE, satoshis: INVOICE_SATS }, card.context)
+    await sign()
+    await card.approve()
+    expect(await screen.findByText(/Offer expired/)).toBeInTheDocument()
+    expect(screen.getByText('Tap to Sign').closest('button')).toBeEnabled()
+    expect(setSendInfo).not.toHaveBeenCalled()
   })
 
   it('funds the route negotiated for the invoice on screen', async () => {
@@ -202,6 +338,33 @@ describe('signing an asset send', () => {
     optionsFor = () => []
   })
 
+  it('keeps the card available until the asset payment has settled', async () => {
+    const card = cardPayment()
+    const paid = vi.fn()
+    optionsFor = () => [
+      {
+        railId: 'asset',
+        quote: async () => ({
+          send: async () => ({
+            settled: async () => {
+              await card.sign()
+              paid()
+              return { txid: 'asset-paid' }
+            },
+          }),
+        }),
+      },
+    ]
+    renderSign({ arkAddress: ARK_ADDRESS, assets }, card.context)
+    await sign()
+    await card.cancel()
+    expect(paid).not.toHaveBeenCalled()
+    await sign()
+    await card.approve()
+    await waitFor(() => expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ txid: 'asset-paid' })))
+    expect(paid).toHaveBeenCalledOnce()
+  })
+
   it('routes to the ark address the screen is showing', async () => {
     const sent = vi.fn()
     optionsFor = assetOption(sent)
@@ -226,9 +389,9 @@ describe('signing an asset send', () => {
  *  failure, which `mockSvcWallet`'s empty strings trigger. */
 const formWallet = { ...mockSvcWallet, getAddress: async () => 'ark1self', getBoardingAddress: async () => 'bcrt1self' }
 
-const renderForm = (sendInfo: SendInfo) =>
+const renderForm = (sendInfo: SendInfo, wallet = {}, navigate = mockNavigationContextValue.navigate) =>
   render(
-    <NavigationContext.Provider value={mockNavigationContextValue}>
+    <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
       <OperatorContext.Provider value={mockOperatorContextValue}>
         <ConfigContext.Provider value={mockConfigContextValue as never}>
           <FiatContext.Provider value={mockFiatContextValue as never}>
@@ -240,6 +403,7 @@ const renderForm = (sendInfo: SendInfo) =>
                     balance: 1_000_000,
                     availableBalance: 1_000_000,
                     svcWallet: formWallet as never,
+                    ...wallet,
                   }}
                 >
                   <SwapsContext.Provider value={swaps as never}>
@@ -285,6 +449,16 @@ describe('negotiating a Lightning send', () => {
     markets = []
     marketsThrow = false
     routerAsked = 0
+  })
+
+  it('takes an invoice to review without requesting a firm quote for a hardware wallet', async () => {
+    const card = cardPayment()
+    const navigate = vi.fn()
+    renderForm({ invoice: INVOICE, satoshis: INVOICE_SATS }, card.context, navigate)
+    await cont()
+    await waitFor(() => expect(navigate).toHaveBeenCalled())
+    expect(routerAsked).toBe(0)
+    expect(card.device.log).toEqual([])
   })
 
   it('carries the route the Lightning rail quoted to the sign screen', async () => {

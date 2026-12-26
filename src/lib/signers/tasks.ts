@@ -5,14 +5,15 @@ import {
   OnchainWallet,
   TxWeightEstimator,
 } from '@arkade-os/sdk'
-import type { SwapClient } from '@arkade-os/swap'
-import { splitRecords } from '@arkade-os/swap/advanced'
+import { quoteIdOfSwapId, type SwapClient } from '@arkade-os/swap'
+import { readableRecord, splitRecords } from '@arkade-os/swap/advanced'
 import { findLockupVtxos } from '@arkade-os/swap/protocol'
 import { hex } from '@scure/base'
 import { consoleError } from '../logs'
 import { exitCandidates, outputAfterItsFee } from '../operator'
 import { sleep } from '../sleep'
 import { loadRecords } from '../swapRecords'
+import { assetSwapRepository } from '../swapRepository'
 import type { ForegroundWallet } from '../walletRuntime'
 import { assertNoInterruptedSend, runSwapWork, syncedContracts } from './swaps'
 import { SignerError, type SignerTask } from './types'
@@ -69,8 +70,12 @@ async function findInterruptedSend(wallet: ForegroundWallet): Found {
 }
 
 /** Swaps that need a signature to go on. The time of the chain decides about a refund, and it is behind the clock. */
-async function waitingSwaps(wallet: ForegroundWallet): Promise<WaitingSwap[]> {
-  const { corridor, offer } = splitRecords(await loadRecords())
+async function waitingSwaps(wallet: ForegroundWallet, receiveId?: string): Promise<WaitingSwap[]> {
+  // Receive checks one invoice frequently. Avoid scanning the wallet history or polling the chain for unrelated refunds.
+  const record = receiveId && (await assetSwapRepository.getSwapRecord(quoteIdOfSwapId(receiveId)))
+  const { corridor, offer } = splitRecords(
+    receiveId ? (record && readableRecord(record) ? [record] : []) : await loadRecords(),
+  )
   const arrived = corridor.filter(({ state, claimFailure }) => state === 'claimable' && claimFailure)
   const refused = corridor.filter(({ kind, state }) => kind !== 'lightning_receive' && state === 'needs_counterparty')
   let chainTime = 0
@@ -98,8 +103,8 @@ async function signaturesOfSwap(wallet: ForegroundWallet, { script }: WaitingSwa
   return 2 * coins.filter(({ recoverable }) => !recoverable).length
 }
 
-async function findSwapWork(wallet: ForegroundWallet, client: SwapClient): Found {
-  const swaps = await waitingSwaps(wallet)
+export async function findSwapWork(wallet: ForegroundWallet, client: SwapClient, receiveId?: string): Found {
+  const swaps = (await waitingSwaps(wallet, receiveId)).filter((swap) => !receiveId || swap.deadline !== undefined)
   const counts = await Promise.all(swaps.map((swap) => countSignatures(() => signaturesOfSwap(wallet, swap))))
   const waiting = swaps.filter((_swap, index) => counts[index] !== 0)
   if (!waiting.length) return
@@ -107,11 +112,11 @@ async function findSwapWork(wallet: ForegroundWallet, client: SwapClient): Found
   const run = async () => {
     await assertNoInterruptedSend(wallet)
     const stateOf = ({ id, updatedAt, reason }: WaitingSwap) => `${id} ${updatedAt} ${reason}`
-    const before = (await waitingSwaps(wallet)).map(stateOf)
+    const before = (await waitingSwaps(wallet, receiveId)).map(stateOf)
     const refused = new SignerError('refused').message
     for (let tries = 0; tries < SWAP_TRIES; tries++) {
       const failure: unknown = await runSwapWork(client).catch((error: unknown) => error)
-      const left = (await waitingSwaps(wallet)).filter((swap) => waiting.some(({ id }) => id === swap.id))
+      const left = (await waitingSwaps(wallet, receiveId)).filter((swap) => waiting.some(({ id }) => id === swap.id))
       if (!left.length) return
       if (failure) throw failure
       const reasons = left.filter((swap) => !before.includes(stateOf(swap))).map(({ reason }) => reason)

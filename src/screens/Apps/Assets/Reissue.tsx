@@ -16,7 +16,9 @@ import { NavigationContext, Pages } from '../../../providers/navigation'
 import { FlowContext } from '../../../providers/flow'
 import { WalletContext } from '../../../providers/wallet'
 import { consoleError } from '../../../lib/logs'
-import { extractError } from '../../../lib/error'
+import { signerErrorText } from '../../../lib/signers/errorText'
+import { signerErrorOf } from '../../../lib/signers/types'
+import { useSignerPayment } from '../../../hooks/useSignerPayment'
 import Input from '../../../components/Input'
 import { prettyAssetAmount, unitsToAtomic } from '../../../lib/assets'
 import { saveTransactionActivityMetadata } from '../../../lib/storage'
@@ -27,8 +29,10 @@ export default function AppAssetReissue() {
   const { assetInfo } = useContext(FlowContext)
   const { assetBalances, svcWallet, reloadWallet } = useContext(WalletContext)
   const { t } = useTranslation()
+  const { run, checkAmount, hardware } = useSignerPayment()
 
   const [amount, setAmount] = useState(BigInt(0))
+  const [amountText, setAmountText] = useState('')
   const [error, setError] = useState('')
   const [processing, setProcessing] = useState(false)
   const [opDone, setOpDone] = useState(false)
@@ -43,6 +47,7 @@ export default function AppAssetReissue() {
   const balance = assetBalances.find((a) => a.assetId === assetInfo.assetId)?.amount ?? BigInt(0)
 
   const handleAmountChange = (value: string) => {
+    if (hardware) setAmountText(value)
     const cents = unitsToAtomic(value, decimals)
     setAmount(cents)
   }
@@ -67,14 +72,16 @@ export default function AppAssetReissue() {
     setError('')
 
     try {
-      const txid = await svcWallet.assetManager.reissue({ assetId: assetInfo.assetId, amount })
+      const title = t('mint.reissueTitle', { ticker: ticker || name })
+      const txid = await run(title, () => svcWallet.assetManager.reissue({ assetId: assetInfo.assetId, amount }))
+      if (!txid) throw new Error(t('send.errorSendingTransaction'))
       saveTransactionActivityMetadata(txid, { assetAction: 'reissued' })
       await reloadWallet()
       pendingNav.current = () => replace(Pages.AppAssetDetail, Pages.AppAssets)
       setOpDone(true)
     } catch (err) {
-      consoleError(err, 'error reissuing asset')
-      setError(extractError(err))
+      if (!signerErrorOf(err)) consoleError(err, 'error reissuing asset')
+      setError(signerErrorText(err))
       setProcessing(false)
     }
   }
@@ -111,6 +118,7 @@ export default function AppAssetReissue() {
             <Text centered wrap color='neutral-500'>
               {t('mint.reissueWarning', { amount: prettyAssetAmount(amount, decimals), ticker: ticker || name })}
             </Text>
+            {checkAmount ? <Text wrap>{checkAmount}</Text> : null}
           </FlexCol>
           <FlexRow>
             <Button onClick={() => setShowConfirm(false)} label={t('common.cancel')} secondary />
@@ -143,6 +151,7 @@ export default function AppAssetReissue() {
               type='number'
               placeholder='1000'
               testId='asset-amount'
+              value={hardware ? amountText : undefined}
               label={t('mint.additionalAmount')}
               onChange={handleAmountChange}
             />
