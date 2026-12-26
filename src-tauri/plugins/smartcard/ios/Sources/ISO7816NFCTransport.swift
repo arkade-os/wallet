@@ -69,7 +69,7 @@ final class ISO7816NFCTransport: NSObject, NFCTagReaderSessionDelegate {
         guard state.detected(count: 1, selected: tag.initialSelectedAID) else { return }
         later(10) { $0.state.fail(.absent) }
         session.connect(to: tags[0]) { [weak self] error in
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 guard let self, self.reader === session, self.state.phase == .connecting else { return }
                 if let error { self.commandFailed(error); return }
                 self.card = tag
@@ -86,7 +86,7 @@ final class ISO7816NFCTransport: NSObject, NFCTagReaderSessionDelegate {
         guard let apdu = NFCISO7816APDU(data: command) else { state.fail(.failed); return }
         later(10) { $0.state.fail(.absent) }
         card.sendCommand(apdu: apdu) { [weak self] data, sw1, sw2, error in
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 guard let self, self.reader === session, self.state.phase == .sending else { return }
                 if let error { self.commandFailed(error); return }
                 self.state.received(data, sw1: sw1, sw2: sw2)
