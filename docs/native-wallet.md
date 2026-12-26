@@ -82,12 +82,16 @@ privileged WebView; a link never authorizes payment.
 
 From `arkade` and `web+arkade` links the app accepts only `send` and `connect`.
 
-Android WorkManager schedules opt-in reminders using the public expiry and localized
-messages. The first reminder is three days before expiry or halfway through a shorter
-remaining lifetime. When those would overlap, only the last-day reminder is scheduled.
-Android may delay delivery. The worker never opens the vault or signs transactions.
-Desktop notifications need an open app. Notifications stay off on iOS because the
-native notification plugin can crash on a tap after the app restarts. Windows notification delivery requires an installed app. Linux needs a desktop notification service.
+Android WorkManager schedules opt-in reminders using public expiry dates and localized
+messages. The wallet excludes coins covered by an active Executor renewal watch until
+half the renewal window remains. The first reminder is three days before expiry or
+halfway through a shorter remaining lifetime. When reminders would overlap, only the
+last-day reminder is scheduled. Android may delay delivery. The worker never opens
+the vault or signs transactions.
+
+Desktop notifications need an open app. Windows requires installation and Linux needs
+a desktop notification service. Notifications stay off on iOS because the native
+notification plugin can crash on a tap after the app restarts.
 
 ## Backup and restore
 

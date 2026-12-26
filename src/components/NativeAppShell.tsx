@@ -24,7 +24,8 @@ const MAX_WAITING = 8
 export default function NativeAppShell({ children }: { children: ReactNode }) {
   const { screen, goBack, navigate } = useContext(NavigationContext)
   const { appIntent, setAppIntent, setNoteInfo } = useContext(FlowContext)
-  const { reloadWallet, wallet, authState, dataReady, pendingCashToken } = useContext(WalletContext)
+  const { reloadWallet, wallet, authState, dataReady, pendingCashToken, nextNativeReminder } = useContext(WalletContext)
+  const reminder = nextNativeReminder ?? wallet.nextRollover
   const { config, configLoaded } = useContext(ConfigContext)
   const { t, language } = useTranslation()
   const [queue, setQueue] = useState<NativeIntent[]>([])
@@ -114,8 +115,8 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isNativeAndroid() || !configLoaded || (config.notifications && !dataReady)) return
-    void configureNativeBackground(config.notifications, wallet.nextRollover).catch(consoleError)
-  }, [config.notifications, configLoaded, wallet.nextRollover, dataReady, resumeCount, language])
+    void configureNativeBackground(config.notifications, reminder).catch(consoleError)
+  }, [config.notifications, configLoaded, reminder, dataReady, resumeCount, language])
 
   if (!isNativeHost()) return <>{children}</>
   return (

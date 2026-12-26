@@ -74,6 +74,8 @@ import { getAssetSwaps } from '@arkade-os/swap/protocol'
 import { useTranslation } from '../providers/language'
 import { isValidUrl } from '@/lib/validators'
 import { isNativeHost } from '../lib/nativeBridge'
+import { isNativeAndroid } from '../lib/nativePlatform'
+import { reminderVtxos } from '../lib/nativeReminder'
 import { ForegroundWallet, watchWalletPayments, type WalletRuntime } from '../lib/walletRuntime'
 import { clearNativeBackground } from '../lib/nativeBackground'
 import {
@@ -182,6 +184,7 @@ export interface WalletContextProps {
   executorSettled: () => Promise<ExecutorSettlement>
   /** Bumped when a registration settles, for consumers that stopped waiting and need to read again. */
   executorSettledCount: number
+  nextNativeReminder?: number
   executorStatus: ExecutorStatus
   /** The worker's first contract sync since setup has not landed: balances and history are stored data. */
   syncing?: boolean
@@ -377,6 +380,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   } | null>(null)
   const [executorStatus, setExecutorStatus] = useState<ExecutorStatus>('no-executor')
   const [executorSettledCount, setExecutorSettledCount] = useState(0)
+  const [nextNativeReminder, setNextNativeReminder] = useState<number>()
   // Stable identity: consumers put it in effect dependencies. Reads the live session, so a promise created after
   // the consumer rendered is still the one it gets.
   const executorSettled = useRef(
@@ -733,6 +737,28 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
     computeThresholds()
   }, [initialized, vtxos, svcWallet, operatorInfo])
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return
+    if (!initialized || !svcWallet || !vtxos.spendable.length) {
+      setNextNativeReminder(undefined)
+      return
+    }
+    let stale = false
+    const refresh = async () => {
+      const coins = await reminderVtxos(vtxos.spendable, svcWallet, operatorInfo)
+      if (stale) return
+      const filtered = coins.length !== vtxos.spendable.length
+      const deadline = filtered ? await calcNextRollover(coins, svcWallet, operatorInfo) : undefined
+      if (!stale) setNextNativeReminder(deadline)
+    }
+    void refresh().catch(() => {
+      if (!stale) setNextNativeReminder(undefined)
+    })
+    return () => {
+      stale = true
+    }
+  }, [initialized, vtxos, svcWallet, operatorInfo, executorSettledCount])
 
   // fetch verified assets list once on startup
   useEffect(() => {
@@ -1712,6 +1738,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         dataReady,
         executorSettled,
         executorSettledCount,
+        nextNativeReminder,
         executorStatus,
         satsPreview,
         booting,
