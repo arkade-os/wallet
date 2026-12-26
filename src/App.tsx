@@ -164,7 +164,7 @@ export default function App() {
 
   // A passkey wallet is set up without a password, so it needs its own mark here: the screen must
   // stay on Connect until it finishes, both before its pubkey exists and once that pubkey lands.
-  const isSettingUpWallet = !!(initInfo.password || initInfo.privateKey || initInfo.passkeyPrf)
+  const isSettingUpWallet = !!(initInfo.password || initInfo.privateKey || initInfo.passkeyPrf || initInfo.fromVault)
 
   useEffect(() => {
     if (!isNativeHost()) return
@@ -214,14 +214,13 @@ export default function App() {
   // Hold the loading screen until wallet data is ready, except while the connect
   // page is showing so it can run swap recovery before navigating.
   const isConnectIntent = appIntent?.status === 'connect'
-  const isInInitFlow = !!(initInfo.password || initInfo.privateKey || initInfo.passkeyPrf)
   const showReturningHome =
     hasStoredWallet &&
     isCapable &&
     !dataReady &&
     !loadError &&
     !appIntent &&
-    !isInInitFlow &&
+    !isSettingUpWallet &&
     !isIAB &&
     (authState === 'passwordless' || authState === 'authenticated')
   const shouldHoldOnLoading =
@@ -332,6 +331,7 @@ export default function App() {
   // `screen` starts at `Init` and Init is what bounces an existing wallet on,
   // so onboarding mounted every boot — invisible, but focusable and read aloud.
   const onboardingIsMoot = hasStoredWallet && authState === 'authenticated' && screen === Pages.Init
+  const restoresFromVault = initInfo.fromVault && screen === Pages.Init
   const page = isIAB
     ? Pages.InAppBrowser
     : operatorBlocksBoot || (jsCapabilitiesChecked && !isCapable)
@@ -348,7 +348,9 @@ export default function App() {
                 ? Pages.Unlock
                 : onboardingIsMoot
                   ? Pages.Wallet
-                  : screen
+                  : restoresFromVault
+                    ? Pages.InitRestore
+                    : screen
 
   // Boot animation: persists on Loading, then flies to the LogoIcon position when
   // Wallet is reached. For any other destination (Unlock, Init, etc.), exits with fly-up.

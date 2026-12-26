@@ -36,6 +36,7 @@ vi.mock('../providers/language', async (original) => ({
 vi.mock('../lib/secretStore', async (original) => ({
   ...(await original<typeof import('../lib/secretStore')>()),
   initializeSecretStore: mocks.initialize,
+  hasStoredSecret: () => false,
 }))
 vi.mock('../lib/nativeStateBackup', async (original) => ({
   ...(await original<typeof import('../lib/nativeStateBackup')>()),
@@ -104,7 +105,8 @@ describe('secure storage bootstrap recovery', () => {
     expect(mocks.appMounts).toBe(0)
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(mocks.initialize).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole('status')).toHaveTextContent('Opening secure storage')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(await screen.findByRole('status')).toHaveTextContent('Opening secure storage')
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
     expect(mocks.appMounts).toBe(0)
     await act(async () => unlock())

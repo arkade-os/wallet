@@ -77,16 +77,15 @@ export default function Password() {
 
   const registerUserBiometrics = () => {
     registerUser()
-      .then(({ password, passkeyId }) => {
-        updateWallet({ ...wallet, lockedByBiometrics: true, passkeyId })
-        saveNewPassword(password, true)
+      .then(async ({ password, passkeyId }) => {
+        if (await saveNewPassword(password, true)) updateWallet({ ...wallet, lockedByBiometrics: true, passkeyId })
       })
       .catch(consoleLog)
   }
 
   const handleContinue = async () => {
     const ok = await saveNewPassword(newPassword, false)
-    if (ok) updateWallet({ ...wallet, lockedByBiometrics: false })
+    if (ok) updateWallet({ ...wallet, lockedByBiometrics: false, passkeyId: undefined, passkeyRpId: undefined })
   }
 
   if (wallet.passkeyPrf)

@@ -36,6 +36,12 @@ export default function InitConnect() {
   const { password, privateKey, mnemonic, walletMode, passkeyPrf, passkeyUnlock } = initInfo
 
   useEffect(() => {
+    if (isNativeHost() && initInfo.fromVault && (mnemonic || privateKey)) {
+      initWallet({ mnemonic, privateKey, restoring: true })
+        .then(() => setInitialized(true))
+        .catch(abortConnectionWithError)
+      return
+    }
     if (passkeyPrf && mnemonic) {
       // A passkey wallet stores no secret, and an abandoned attempt's would be decrypted as its words.
       forgetStoredSecret()
@@ -66,6 +72,8 @@ export default function InitConnect() {
   }, [initialized])
 
   const handleExitComplete = () => {
+    // Only the boot knows what to do with a key in the vault that has no wallet.
+    if (error && isNativeHost() && hasStoredSecret()) return window.location.reload()
     setInitInfo({
       ...initInfo,
       password: undefined,
@@ -74,6 +82,7 @@ export default function InitConnect() {
       walletMode: undefined,
       passkeyPrf: undefined,
       passkeyUnlock: undefined,
+      fromVault: undefined,
     })
     navigate(error ? Pages.Init : Pages.Wallet)
   }

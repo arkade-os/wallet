@@ -679,7 +679,9 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
     detectPasswordState()
       .then((noPassword) => {
-        if (!cancelled) setAuthState(noPassword ? 'passwordless' : 'locked')
+        // The native boot asks for the password of a wallet that it restores from the vault.
+        const opened = isNativeHost() && openedThisSession.current
+        if (!cancelled) setAuthState(noPassword ? 'passwordless' : opened ? 'authenticated' : 'locked')
       })
       .catch(() => {
         if (!cancelled) setAuthState('locked')

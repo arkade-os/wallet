@@ -338,7 +338,7 @@ describe('native recovery export and restore', () => {
   it('refuses other wallet data and the key of another wallet, and accepts its own leftover key', async () => {
     const contents = await encrypted(payload())
     mocks.values.set(NSEC_STORAGE_KEY, secret)
-    await expect(restoreNativeState(contents, password)).rejects.toThrow('still holds the key of another wallet')
+    await expect(restoreNativeState(contents, password)).rejects.toThrow('still holds a wallet key that differs')
     mocks.values.clear()
     mocks.values.set(MNEMONIC_STORAGE_KEY, secret)
     const db = await database('existing-state', 1, (db) => db.createObjectStore('records'))

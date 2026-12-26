@@ -42,6 +42,15 @@ when the OS vault is unavailable, with no fallback to browser secret storage. Un
 the device/keyring and retry; the error screen preserves wallet data. Passkey wallets
 and biometric unlock are browser features and are not offered here.
 
+The vault can outlive the rest of the app, as on iOS after a new installation. The start
+screen then offers to open the wallet of that key, to restore a backup of it, or to remove
+the key. The app never replaces or removes such a key on its own, because it can be the
+last copy. Opening works like a restore from the recovery phrase, with the default operator.
+If the key is permanently lost, retry or confirm removal of the local wallet data before
+restoring from a recovery phrase or an encrypted backup. Keep in mind that a phrase alone
+cannot recover the keys of saved vouchers or interrupted payments. A locked or temporarily
+unavailable vault offers only a retry.
+
 Core wallet, contract, intent and virtual-transaction state uses the SDK's SQLite
 repositories, one database per wallet and network. The SDK queues all repositories of
 a database, so none writes into another's transaction. A page reload rolls back a

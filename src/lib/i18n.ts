@@ -490,6 +490,12 @@ export const translations = {
       cameraOff: 'Camera access is off. Allow it for Arkade in {system} settings to scan a QR code.',
       dfxContinue: 'Continue with DFX in your browser to buy or sell bitcoin.',
       dfxOpen: 'Open DFX',
+      keyFound: 'This device still has a wallet key',
+      keyFoundHint:
+        'The app has no wallet data, but the secure storage holds the key of a wallet. Open that wallet, or restore a backup of it.',
+      keyLost: 'The wallet key is no longer available',
+      keyLostHint:
+        'To restore from a recovery phrase or backup, remove the wallet data from this device first. This also removes any saved vouchers and pending payments.',
       notificationsAndroid:
         'Get wallet activity updates, and reminders before your coins expire. Android may delay reminders; open Arkade to renew.',
       notificationsBlocked:
@@ -497,8 +503,13 @@ export const translations = {
       notificationsWhileOpen:
         'Get wallet activity notifications while Arkade is open. There are no reminders on this device before coins expire.',
       openRequest: 'Open request',
+      openWallet: 'Open this wallet',
       openingStorage: 'Opening secure storage…',
       paymentPaused: 'Open the app to resume this payment',
+      removeKey: 'Remove it and start new',
+      removeKeyHint:
+        'This can be the only copy of the key. Without the recovery phrase or a backup, the bitcoin in that wallet is lost.',
+      removeKeyTitle: 'Remove this wallet key?',
       requestBusy: 'Finish the current task or return to your wallet.',
       requestWaiting: 'A new wallet request is waiting.',
       scanHint: 'Place the QR code inside the frame',
@@ -540,7 +551,7 @@ export const translations = {
       notEmpty: 'This app already holds wallet data. Reset the wallet before you restore another one.',
       otherBackup: 'Finish the interrupted restore with the same backup file, or discard it.',
       otherKey:
-        'The secure storage of this device still holds the key of another wallet. To remove that key, create a new wallet here and reset it. Then restore again.',
+        'This device still holds a wallet key that differs from the one in this backup. It can belong to another wallet, or to the same one with another password. When the app starts, you can open that wallet or remove its key.',
       password: 'Backup password',
       paymentsPaused: 'Payments are paused while your wallet is backed up. Try again in a moment.',
       repeatPassword: 'Repeat your backup password',
@@ -1636,6 +1647,12 @@ export const translations = {
         'El acceso a la cámara está desactivado. Permítelo para Arkade en los ajustes de {system} para escanear un código QR.',
       dfxContinue: 'Continúa con DFX en tu navegador para comprar o vender bitcoin.',
       dfxOpen: 'Abrir DFX',
+      keyFound: 'Este dispositivo todavía tiene la clave de una wallet',
+      keyFoundHint:
+        'La app no tiene datos de la wallet, pero el almacenamiento seguro guarda su clave. Abre esa wallet o restaura un respaldo de ella.',
+      keyLost: 'La clave de la wallet ya no está disponible',
+      keyLostHint:
+        'Para restaurar con una frase de recuperación o un respaldo, primero elimina de este dispositivo los datos de la wallet. También se eliminarán los vales guardados y los pagos pendientes.',
       notificationsAndroid:
         'Recibe avisos de la actividad de tu wallet y recordatorios antes de que venzan tus monedas. Android puede retrasar los recordatorios; abre Arkade para renovarlas.',
       notificationsBlocked:
@@ -1643,8 +1660,13 @@ export const translations = {
       notificationsWhileOpen:
         'Recibe avisos de la actividad de tu wallet mientras Arkade está abierto. En este dispositivo no hay recordatorios antes de que venzan las monedas.',
       openRequest: 'Abrir solicitud',
+      openWallet: 'Abrir esta wallet',
       openingStorage: 'Abriendo el almacenamiento seguro…',
       paymentPaused: 'Abre la app para continuar este pago',
+      removeKey: 'Eliminarla y empezar de nuevo',
+      removeKeyHint:
+        'Puede ser la única copia de la clave. Sin la frase de recuperación o un respaldo, el bitcoin de esa wallet se pierde.',
+      removeKeyTitle: '¿Eliminar esta clave de wallet?',
       requestBusy: 'Termina la tarea actual o vuelve a tu wallet.',
       requestWaiting: 'Hay una nueva solicitud esperando.',
       scanHint: 'Coloca el código QR dentro del marco',
@@ -1688,7 +1710,7 @@ export const translations = {
       notEmpty: 'Esta app ya contiene datos de una wallet. Restablécela antes de restaurar otra.',
       otherBackup: 'Termina la restauración interrumpida con el mismo archivo de respaldo, o descártala.',
       otherKey:
-        'El almacenamiento seguro de este dispositivo todavía guarda la clave de otra wallet. Para eliminar esa clave, crea aquí una wallet nueva y restablécela. Después, restaura de nuevo.',
+        'Este dispositivo todavía guarda una clave de wallet distinta de la de este respaldo. Puede ser de otra wallet, o de la misma con otra contraseña. Al iniciar la app puedes abrir esa wallet o eliminar su clave.',
       password: 'Contraseña del respaldo',
       paymentsPaused:
         'Los pagos están en pausa mientras se guarda el respaldo de tu wallet. Vuelve a intentarlo en un momento.',
@@ -2792,6 +2814,12 @@ export const translations = {
         'O acesso à câmera está desativado. Permita-o para o Arkade nas configurações do {system} para escanear um QR code.',
       dfxContinue: 'Continue com a DFX no navegador para comprar ou vender bitcoin.',
       dfxOpen: 'Abrir DFX',
+      keyFound: 'Este dispositivo ainda tem a chave de uma carteira',
+      keyFoundHint:
+        'O app não tem dados da carteira, mas o armazenamento seguro guarda a chave dela. Abra essa carteira ou restaure um backup dela.',
+      keyLost: 'A chave da carteira não está mais disponível',
+      keyLostHint:
+        'Para restaurar com uma frase de recuperação ou um backup, remova primeiro os dados da carteira deste dispositivo. Isso também remove os vouchers salvos e os pagamentos pendentes.',
       notificationsAndroid:
         'Receba avisos da atividade da carteira e lembretes antes que suas moedas vençam. O Android pode atrasar os lembretes; abra o Arkade para renová-las.',
       notificationsBlocked:
@@ -2799,8 +2827,13 @@ export const translations = {
       notificationsWhileOpen:
         'Receba avisos da atividade da carteira enquanto o Arkade está aberto. Neste dispositivo não há lembretes antes que as moedas vençam.',
       openRequest: 'Abrir solicitação',
+      openWallet: 'Abrir esta carteira',
       openingStorage: 'Abrindo o armazenamento seguro…',
       paymentPaused: 'Abra o app para continuar este pagamento',
+      removeKey: 'Remover a chave e começar de novo',
+      removeKeyHint:
+        'Esta pode ser a única cópia da chave. Sem a frase de recuperação ou um backup, o bitcoin dessa carteira se perde.',
+      removeKeyTitle: 'Remover esta chave de carteira?',
       requestBusy: 'Conclua a tarefa atual ou volte para sua carteira.',
       requestWaiting: 'Há uma nova solicitação aguardando.',
       scanHint: 'Posicione o QR code dentro da moldura',
@@ -2843,7 +2876,7 @@ export const translations = {
       notEmpty: 'Este app já contém dados de uma carteira. Redefina a carteira antes de restaurar outra.',
       otherBackup: 'Conclua a restauração interrompida com o mesmo arquivo de backup ou descarte-a.',
       otherKey:
-        'O armazenamento seguro deste dispositivo ainda guarda a chave de outra carteira. Para remover essa chave, crie uma nova carteira aqui e redefina-a. Depois, restaure novamente.',
+        'Este dispositivo ainda guarda uma chave de carteira diferente da deste backup. Ela pode ser de outra carteira, ou da mesma com outra senha. Ao iniciar o app, você pode abrir essa carteira ou remover a chave dela.',
       password: 'Senha do backup',
       paymentsPaused:
         'Os pagamentos estão pausados enquanto o backup da sua carteira é salvo. Tente novamente em instantes.',

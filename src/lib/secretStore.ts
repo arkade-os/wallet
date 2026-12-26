@@ -16,6 +16,9 @@ const keys = [MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY] as const
 const present = new Set<SecretKey>()
 let initialized = false
 let initializing: Promise<void> | undefined
+let keyLost = false
+
+export class VaultKeyLost extends Error {}
 
 // Says nothing about the cause: an error of the vault may name the entry or its content.
 const unavailable = () => new Error(t('native.vaultUnavailable'))
@@ -23,7 +26,9 @@ const unavailable = () => new Error(t('native.vaultUnavailable'))
 async function invoke<T>(command: string, args: { key: SecretKey; value?: string }): Promise<T> {
   try {
     return await invokeHost<T>(`plugin:wallet|secret_${command}`, args)
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message.split(':', 1)[0] === 'KEY_LOST')
+      throw new VaultKeyLost(t('native.keyLost'))
     throw unavailable()
   }
 }
@@ -64,11 +69,17 @@ export function initializeSecretStore(): Promise<void> {
   if (!isNativeHost() || initialized) return Promise.resolve()
   if (initializing) return initializing
   initializing = (async () => {
+    keyLost = false
     for (const key of keys) await nativeStore.getItem(key)
     initialized = true
-  })().finally(() => {
-    initializing = undefined
-  })
+  })()
+    .catch((error) => {
+      keyLost = error instanceof VaultKeyLost
+      throw error
+    })
+    .finally(() => {
+      initializing = undefined
+    })
   return initializing
 }
 
@@ -97,6 +108,8 @@ export async function saveSecret(key: SecretKey, value: string, isSame: () => Pr
 }
 
 export async function clearSecrets(keep: SecretKey[] = []): Promise<void> {
-  const store = getSecretStore()
+  // Only permanent key loss allows a confirmed erase before the vault has opened.
+  const store = isNativeHost() && keyLost ? nativeStore : getSecretStore()
   for (const key of keys) if (!keep.includes(key)) await store.removeItem(key)
+  keyLost = false
 }
