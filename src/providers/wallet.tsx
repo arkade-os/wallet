@@ -466,6 +466,15 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     removeServiceWorkerMessageHandler()
   }
 
+  useEffect(() => {
+    return () => {
+      if (!isNativeHost() || !initAbortRef.current) return
+      abortInitSession()
+      stopWatchingWallet()
+      void ForegroundWallet.close().catch(consoleError)
+    }
+  }, [])
+
   // Currency identity (flags, fiat rates, fiat-style formatting) must be pinned to
   // asset IDs present in a curated list — never inferred from self-reported tickers,
   // which anyone can mint.

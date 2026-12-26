@@ -130,8 +130,8 @@ beforeEach(() => {
   vi.spyOn(ForegroundWallet as unknown as { start: () => void }, 'start').mockImplementation(mocks.open)
 })
 afterEach(() => {
-  vi.useRealTimers()
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -236,6 +236,28 @@ describe('messages of the native wallet', () => {
   const contractEvent = (type: string) => ({ type: 'CONTRACT_EVENT', payload: { event: { type } } })
   const coins = (type: string, payload: object) => ({ type, payload })
 
+  it('stops polling, drops a pending reload and ignores later payments after unmount', async () => {
+    vi.useFakeTimers()
+    const reader = vi.spyOn(runtime, 'reader')
+    const view = mount()
+    await act(() => context.initWallet({ mnemonic }))
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    reader.mockClear()
+    runtime.getStatus.mockClear()
+
+    const send = (values: (typeof coin)[]) =>
+      runtime.messages.dispatchEvent(new MessageEvent('message', { data: coins('UTXO_UPDATE', { coins: values }) }))
+    send([])
+    view.unmount()
+    send([coin])
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+
+    expect(runtime.getStatus).not.toHaveBeenCalled()
+    expect(reader).not.toHaveBeenCalled()
+    expect(mocks.onPayment).not.toHaveBeenCalled()
+    expect(runtime.clear).toHaveBeenCalledOnce()
+  })
+
   it.each([
     ['a payment', 1, 1, contractEvent('vtxo_received'), coins('VTXO_UPDATE', { newVtxos: [coin], spentVtxos: [] })],
     ['a deposit', 1, 1, coins('UTXO_UPDATE', { coins: [coin] }), contractEvent('vtxo_received')],
@@ -244,7 +266,7 @@ describe('messages of the native wallet', () => {
     ['a new connection', 0, 0, contractEvent('connection_reset')],
   ])('for %s: %i reload, %i LNURL sync', async (_, reloads, syncs, ...messages) => {
     vi.useFakeTimers()
-    const reader = vi.spyOn(ForegroundWallet.prototype, 'reader')
+    const reader = vi.spyOn(runtime, 'reader')
     mount()
     await act(() => context.initWallet({ mnemonic }))
     await act(() => vi.advanceTimersByTimeAsync(5_000))
