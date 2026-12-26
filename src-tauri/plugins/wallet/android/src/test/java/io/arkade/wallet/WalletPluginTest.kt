@@ -1,8 +1,9 @@
 package io.arkade.wallet
 
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.ClipData
 import android.content.res.Configuration
 import android.os.Looper
 import android.webkit.WebView
@@ -42,12 +43,27 @@ class WalletPluginTest {
         val args = """{"text":"example","sensitive":true}"""
         call(plugin::clipboardWrite, args)
         assertTrue(clipboard.hasPrimaryClip())
+        assertTrue(clipboard.primaryClipDescription!!.extras!!.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
         shadowOf(Looper.getMainLooper()).idleFor(61, TimeUnit.SECONDS)
         assertFalse(clipboard.hasPrimaryClip())
         call(plugin::clipboardWrite, args)
         clipboard.setPrimaryClip(ClipData.newPlainText("new", "replacement"))
         shadowOf(Looper.getMainLooper()).idleFor(61, TimeUnit.SECONDS)
         assertEquals("replacement", clipboard.primaryClip!!.getItemAt(0).text)
+    }
+
+    @Test
+    fun ordinaryWalletCopiesHidePreviewsAndOutliveThePreviousSecret() {
+        val activity = Robolectric.buildActivity(AppCompatActivity::class.java).create().get()
+        val plugin = WalletPlugin(activity)
+        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        for (args in listOf("""{"text":"example","sensitive":false}""", """{"text":"example"}""")) {
+            call(plugin::clipboardWrite, """{"text":"example","sensitive":true}""")
+            assertEquals("null", call(plugin::clipboardWrite, args))
+            assertTrue(clipboard.primaryClipDescription!!.extras!!.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+            shadowOf(Looper.getMainLooper()).idleFor(61, TimeUnit.SECONDS)
+            assertEquals("example", clipboard.primaryClip!!.getItemAt(0).text)
+        }
     }
 
     @Test

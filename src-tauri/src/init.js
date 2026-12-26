@@ -14,7 +14,14 @@
   // iOS reports no new windows to the host. As a navigation, the address reaches the system browser.
   if (platform === 'ios') {
     window.open = (url) => {
-      if (url) window.location.assign(url)
+      let href
+      try {
+        href = String(url)
+        if (!['http:', 'https:'].includes(new URL(href).protocol)) return null
+      } catch {
+        return null
+      }
+      window.location.assign(href)
       return null
     }
   }

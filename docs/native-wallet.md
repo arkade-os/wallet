@@ -78,8 +78,10 @@ Notes and vouchers open their review pages once the wallet is unlocked. Requests
 behind an active request or sheet and require **Open request**. The app keeps the latest
 eight waiting links in memory and shows a warning if an older link was dropped. Handoffs
 are held in memory and are not durable across process/document loss. The app takes each
-link once, so a page reload does not open it again. External pages open outside the
-privileged WebView; a link never authorizes payment.
+link once, so a page reload does not open it again. On iOS, `window.open` forwards
+only absolute HTTP and HTTPS links to the host. The host opens HTTPS pages and
+local HTTP pages (localhost, 127.0.0.1 or ::1) in the system browser. A link never
+authorizes payment.
 
 From `arkade` and `web+arkade` links the app accepts only `send` and `connect`.
 
@@ -279,9 +281,11 @@ The owners of the project must decide these points:
 ## Mobile privacy and recovery
 
 System sheets hide typed secrets without stopping payments. Leaving the app suspends
-the wallet. On iOS copied wallet secrets expire after a minute. Android asks to clear
-the marked clip after a minute, or when the app regains focus if the system prevented
-clipboard access. This cannot clear copies saved by a keyboard or another app.
+the wallet. iOS keeps wallet copies on the device. Android asks the system to hide
+previews for every wallet copy. Only sensitive copies get a one-minute expiry timer.
+On Android the wallet checks that the original copy is still there before clearing it
+and retries on focus if the system blocked clipboard access. This cannot clear copies
+saved by a keyboard or another app.
 
 Android reads an exported backup back before reporting success. If saving fails,
 choose a new file and keep the last known good backup. Closing the app mid-export can
