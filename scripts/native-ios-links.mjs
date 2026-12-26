@@ -14,18 +14,19 @@ export const links = [
 export async function checkLinks(app, bundleId, simctl, wait = sleep) {
   const pid = () => {
     const processes = simctl('spawn', 'launchctl', 'list').split('\n')
-    return Number.parseInt(processes.find((line) => line.includes(`UIKitApplication:${bundleId}[`))) || 0
+    const current = Number.parseInt(processes.find((line) => line.includes(`UIKitApplication:${bundleId}[`)), 10)
+    return current > 0 ? current : 0
   }
-  const until = async (condition, failure) => {
+  const until = async (probe, failure) => {
     for (let attempt = 0; attempt < 60; attempt++) {
-      if (condition()) return
+      const result = probe()
+      if (result) return result
       await wait(1000)
     }
     throw new Error(failure)
   }
   const keepsRunning = async (step) => {
-    await until(() => pid() > 0, `${step}: the app is not running`)
-    const started = pid()
+    const started = await until(pid, `${step}: the app is not running`)
     await wait(10_000)
     if (pid() !== started) throw new Error(`${step}: the app stopped`)
     return started
@@ -50,6 +51,8 @@ export async function checkLinks(app, bundleId, simctl, wait = sleep) {
 }
 
 const simulator = (device) => (command, ...args) => {
+  if (command === 'openurl') console.log(`Opening ${args[0].split(':')[0]} link`)
+  else if (command !== 'spawn') console.log(`Running simctl ${command}`)
   const { status, stdout, stderr } = spawnSync('xcrun', ['simctl', command, device, ...args], { encoding: 'utf8' })
   // openurl can time out although the link opens the app, so the process list decides.
   if (status !== 0 && command !== 'openurl') throw new Error(`simctl ${command} failed: ${stderr}`)

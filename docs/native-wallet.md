@@ -168,8 +168,11 @@ Native CI builds the packages of every platform. It also runs:
 - the Android wallet and smart card plugin tests and the Swift NFC session tests
 - four unsigned Android release builds with code shrinking. CI verifies the native
   architecture, stripped symbols and both plugin classes in each APK.
-- on an iOS simulator, the Keychain tests in a signed test host, the start of the app and
-  payment links that open it
+- on an iOS simulator, Keychain and policy tests in a signed test host, app startup,
+  a payment link with the app running and a cold launch for each registered scheme
+
+The iOS job builds its tests before booting the simulator. The link checks keep the
+first process ID seen after each launch and fail if the app stops or restarts.
 
 ### Not verified on real devices
 

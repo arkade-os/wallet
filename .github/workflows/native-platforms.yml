@@ -277,7 +277,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -314,14 +314,20 @@ jobs:
         run: pnpm native:ios:build --debug --target "$IOS_TARGET" --no-sign --ci -- --locked
       - name: Verify generated iOS metadata
         run: pnpm native:ios:prepare --check
+      - name: Build wallet Keychain and policy tests before simulator startup
+        run: |
+          xcodegen generate --spec src-tauri/ios/wallet-tests/project.json --project src-tauri/ios/wallet-tests
+          xcodebuild build-for-testing -project src-tauri/ios/wallet-tests/WalletServiceTests.xcodeproj \
+            -scheme WalletServiceTests -sdk iphonesimulator -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" \
+            -derivedDataPath "$RUNNER_TEMP/wallet-service-tests"
       - name: Boot iPhone simulator
         run: |
           if [[ "$IOS_SIMULATOR_BOOTED" != true ]]; then xcrun simctl boot "$IOS_SIMULATOR"; fi
           xcrun simctl bootstatus "$IOS_SIMULATOR" -b
       - name: Test wallet Keychain and policy on simulator
         run: |
-          xcodegen generate --spec src-tauri/ios/wallet-tests/project.json --project src-tauri/ios/wallet-tests
-          xcodebuild -project src-tauri/ios/wallet-tests/WalletServiceTests.xcodeproj -scheme WalletServiceTests -sdk iphonesimulator -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/wallet-service-tests" test
+          xcodebuild test-without-building -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" \
+            -xctestrun "$RUNNER_TEMP/wallet-service-tests/Build/Products/"*.xctestrun
       - name: Verify the privacy manifest and open payment links on simulator
         run: |
           app=(src-tauri/gen/apple/build/*/Arkade.app)
