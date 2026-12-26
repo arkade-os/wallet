@@ -7,7 +7,7 @@ const isStandalone = () => navigator.standalone || window.matchMedia('(display-m
 
 export const pwaCanInstall = () => !isServer() && !isNativeHost() && 'serviceWorker' in navigator && !isStandalone()
 
-export const pwaIsInstalled = () => !isServer() && isStandalone()
+export const pwaIsInstalled = () => !isServer() && (isNativeHost() || isStandalone())
 
 export function usePwaInstalled(): boolean {
   const [installed, setInstalled] = useState(() => pwaIsInstalled())

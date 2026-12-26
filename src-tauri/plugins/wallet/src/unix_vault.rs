@@ -1,14 +1,15 @@
-use super::{allowed_key, SECRET_LIMIT};
+use super::{allowed_key, SECRET_LIMIT, UNAVAILABLE};
 use keyring::{Entry, Error};
 use std::sync::Mutex;
 use zeroize::{Zeroize, Zeroizing};
 
-const UNAVAILABLE: &str = "Secure storage unavailable";
 static ACCESS: Mutex<()> = Mutex::new(());
 
-fn unavailable(error: Error) -> String {
-    if let Error::BadEncoding(mut value) = error {
-        value.zeroize();
+fn failed(error: Error) -> String {
+    match error {
+        Error::NoStorageAccess(_) => return "VAULT_LOCKED".into(),
+        Error::BadEncoding(mut value) => value.zeroize(),
+        _ => {}
     }
     UNAVAILABLE.into()
 }
@@ -21,7 +22,7 @@ fn service_name(namespace: &str, key: &str) -> Result<String, String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
     {
-        return Err("Invalid wallet secret namespace".into());
+        return Err("UNAVAILABLE: invalid wallet secret namespace".into());
     }
     Ok(format!("ArkadeWallet:{namespace}"))
 }
@@ -34,14 +35,14 @@ fn entry(namespace: &str, key: &str) -> Result<Entry, String> {
     let credential = keyring::secret_service::SsCredential::new_with_target(None, &service, key);
     credential
         .map(|credential| Entry::new_with_credential(Box::new(credential)))
-        .map_err(unavailable)
+        .map_err(failed)
 }
 
 fn validate_secret(value: &[u8]) -> Result<&str, String> {
     if value.is_empty() || value.len() > SECRET_LIMIT {
-        return Err("Invalid wallet secret size".into());
+        return Err("UNAVAILABLE: invalid wallet secret size".into());
     }
-    std::str::from_utf8(value).map_err(|_| "Invalid wallet secret encoding".into())
+    std::str::from_utf8(value).map_err(|_| "UNAVAILABLE: invalid wallet secret encoding".into())
 }
 
 fn read_result(result: keyring::Result<Vec<u8>>) -> Result<Option<String>, String> {
@@ -53,14 +54,14 @@ fn read_result(result: keyring::Result<Vec<u8>>) -> Result<Option<String>, Strin
                 .map_err(|_| UNAVAILABLE.to_owned())
         }
         Err(Error::NoEntry) => Ok(None),
-        Err(error) => Err(unavailable(error)),
+        Err(error) => Err(failed(error)),
     }
 }
 
 fn delete_result(result: keyring::Result<()>) -> Result<(), String> {
     match result {
         Ok(()) | Err(Error::NoEntry) => Ok(()),
-        Err(error) => Err(unavailable(error)),
+        Err(error) => Err(failed(error)),
     }
 }
 
@@ -72,9 +73,7 @@ pub fn secret_get(namespace: &str, key: &str) -> Result<Option<String>, String> 
 pub fn secret_set(namespace: &str, key: &str, value: &[u8]) -> Result<(), String> {
     validate_secret(value)?;
     let _access = ACCESS.lock().map_err(|_| UNAVAILABLE.to_owned())?;
-    entry(namespace, key)?
-        .set_secret(value)
-        .map_err(unavailable)
+    entry(namespace, key)?.set_secret(value).map_err(failed)
 }
 
 pub fn secret_remove(namespace: &str, key: &str) -> Result<(), String> {
@@ -138,7 +137,7 @@ mod tests {
         for key in ["", "password", "ENCRYPTED_MNEMONIC", "encrypted_mnemonic\0"] {
             assert_eq!(
                 service_name("io.arkade.wallet.test", key),
-                Err("Unsupported wallet secret".into())
+                Err("UNAVAILABLE: unsupported wallet secret".into())
             );
         }
     }
@@ -176,13 +175,14 @@ mod tests {
 
     #[test]
     fn vault_errors_do_not_expose_backend_details_or_become_missing_values() {
-        for error in [
-            Error::PlatformFailure(Box::new(std::io::Error::other("private backend detail"))),
-            Error::NoStorageAccess(Box::new(std::io::Error::other("locked collection detail"))),
-            Error::BadEncoding(b"private corrupt value".to_vec()),
-            Error::Ambiguous(vec![]),
+        let private = || Box::new(std::io::Error::other("private backend detail"));
+        for (error, code) in [
+            (Error::PlatformFailure(private()), UNAVAILABLE),
+            (Error::NoStorageAccess(private()), "VAULT_LOCKED"),
+            (Error::BadEncoding(b"private".to_vec()), UNAVAILABLE),
+            (Error::Ambiguous(vec![]), UNAVAILABLE),
         ] {
-            assert_eq!(read_result(Err(error)), Err(UNAVAILABLE.into()));
+            assert_eq!(read_result(Err(error)), Err(code.into()));
         }
     }
 
@@ -194,7 +194,7 @@ mod tests {
             delete_result(Err(Error::NoStorageAccess(Box::new(
                 std::io::Error::other("locked collection detail")
             )))),
-            Err(UNAVAILABLE.into())
+            Err("VAULT_LOCKED".into())
         );
     }
 }

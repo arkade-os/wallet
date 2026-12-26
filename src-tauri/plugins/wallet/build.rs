@@ -6,7 +6,6 @@ fn main() {
         "clipboard_read",
         "clipboard_write",
         "share_text",
-        "initial_intent",
         "pending_intents",
         "set_back_handler",
         "background_status",

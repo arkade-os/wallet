@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
@@ -22,7 +22,6 @@ test('native platform selection requires the matching desktop or Xcode host', ()
 
 test('Windows command arguments stay intact and each other platform receives its override', () => {
   assert.deepEqual(tauriArguments('windows', 'build', ['--debug']), ['build', '--debug'])
-  assert.deepEqual(tauriArguments('linux', 'dev'), ['dev', '--config', 'src-tauri/tauri.linux.conf.json'])
   assert.deepEqual(tauriArguments('macos', 'build'), ['build', '--config', 'src-tauri/tauri.macos.conf.json'])
   assert.deepEqual(tauriArguments('ios', 'init', ['--ci']), ['ios', 'init', '--config', 'src-tauri/tauri.ios.conf.json', '--ci'])
   assert.equal(tauriArguments('ios', 'prepare'), null)
@@ -30,13 +29,23 @@ test('Windows command arguments stay intact and each other platform receives its
   assert.throws(() => tauriArguments('ios', 'publish'))
 })
 
+test('development runs embed a finished frontend build instead of a page from another origin', () => {
+  assert.deepEqual(tauriArguments('windows', 'dev', ['--release']), ['dev', '--no-dev-server', '--release'])
+  assert.deepEqual(tauriArguments('linux', 'dev'), ['dev', '--no-dev-server', '--config', 'src-tauri/tauri.linux.conf.json'])
+  assert.deepEqual(tauriArguments('ios', 'dev'), ['ios', 'dev', '--no-dev-server', '--config', 'src-tauri/tauri.ios.conf.json'])
+  assert.match(json('../package.json').scripts['native:android'], /tauri android dev --no-dev-server /)
+  const { build } = json('../src-tauri/tauri.conf.json')
+  assert.equal(build.devUrl, undefined)
+  assert.equal(build.beforeDevCommand.wait, true)
+})
+
 test('platform overrides retain software-wallet services without external helpers', () => {
   const base = json('../src-tauri/tauri.conf.json')
   const ios = json('../src-tauri/tauri.ios.conf.json')
   const linux = json('../src-tauri/tauri.linux.conf.json')
   const mac = json('../src-tauri/tauri.macos.conf.json')
-  assert.deepEqual(ios.bundle.externalBin, [])
-  assert.deepEqual(ios.bundle.resources, [])
+  assert.equal(ios.bundle.externalBin, undefined)
+  assert.equal(ios.bundle.resources, undefined)
   assert.equal(ios.bundle.iOS.minimumSystemVersion, '14.0')
   assert.equal(ios.bundle.iOS.infoPlist, 'ios/Info.plist')
   assert.equal(linux.bundle.resources, undefined)
@@ -65,18 +74,24 @@ test('override fields exist in the installed Tauri configuration schema', () => 
   for (const field of ['depends', 'recommends']) assert.ok(schema.definitions.DebConfig.properties[field])
 })
 
-test('macOS bundle selects a valid ICNS produced from the wallet icon', () => {
+test('the wallet icon becomes a valid ICNS and fills the Android and iOS projects', () => {
   const base = json('../src-tauri/tauri.conf.json')
   const mac = json('../src-tauri/tauri.macos.conf.json')
   const icons = mac.bundle.icon ?? base.bundle.icon
   const icns = icons.find((path) => path.endsWith('.icns'))
   assert.ok(icns, 'macOS bundling requires an ICNS icon')
-  const output = mkdtempSync(join(tmpdir(), 'arkade-icons-'))
+  assert.match(json('../package.json').scripts['native:android:init'],
+    /^tauri android init && tauri icon public\/arkade-icon-512\.png --output src-tauri\/icons && /)
+  const host = mkdtempSync(join(tmpdir(), 'arkade-icons-'))
+  const output = join(host, 'icons')
+  const android = join(host, 'gen/android/app/src/main/res')
+  const ios = join(host, 'gen/apple/Assets.xcassets/AppIcon.appiconset')
   try {
+    for (const project of [android, ios]) mkdirSync(project, { recursive: true })
     const cli = fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js', import.meta.url))
     const source = fileURLToPath(new URL('../public/arkade-icon-512.png', import.meta.url))
     const result = spawnSync(process.execPath, [cli, 'icon', source, '--output', output], {
-      cwd: output, encoding: 'utf8',
+      cwd: host, encoding: 'utf8',
     })
     assert.equal(result.error, undefined)
     assert.equal(result.status, 0, result.stdout + result.stderr)
@@ -84,8 +99,10 @@ test('macOS bundle selects a valid ICNS produced from the wallet icon', () => {
     assert.equal(data.subarray(0, 4).toString(), 'icns')
     assert.equal(data.readUInt32BE(4), data.length)
     assert.ok(data.length > 8)
+    assert.ok(existsSync(join(android, 'mipmap-xxxhdpi/ic_launcher.png')))
+    assert.ok(existsSync(join(ios, 'AppIcon-512@2x.png')))
   } finally {
-    rmSync(output, { recursive: true, force: true })
+    rmSync(host, { recursive: true, force: true })
   }
 })
 

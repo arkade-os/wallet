@@ -23,9 +23,11 @@ export function tauriArguments(platform, action, args = []) {
     throw new Error('Use dev/build for desktop, or init/prepare/dev/build for iOS')
   }
   if (platform === 'ios' && action === 'prepare') return null
+  // The host trusts only the bundled origin, so the page must not come from the web server of the CLI.
+  const command = action === 'dev' ? ['dev', '--no-dev-server'] : [action]
   return platform === 'windows'
-    ? [action, ...args]
-    : [...(platform === 'ios' ? ['ios'] : []), action, '--config', `src-tauri/tauri.${platform}.conf.json`, ...args]
+    ? [...command, ...args]
+    : [...(platform === 'ios' ? ['ios'] : []), ...command, '--config', `src-tauri/tauri.${platform}.conf.json`, ...args]
 }
 
 function run(command, args) {
@@ -37,6 +39,7 @@ export function main([requested = 'auto', action = 'dev', ...args] = process.arg
   if (args[0] === '--') args.shift()
   const platform = resolvePlatform(requested, process.platform)
   const tauri = tauriArguments(platform, action, args)
+  const icons = [cli, 'icon', 'public/arkade-icon-512.png', '--output', 'src-tauri/icons']
   const help = args.includes('--help') || args.includes('-h')
   if (tauri === null && help) {
     console.log('Prepare existing iOS metadata: pnpm native:ios:prepare [--check]')
@@ -44,14 +47,14 @@ export function main([requested = 'auto', action = 'dev', ...args] = process.arg
   }
   if (platform === 'ios' && !help) {
     const project = resolve(root, 'src-tauri/gen/apple')
-    if (action === 'init' && !existsSync(project)) run(process.execPath, [cli, ...tauri])
-    else if (!existsSync(project)) throw new Error('Run pnpm native:ios:init first on a Mac with Xcode')
+    if (action === 'init' && !existsSync(project)) {
+      run(process.execPath, [cli, ...tauri])
+      run(process.execPath, icons)
+    } else if (!existsSync(project)) throw new Error('Run pnpm native:ios:init first on a Mac with Xcode')
     run('python3', [prepare, project, ...(action === 'prepare' ? args : [])])
     if (action === 'init' || action === 'prepare') return
   }
-  if (platform === 'macos' && !help) {
-    run(process.execPath, [cli, 'icon', 'public/arkade-icon-512.png', '--output', 'src-tauri/icons'])
-  }
+  if (platform === 'macos' && !help) run(process.execPath, icons)
   run(process.execPath, [cli, ...tauri])
 }
 

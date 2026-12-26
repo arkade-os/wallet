@@ -379,18 +379,6 @@
           "markdownDescription": "Denies the import_backup command without any pre-configured scope."
         },
         {
-          "description": "Enables the initial_intent command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-initial-intent",
-          "markdownDescription": "Enables the initial_intent command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the initial_intent command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-initial-intent",
-          "markdownDescription": "Denies the initial_intent command without any pre-configured scope."
-        },
-        {
           "description": "Enables the pending_intents command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pending-intents",

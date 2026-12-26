@@ -6,7 +6,7 @@ type HostWindow = Window & {
   __ARKADE_NATIVE__?: { platform: string }
   __TAURI__?: {
     event?: {
-      listen(event: string, callback: (event: { payload: unknown }) => void): Promise<() => void>
+      listen(event: string, callback: () => void): Promise<() => void>
     }
     core?: {
       addPluginListener(plugin: string, event: string, callback: (value: any) => void): Promise<Listener>
@@ -27,11 +27,12 @@ export const invokeWalletHost = <T>(command: string, args?: Record<string, unkno
 export async function listenWalletHost(event: string, callback: (value: any) => void): Promise<() => void> {
   const host = (window as HostWindow).__TAURI__
   if (!isNativeHost()) return () => {}
-  if (!isNativeMobile()) {
-    if (event !== 'intent') return () => {}
+  // Rust receives the payment links everywhere but on Android.
+  if (event === 'intent' && !isNativeAndroid()) {
     if (!host?.event?.listen) throw new Error('Native wallet events are unavailable')
-    return host.event.listen('wallet:intent', (value) => callback(value.payload))
+    return host.event.listen('wallet:intent', () => callback(undefined))
   }
+  if (!isNativeMobile()) return () => {}
   const core = host?.core
   if (!core?.addPluginListener) return () => {}
   const listener = await core.addPluginListener('wallet', event, callback)

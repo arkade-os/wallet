@@ -124,10 +124,10 @@ class NativeArtifactsTests(unittest.TestCase):
         self.file("src-tauri/target/release/bundle/nsis/Arkade.exe")
         self.file("src-tauri/target/release/bundle/msi/Arkade.msi")
         self.file("debug.keystore", b"never collect")
-        with patch.dict(collector.os.environ, {"GITHUB_RUN_ID": "42", "GITHUB_REF": "refs/heads/fixture", "UNRELATED_SECRET": "never collect"}, clear=True):
+        with patch.dict(collector.os.environ, {"GITHUB_RUN_ID": "42", "GITHUB_REF": "refs/pull/7/merge", "ARKADE_SOURCE_SHA": "branch-commit", "UNRELATED_SECRET": "never collect"}, clear=True):
             collector.collect("windows", self.root, self.output)
         metadata = json.loads((self.output / "SOURCE.json").read_text())
-        self.assertEqual(metadata, {"kind": "windows", "commit": "fixture-commit", "run_id": "42", "ref": "refs/heads/fixture"})
+        self.assertEqual(metadata, {"kind": "windows", "commit": "fixture-commit", "head": "branch-commit", "run_id": "42", "ref": "refs/pull/7/merge"})
         listed = {}
         for line in (self.output / "SHA256SUMS").read_text().splitlines():
             digest, name = line.split("  ", 1)
