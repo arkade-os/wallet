@@ -10,8 +10,11 @@ import {
   savePayment,
   sendPayment,
 } from '../../../lib/connect/payments'
-import { openConnectStore } from '../../../lib/connect/store'
+import { openConnectStore, type ConnectStore } from '../../../lib/connect/store'
 import type { AppPayment } from '../../../lib/connect/types'
+import { disk, openFakeDatabase } from './fakeDatabase'
+
+vi.mock('@arkade-os/sdk', async (load) => ({ ...(await load<object>()), openDatabase: () => openFakeDatabase() }))
 
 const SECRET = new Uint8Array(32).fill(7)
 const NOW = 1_800_000_000_500
@@ -60,10 +63,11 @@ const paid = coin(TX, 1000, { script: SCRIPT })
 const change = coin(TX, 400, { vout: 1 })
 
 const named = (name: string) => Object.assign(new Error('refused'), { name })
-const onDisk = () => openConnectStore(SECRET).read().payments
+const saved = () => openConnectStore(SECRET).read().payments
 
 beforeEach(() => {
   localStorage.clear()
+  disk.clear()
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
 })
 
@@ -120,7 +124,7 @@ describe('sendPayment', () => {
   it('writes the payment down, then sends exactly what the user has seen', async () => {
     const journal: AppPayment[][] = []
     const send = vi.fn(async () => {
-      journal.push(onDisk())
+      journal.push(saved())
       return TX
     })
 
@@ -134,7 +138,7 @@ describe('sendPayment', () => {
       maxChangeFee: 400,
     })
     expect(sent).toEqual(payment({ state: 'sent', fee: 400, txid: TX }))
-    expect(onDisk()).toEqual([sent])
+    expect(saved()).toEqual([sent])
   })
 
   it('finds out that the money has left although the service worker did not answer in time', async () => {
@@ -146,7 +150,7 @@ describe('sendPayment', () => {
     const found = savePayment(store, await checkPayment(indexer(...spentBy(TX), paid, change), lost, NOW))
 
     expect(found).toEqual(payment({ state: 'sent', txid: TX }))
-    expect(onDisk()).toEqual([found])
+    expect(saved()).toEqual([found])
     expect(send).toHaveBeenCalledTimes(1)
   })
 
@@ -158,7 +162,7 @@ describe('sendPayment', () => {
     const found = savePayment(store, await checkPayment(indexer(...plan.coins), lost, TOO_LATE))
 
     expect(found.state).toBe('not-sent')
-    expect(onDisk()).toEqual([found])
+    expect(saved()).toEqual([found])
     expect(send).toHaveBeenCalledTimes(1)
   })
 
@@ -170,6 +174,81 @@ describe('sendPayment', () => {
     const send = vi.fn()
 
     expect((await sendPayment(store, { send }, order, plan)).state).toBe('not-sent')
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing if the payment does not reach the disk', async () => {
+    vi.spyOn(disk, 'set').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    const send = vi.fn()
+
+    const failed = await sendPayment(openConnectStore(SECRET), { send }, order, plan)
+
+    expect(failed).toEqual(payment({ state: 'not-sent' }))
+    expect(saved()).toEqual([failed])
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['locked', (store: ConnectStore) => store.close()],
+    ['reset in another tab', () => localStorage.clear()],
+  ])('sends nothing if the wallet is %s while the payment goes to the disk', async (_what, stop) => {
+    const store = openConnectStore(SECRET)
+    const send = vi.fn()
+    vi.spyOn(disk, 'set').mockImplementation(() => {
+      stop(store)
+      return disk
+    })
+
+    expect((await sendPayment(store, { send }, order, plan)).state).toBe('not-sent')
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('knows an unfinished payment after a crash that localStorage has not survived', async () => {
+    const earlier = payment({ id: 'order-0', state: 'sent', txid: OTHER_TX })
+    const store = openConnectStore(SECRET)
+    store.update((state) => ({ ...state, payments: [earlier] }))
+    const send = async () => {
+      localStorage.clear()
+      throw new Error('interrupted')
+    }
+    await sendPayment(store, { send }, order, plan)
+
+    const next = openConnectStore(SECRET)
+    expect(await openPayments(next)).toEqual([payment()])
+    expect(saved()).toEqual([earlier, payment()])
+  })
+
+  it('restores a completed payment even if localStorage only saved the start', async () => {
+    const store = openConnectStore(SECRET)
+    const send = vi.fn().mockResolvedValue(TX)
+    const sent = await sendPayment(store, { send }, order, plan)
+    store.update((state) => ({ ...state, payments: [payment({ state: 'sending' })] }))
+    const next = openConnectStore(SECRET)
+
+    expect(await openPayments(next)).toEqual([])
+    expect(await sendPayment(next, { send }, order, plan)).toEqual(sent)
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('cancels before submission when an app loses its grant during the flush', async () => {
+    const store = openConnectStore(SECRET)
+    const controller = new AbortController()
+    const send = vi.fn().mockResolvedValue(TX)
+    const pending = sendPayment(store, { send }, order, plan, controller.signal)
+    controller.abort()
+
+    expect((await pending).state).toBe('not-sent')
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('does not send after the deadline if the disk was slow', async () => {
+    const send = vi.fn().mockResolvedValue(TX)
+    const pending = sendPayment(openConnectStore(SECRET), { send }, order, plan)
+    vi.mocked(Date.now).mockReturnValue(VALID_UNTIL * 1000)
+
+    expect((await pending).state).toBe('not-sent')
     expect(send).not.toHaveBeenCalled()
   })
 
@@ -185,7 +264,7 @@ describe('sendPayment', () => {
     expect(sent).toEqual(payment({ state: 'sent', txid: TX }))
 
     vi.mocked(Storage.prototype.setItem).mockRestore()
-    expect(openPayments(openConnectStore(SECRET))).toEqual([payment()])
+    expect(await openPayments(openConnectStore(SECRET))).toEqual([payment()])
   })
 
   it('sends one id of an app only once', async () => {
@@ -212,7 +291,7 @@ describe('sendPayment', () => {
     const send = vi.fn().mockRejectedValue(named(name))
 
     expect((await sendPayment(openConnectStore(SECRET), { send }, order, plan)).state).toBe(state)
-    expect(onDisk()).toEqual([payment({ state: state as AppPayment['state'] })])
+    expect(saved()).toEqual([payment({ state: state as AppPayment['state'] })])
   })
 })
 
@@ -272,7 +351,7 @@ describe('savePayment', () => {
 
     expect(savePayment(store, { ...second, state: 'sent', txid: TX }).state).toBe('sent')
     expect(savePayment(store, payment({ state: 'sent', txid: TX }))).toEqual(payment({ state: 'not-sent' }))
-    expect(onDisk().map(({ state }) => state)).toEqual(['not-sent', 'sent'])
+    expect(saved().map(({ state }) => state)).toEqual(['not-sent', 'sent'])
   })
 
   it('leaves the transaction to a payment that is being sent right now', () => {
@@ -299,15 +378,15 @@ describe('savePayment', () => {
   })
 })
 
-it('openPayments returns the payments whose end nobody knows', () => {
+it('openPayments returns the payments whose end nobody knows', async () => {
   const store = openConnectStore(SECRET)
   const [sending, unknown, sent] = (['sending', 'unknown', 'sent'] as const).map((state) =>
     payment({ id: state, state }),
   )
   store.update((state) => ({ ...state, payments: [sending, unknown, sent] }))
 
-  expect(openPayments(store)).toEqual([{ ...sending, state: 'unknown' }, unknown])
-  expect(onDisk()).toEqual([{ ...sending, state: 'unknown' }, unknown, sent])
+  expect(await openPayments(store)).toEqual([{ ...sending, state: 'unknown' }, unknown])
+  expect(saved()).toEqual([{ ...sending, state: 'unknown' }, unknown, sent])
 })
 
 describe('earlierPayment', () => {
