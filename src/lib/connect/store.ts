@@ -48,6 +48,9 @@ const isPayments = (value: unknown): value is AppPayment[] =>
       Number.isSafeInteger(it.createdAt) &&
       Number.isSafeInteger(it.validUntil) &&
       ['sending', 'sent', 'not-sent', 'unknown'].includes(it.state) &&
+      (it.refusal === undefined ||
+        (it.state === 'not-sent' &&
+          ['USER_REJECTED', 'INSUFFICIENT_BALANCE', 'PAYMENT_FAILED'].includes(it.refusal))) &&
       Array.isArray(it.coins) &&
       it.coins.every(
         (coin: AppPayment['coins'][number]) => typeof coin?.txid === 'string' && Number.isSafeInteger(coin.vout),

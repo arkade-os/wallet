@@ -41,6 +41,7 @@ export interface AppPayment {
   /** The app's words. */
   label?: string
   state: PaymentState
+  refusal?: 'USER_REJECTED' | 'INSUFFICIENT_BALANCE' | 'PAYMENT_FAILED'
   /** The coins it spends. Their fate tells what became of a payment whose answer got lost. */
   coins: Outpoint[]
   /** Unix seconds. The SDK submits nothing from then on. */
