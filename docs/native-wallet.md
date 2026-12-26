@@ -81,8 +81,10 @@ privileged WebView; a link never authorizes payment.
 
 From `arkade` and `web+arkade` links the app accepts only `send` and `connect`.
 
-Android WorkManager schedules opt-in expiry reminders from public deadlines only;
-it never signs, renews or claims swaps. Doze/OS scheduling may delay reminders.
+Android WorkManager schedules opt-in expiry reminders from public deadlines only.
+When the wallet refreshes, it excludes coins covered by a live Executor renewal
+watch until half the renewal window remains. WorkManager never signs, renews or
+claims swaps. Doze and OS scheduling may delay reminders.
 iOS/desktop notifications require an open app; background expiry reminders are not
 implemented there. Windows notification delivery requires an installed app, and
 Linux needs a desktop notification service.
