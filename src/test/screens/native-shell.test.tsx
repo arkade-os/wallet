@@ -363,6 +363,7 @@ it('preserves durable reminders through config boot and locked wallet states', a
   view.rerender(shell(true, true))
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith('plugin:wallet|configure_background', {
+      messages: expect.objectContaining({ title: 'Wallet reminder' }),
       enabled: true,
       nextExpiryMs: 1800000000000,
     }),
@@ -395,7 +396,7 @@ it('rearms opted-in reminders after system permission is restored with unchanged
   act(() => listeners.get('lifecycle')?.({ state: 'resumed' }))
   await waitFor(() => expect(scheduled).toBe(true))
   expect(configurations()).toHaveLength(2)
-  expect(configurations()[1][1]).toEqual({ enabled: true, nextExpiryMs: 1800000000000 })
+  expect(configurations()[1][1]).toEqual(configurations()[0][1])
 })
 
 it.each([

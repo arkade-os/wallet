@@ -54,6 +54,7 @@ class BackArgs {
 class BackgroundArgs {
     var enabled: Boolean = false
     var nextExpiryMs: Long? = null
+    var messages: Map<String, String> = emptyMap()
 }
 
 @InvokeArg
@@ -86,6 +87,8 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     }
 
     override fun load(webView: WebView) {
+        // The notification plugin creates an unused fallback channel on every launch.
+        webView.post { WalletBackground.notificationManager(context).deleteNotificationChannel("default") }
         webView.filterTouchesWhenObscured = true
         webView.viewTreeObserver.addOnWindowFocusChangeListener { focused -> if (focused) clearExpiredClip() }
         (webView.context as? AppCompatActivity)?.let(::attach)
@@ -208,7 +211,7 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     @Command
     fun configureBackground(invoke: Invoke) = fileQueue.attempt(invoke) {
         val args = invoke.parseArgs(BackgroundArgs::class.java)
-        invoke.resolve(background.configure(args.enabled, args.nextExpiryMs))
+        invoke.resolve(background.configure(args.enabled, args.nextExpiryMs, args.messages))
     }
 
     @Command

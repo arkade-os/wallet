@@ -19,6 +19,7 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import app.tauri.plugin.JSObject
+import io.arkade.wallet.host.R
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
@@ -34,23 +35,36 @@ internal object ExpiryReminderPolicy {
         return expiry
     }
 
+    fun firstAt(expiry: Long, now: Long): Long =
+        minOf(expiry - DAY_MS, expiry - minOf(3 * DAY_MS, (expiry - now) / 2)).coerceAtLeast(now)
+
     fun delay(expiry: Long, now: Long): Long = (expiry - DAY_MS - now).coerceAtLeast(0)
 
     fun pending(enabled: Boolean, expiry: Long?, permission: Boolean, deliveredThrough: Long): Boolean =
         enabled && permission && expiry != null && expiry > deliveredThrough
 
-    fun fingerprint(expiry: Long): String = "expiry-v1:$expiry"
+    fun fingerprint(expiry: Long): String = "expiry-v2:$expiry"
 }
 
 class WalletBackground(private val context: Context) {
     fun status(): JSObject = synchronized(lock) { snapshot() }
 
-    fun configure(enabled: Boolean, nextExpiryMs: Long?): JSObject = synchronized(lock) {
-        val expiry = ExpiryReminderPolicy.validate(nextExpiryMs, System.currentTimeMillis())
+    fun configure(enabled: Boolean, nextExpiryMs: Long?, messages: Map<String, String> = emptyMap()): JSObject = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        val expiry = ExpiryReminderPolicy.validate(nextExpiryMs, now)
         val prefs = preferences(context)
         val previous = deadline(prefs)
         check(prefs.edit().putBoolean(ENABLED, enabled).apply {
-            if (expiry == null) remove(EXPIRY) else putLong(EXPIRY, expiry)
+            if (expiry == null) {
+                remove(EXPIRY)
+                remove(FIRST_AT)
+            } else {
+                putLong(EXPIRY, expiry)
+                if (previous != expiry || !prefs.contains(FIRST_AT)) putLong(FIRST_AT, ExpiryReminderPolicy.firstAt(expiry, now))
+            }
+            for (key in listOf("channel", "title", "due", "expired")) {
+                messages[key]?.let { require(it.length in 1..256); putString(key, it) }
+            }
         }.commit())
         if (!enabled || expiry == null || previous != expiry) notificationManager(context).cancel(NOTIFICATION_ID)
 
@@ -64,15 +78,22 @@ class WalletBackground(private val context: Context) {
         val fingerprint = ExpiryReminderPolicy.fingerprint(expiry!!)
         val matching = manager.getWorkInfosForUniqueWork(WORK_NAME).get(10, TimeUnit.SECONDS)
             .any { !it.state.isFinished && it.tags.contains(fingerprint) }
-        val request = OneTimeWorkRequest.Builder(WalletExpiryWorker::class.java)
-            .setInputData(Data.Builder().putLong(EXPIRY, expiry).build())
+        fun request(at: Long, early: Boolean) = OneTimeWorkRequest.Builder(WalletExpiryWorker::class.java)
+            .setInputData(Data.Builder().putLong(EXPIRY, expiry).putBoolean(EARLY, early).build())
             .addTag(fingerprint)
-            .setInitialDelay(ExpiryReminderPolicy.delay(expiry, System.currentTimeMillis()), TimeUnit.MILLISECONDS)
+            .apply { if (early) addTag(EARLY) }
+            .setInitialDelay((at - now).coerceAtLeast(0), TimeUnit.MILLISECONDS)
             .build()
+        val finalAt = expiry - ExpiryReminderPolicy.DAY_MS
+        val requests = mutableListOf(request(finalAt, false))
+        val firstAt = prefs.getLong(FIRST_AT, finalAt)
+        if (now < finalAt && firstAt < finalAt && prefs.getLong(EARLY_DELIVERED, 0) < expiry) {
+            requests.add(request(firstAt, true))
+        }
         manager.enqueueUniqueWork(
             WORK_NAME,
             if (matching) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE,
-            request,
+            requests,
         ).result.get(10, TimeUnit.SECONDS)
         snapshot()
     }
@@ -99,7 +120,10 @@ class WalletBackground(private val context: Context) {
             put("enabled", enabled)
             put("permissionGranted", permission)
             put("nextExpiryMs", expiry ?: JSONObject.NULL)
-            put("reminderAtMs", expiry?.let { it - ExpiryReminderPolicy.DAY_MS } ?: JSONObject.NULL)
+            put("reminderAtMs", expiry?.let {
+                val last = it - ExpiryReminderPolicy.DAY_MS
+                if (prefs.getLong(EARLY_DELIVERED, 0) < it) prefs.getLong(FIRST_AT, last) else last
+            } ?: JSONObject.NULL)
             put("scheduled", scheduled)
         }
     }
@@ -112,6 +136,9 @@ class WalletBackground(private val context: Context) {
         const val ENABLED = "enabled"
         const val EXPIRY = "nextExpiryMs"
         const val DELIVERED = "deliveredThroughMs"
+        const val EARLY_DELIVERED = "earlyDeliveredThroughMs"
+        const val EARLY = "earlyReminder"
+        const val FIRST_AT = "firstAtMs"
 
         fun preferences(context: Context): SharedPreferences =
             context.getSharedPreferences("arkade-wallet-background", Context.MODE_PRIVATE)
@@ -127,13 +154,13 @@ class WalletBackground(private val context: Context) {
                 PackageManager.PERMISSION_GRANTED) return false
             val manager = notificationManager(context)
             if (!manager.areNotificationsEnabled()) return false
-            return Build.VERSION.SDK_INT < 26 || manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+            return manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
         fun createChannel(context: Context) {
-            if (Build.VERSION.SDK_INT >= 26) notificationManager(context).createNotificationChannel(
-                NotificationChannel(CHANNEL, "Wallet reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Reminders to open Arkade and review wallet renewal."
+            val channel = preferences(context).getString("channel", "Wallet reminders")
+            notificationManager(context).createNotificationChannel(
+                NotificationChannel(CHANNEL, channel, NotificationManager.IMPORTANCE_DEFAULT).apply {
                     lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 },
             )
@@ -153,7 +180,14 @@ class WalletExpiryWorker(context: Context, parameters: WorkerParameters) : Worke
                 prefs.getBoolean(WalletBackground.ENABLED, false), expiry,
                 WalletBackground.permissionGranted(context), delivered,
             )) return@synchronized Result.success()
-        if (ExpiryReminderPolicy.delay(expiry, System.currentTimeMillis()) > 0) return@synchronized Result.retry()
+        val early = inputData.getBoolean(WalletBackground.EARLY, false)
+        val now = System.currentTimeMillis()
+        val mark = if (early) WalletBackground.EARLY_DELIVERED else WalletBackground.DELIVERED
+        val previous = prefs.getLong(mark, 0)
+        val finalAt = expiry - ExpiryReminderPolicy.DAY_MS
+        if (early && (previous >= expiry || now >= finalAt)) return@synchronized Result.success()
+        val due = if (early) prefs.getLong(WalletBackground.FIRST_AT, finalAt) else finalAt
+        if (now < due) return@synchronized Result.retry()
 
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: return@synchronized Result.failure()
@@ -163,26 +197,25 @@ class WalletExpiryWorker(context: Context, parameters: WorkerParameters) : Worke
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         WalletBackground.createChannel(context)
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, WalletBackground.CHANNEL)
-            else Notification.Builder(context)
-        val notification = builder
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Wallet reminder")
-            .setContentText("Open Arkade to review your wallet renewal.")
+        val text = if (expiry <= now) prefs.getString("expired", "Some coins may have expired. Open Arkade to check.")
+            else prefs.getString("due", "Open Arkade to review your wallet renewal.")
+        val notification = Notification.Builder(context, WalletBackground.CHANNEL)
+            .setSmallIcon(R.drawable.ic_arkade_reminder)
+            .setContentTitle(prefs.getString("title", "Wallet reminder"))
+            .setContentText(text)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
             .setContentIntent(pending)
             .build()
 
         // Persist before posting so a process restart cannot repeat an already attempted reminder.
-        if (!prefs.edit().putLong(WalletBackground.DELIVERED, expiry).commit()) return@synchronized Result.retry()
+        if (!prefs.edit().putLong(mark, expiry).commit()) return@synchronized Result.retry()
         try {
             WalletBackground.notificationManager(context).notify(WalletBackground.NOTIFICATION_ID, notification)
             Result.success()
         } catch (_: SecurityException) {
-            prefs.edit().putLong(WalletBackground.DELIVERED, delivered).commit()
+            prefs.edit().putLong(mark, previous).commit()
             Result.success()
         }
     }

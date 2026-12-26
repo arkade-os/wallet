@@ -17,7 +17,16 @@ describe('native background status', () => {
     const status = { enabled: true, permissionGranted: false, scheduled: false, nextExpiryMs: null }
     native.invoke.mockResolvedValue(status)
     expect(await configureNativeBackground(true, 0)).toBe(status)
-    expect(native.invoke).toHaveBeenCalledWith('configure_background', { enabled: true, nextExpiryMs: null })
+    expect(native.invoke).toHaveBeenCalledWith('configure_background', {
+      enabled: true,
+      nextExpiryMs: null,
+      messages: {
+        channel: 'Wallet reminders',
+        title: 'Wallet reminder',
+        due: 'Open Arkade to review your wallet renewal.',
+        expired: 'Some coins may have expired. Open Arkade to check.',
+      },
+    })
     expect(await getNativeBackgroundStatus()).toBe(status)
     expect(native.invoke).toHaveBeenLastCalledWith('background_status')
   })

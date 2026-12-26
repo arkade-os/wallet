@@ -496,6 +496,7 @@ export const translations = {
       keyLost: 'The wallet key is no longer available',
       keyLostHint:
         'To restore from a recovery phrase or backup, remove the wallet data from this device first. This also removes any saved vouchers and pending payments.',
+      notificationChannel: 'Wallet activity',
       notificationsAndroid:
         'Get wallet activity updates, and reminders before your coins expire. Android may delay reminders; open Arkade to renew.',
       notificationsBlocked:
@@ -510,6 +511,10 @@ export const translations = {
       removeKeyHint:
         'This can be the only copy of the key. Without the recovery phrase or a backup, the bitcoin in that wallet is lost.',
       removeKeyTitle: 'Remove this wallet key?',
+      reminderChannel: 'Wallet reminders',
+      reminderDue: 'Open Arkade to review your wallet renewal.',
+      reminderExpired: 'Some coins may have expired. Open Arkade to check.',
+      reminderTitle: 'Wallet reminder',
       requestBusy: 'Finish the current task or return to your wallet.',
       requestWaiting: 'A new wallet request is waiting.',
       scanHint: 'Place the QR code inside the frame',
@@ -1654,10 +1659,11 @@ export const translations = {
       keyLost: 'La clave de la wallet ya no está disponible',
       keyLostHint:
         'Para restaurar con una frase de recuperación o un respaldo, primero elimina de este dispositivo los datos de la wallet. También se eliminarán los vales guardados y los pagos pendientes.',
+      notificationChannel: 'Actividad de la cartera',
       notificationsAndroid:
         'Recibe avisos de la actividad de tu wallet y recordatorios antes de que venzan tus monedas. Android puede retrasar los recordatorios; abre Arkade para renovarlas.',
       notificationsBlocked:
-        'Permite las notificaciones de Arkade y «Wallet reminders» en Ajustes de Android → Aplicaciones → Arkade → Notificaciones.',
+        'Permite las notificaciones de Arkade y «Recordatorios de la cartera» en Ajustes de Android → Aplicaciones → Arkade → Notificaciones.',
       notificationsWhileOpen:
         'Recibe avisos de la actividad de tu wallet mientras Arkade está abierto. En este dispositivo no hay recordatorios antes de que venzan las monedas.',
       openRequest: 'Abrir solicitud',
@@ -1668,6 +1674,10 @@ export const translations = {
       removeKeyHint:
         'Puede ser la única copia de la clave. Sin la frase de recuperación o un respaldo, el bitcoin de esa wallet se pierde.',
       removeKeyTitle: '¿Eliminar esta clave de wallet?',
+      reminderChannel: 'Recordatorios de la cartera',
+      reminderDue: 'Abre Arkade para revisar la renovación de tus fondos.',
+      reminderExpired: 'Algunas monedas podrían haber caducado. Abre Arkade para comprobarlo.',
+      reminderTitle: 'Recordatorio de la cartera',
       requestBusy: 'Termina la tarea actual o vuelve a tu wallet.',
       requestWaiting: 'Hay una nueva solicitud esperando.',
       scanHint: 'Coloca el código QR dentro del marco',
@@ -2822,10 +2832,11 @@ export const translations = {
       keyLost: 'A chave da carteira não está mais disponível',
       keyLostHint:
         'Para restaurar com uma frase de recuperação ou um backup, remova primeiro os dados da carteira deste dispositivo. Isso também remove os vouchers salvos e os pagamentos pendentes.',
+      notificationChannel: 'Atividade da carteira',
       notificationsAndroid:
         'Receba avisos da atividade da carteira e lembretes antes que suas moedas vençam. O Android pode atrasar os lembretes; abra o Arkade para renová-las.',
       notificationsBlocked:
-        'Permita as notificações do Arkade e «Wallet reminders» em Configurações do Android → Apps → Arkade → Notificações.',
+        'Permita as notificações do Arkade e «Lembretes da carteira» em Configurações do Android → Apps → Arkade → Notificações.',
       notificationsWhileOpen:
         'Receba avisos da atividade da carteira enquanto o Arkade está aberto. Neste dispositivo não há lembretes antes que as moedas vençam.',
       openRequest: 'Abrir solicitação',
@@ -2836,6 +2847,10 @@ export const translations = {
       removeKeyHint:
         'Esta pode ser a única cópia da chave. Sem a frase de recuperação ou um backup, o bitcoin dessa carteira se perde.',
       removeKeyTitle: 'Remover esta chave de carteira?',
+      reminderChannel: 'Lembretes da carteira',
+      reminderDue: 'Abra o Arkade para revisar a renovação dos seus fundos.',
+      reminderExpired: 'Algumas moedas podem ter expirado. Abra o Arkade para conferir.',
+      reminderTitle: 'Lembrete da carteira',
       requestBusy: 'Conclua a tarefa atual ou volte para sua carteira.',
       requestWaiting: 'Há uma nova solicitação aguardando.',
       scanHint: 'Posicione o QR code dentro da moldura',
