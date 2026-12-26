@@ -503,6 +503,7 @@ export const translations = {
       requestWaiting: 'A new wallet request is waiting.',
       scanHint: 'Place the QR code inside the frame',
       scanPaused: 'Scanner paused. Try again when you are ready.',
+      scanSlow: 'No code found yet. You can paste the request instead.',
       storageUnavailable: 'Wallet storage unavailable',
       storageUnavailableHint:
         'Unlock your device’s secure storage or desktop keyring, then try again. Your wallet data is still there.',
@@ -1644,6 +1645,7 @@ export const translations = {
       requestWaiting: 'Hay una nueva solicitud esperando.',
       scanHint: 'Coloca el código QR dentro del marco',
       scanPaused: 'Escáner en pausa. Vuelve a intentarlo cuando quieras.',
+      scanSlow: 'No se encontró el código. También puedes pegar la solicitud.',
       storageUnavailable: 'El almacenamiento de la wallet no está disponible',
       storageUnavailableHint:
         'Desbloquea el almacenamiento seguro del dispositivo o el llavero del escritorio y vuelve a intentarlo. Los datos de tu wallet siguen ahí.',
@@ -2795,6 +2797,7 @@ export const translations = {
       requestWaiting: 'Há uma nova solicitação aguardando.',
       scanHint: 'Posicione o QR code dentro da moldura',
       scanPaused: 'Leitura pausada. Tente novamente quando quiser.',
+      scanSlow: 'Nenhum código encontrado. Você também pode colar a solicitação.',
       storageUnavailable: 'O armazenamento da carteira não está disponível',
       storageUnavailableHint:
         'Desbloqueie o armazenamento seguro do dispositivo ou o chaveiro do computador e tente novamente. Os dados da sua carteira continuam lá.',

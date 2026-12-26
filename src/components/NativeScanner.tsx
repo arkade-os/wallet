@@ -11,6 +11,7 @@ let cameraOwner: symbol | undefined
 
 export default function NativeScanner({ close, label, onData, onError }: ScannerProps) {
   const [error, setError] = useState('')
+  const [slow, setSlow] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const { t } = useTranslation()
   const system = isNativeIOS() ? 'iOS' : 'Android'
@@ -33,10 +34,13 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
     let suspended = false
     let waitingForPermission = false
     let continuePermission: (() => void) | undefined
+    let hint: number | undefined
+    setSlow(false)
     const owner = Symbol('camera')
     let cancel: (() => Promise<void>) | undefined
     let cancellation: Promise<void> | undefined
     const hideCamera = () => {
+      window.clearTimeout(hint)
       if (cameraOwner !== owner) return
       document.documentElement.classList.remove('native-qr-active')
       cameraOwner = undefined
@@ -87,6 +91,7 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
       cancel = scanner.cancel
       cameraOwner = owner
       document.documentElement.classList.add('native-qr-active')
+      hint = window.setTimeout(() => setSlow(true), 10_000)
       const result = await scanner.scan({ windowed: true, formats: [scanner.Format.QRCode], cameraDirection: 'back' })
       if (stopped || suspended) return
       hideCamera()
@@ -126,7 +131,7 @@ export default function NativeScanner({ close, label, onData, onError }: Scanner
     <section className='native-qr-overlay' aria-label={label}>
       <div className='native-qr-heading'>
         <h1>{label}</h1>
-        <p>{t('native.scanHint')}</p>
+        <p aria-live='polite'>{slow && !error ? t('native.scanSlow') : t('native.scanHint')}</p>
       </div>
       <div className='native-qr-frame' aria-hidden='true' />
       <div className='native-qr-controls'>

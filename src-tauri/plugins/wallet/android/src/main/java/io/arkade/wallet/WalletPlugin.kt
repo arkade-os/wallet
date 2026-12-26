@@ -8,7 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
@@ -22,6 +25,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.util.UUID
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -38,6 +42,7 @@ class SecretArgs {
 class TextArgs {
     var text: String = ""
     var title: String? = null
+    var sensitive: Boolean = false
 }
 
 @InvokeArg
@@ -65,6 +70,9 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     private val fileQueue = Executors.newSingleThreadExecutor()
     private val vault = AndroidSecretVault(context)
     private val background by lazy { WalletBackground(context) }
+    private val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    private var expiringClip: String? = null
+    private var clearAt = 0L
     private val pickerBusy = AtomicBoolean(false)
     private var current: AppCompatActivity? = null
     private val backCallback = object : OnBackPressedCallback(false) {
@@ -78,6 +86,8 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     }
 
     override fun load(webView: WebView) {
+        webView.filterTouchesWhenObscured = true
+        webView.viewTreeObserver.addOnWindowFocusChangeListener { focused -> if (focused) clearExpiredClip() }
         (webView.context as? AppCompatActivity)?.let(::attach)
     }
 
@@ -86,6 +96,7 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
         current = activity
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         backCallback.remove()
+        backCallback.isEnabled = false
         activity.onBackPressedDispatcher.addCallback(activity, backCallback)
     }
 
@@ -127,7 +138,6 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
 
     @Command
     fun clipboardRead(invoke: Invoke) = attempt(invoke) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() ?: ""
         check(text.length <= 1_000_000)
         invoke.resolve(JSObject().put("text", text))
@@ -137,14 +147,33 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     fun clipboardWrite(invoke: Invoke) = attempt(invoke) {
         val args = invoke.parseArgs(TextArgs::class.java)
         check(args.text.length <= 1_000_000 && !args.text.contains('\u0000'))
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val id = if (args.sensitive) UUID.randomUUID().toString() else null
         val clip = ClipData.newPlainText("Arkade", args.text).apply {
             description.extras = PersistableBundle().apply {
                 putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                if (id != null) putString("io.arkade.wallet.clip", id)
             }
         }
         clipboard.setPrimaryClip(clip)
+        expiringClip = id
+        if (id != null) {
+            clearAt = SystemClock.elapsedRealtime() + 60_000
+            Handler(Looper.getMainLooper()).postDelayed({ clearExpiredClip() }, 60_000)
+        }
         invoke.resolve()
+    }
+
+    // Android permits clipboard reads only while the app has focus.
+    private fun clearExpiredClip() {
+        val id = expiringClip ?: return
+        if (SystemClock.elapsedRealtime() < clearAt) return
+        try {
+            val current = clipboard.primaryClipDescription ?: return
+            if (current.extras?.getString("io.arkade.wallet.clip") == id) clipboard.clearPrimaryClip()
+            expiringClip = null
+        } catch (_: SecurityException) {
+            // Retry on focus.
+        }
     }
 
     @Command
@@ -156,7 +185,7 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
             putExtra(Intent.EXTRA_TEXT, args.text)
             args.title?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
         }
-        checkNotNull(current).startActivity(Intent.createChooser(intent, "Share from Arkade"))
+        checkNotNull(current).startActivity(Intent.createChooser(intent, null))
         invoke.resolve()
     }
 
@@ -235,7 +264,11 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     }
 
     override fun onPause(activity: AppCompatActivity) {
-        trigger("lifecycle", JSObject().put("state", "paused"))
+        trigger("lifecycle", JSObject().put("state", "inactive"))
+    }
+
+    override fun onStop(activity: AppCompatActivity) {
+        if (activity === current) trigger("lifecycle", JSObject().put("state", "paused"))
     }
 
     override fun onResume(activity: AppCompatActivity) {

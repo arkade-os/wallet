@@ -239,6 +239,8 @@ it('ignores desktop malformed batches and refuses further reads after unmount', 
 
 it('handles iOS links and lifecycle without Android Back or background scheduling', async () => {
   host.__ARKADE_NATIVE__.platform = 'ios'
+  const inactive = vi.fn()
+  window.addEventListener('arkade-native-inactive', inactive)
   const paused = vi.fn()
   const resumed = vi.fn()
   window.addEventListener('arkade-native-paused', paused)
@@ -248,6 +250,9 @@ it('handles iOS links and lifecycle without Android Back or background schedulin
     await openLinks('wallet:intent', payment)
     expect(listeners.has('back')).toBe(false)
     expect(wallet.accepted).toHaveBeenCalledWith({ status: 'send', request: payment, callback: undefined })
+    act(() => listeners.get('lifecycle')?.({ state: 'inactive' }))
+    expect(inactive).toHaveBeenCalledOnce()
+    expect(paused).not.toHaveBeenCalled()
     act(() => listeners.get('lifecycle')?.({ state: 'paused' }))
     act(() => listeners.get('lifecycle')?.({ state: 'resumed' }))
     expect(paused).toHaveBeenCalledOnce()
@@ -255,6 +260,7 @@ it('handles iOS links and lifecycle without Android Back or background schedulin
     expect(invoke).not.toHaveBeenCalledWith('plugin:wallet|set_back_handler', expect.anything())
     expect(invoke).not.toHaveBeenCalledWith('plugin:wallet|configure_background', expect.anything())
   } finally {
+    window.removeEventListener('arkade-native-inactive', inactive)
     window.removeEventListener('arkade-native-paused', paused)
     window.removeEventListener('arkade-native-resumed', resumed)
   }

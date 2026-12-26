@@ -25,7 +25,9 @@ internal object PaymentLinks {
 class PaymentLinkActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) PaymentLinks.push(intent.dataString)
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            PaymentLinks.push(intent.dataString)
+        }
         packageManager.getLaunchIntentForPackage(packageName)?.let(::startActivity)
         finish()
     }

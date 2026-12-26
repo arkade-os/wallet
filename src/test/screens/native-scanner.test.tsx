@@ -417,3 +417,17 @@ it('does not let the old error cleanup stop a retry camera', async () => {
   expect(document.documentElement).not.toHaveClass('native-qr-active')
   expect(scanner.cancel).toHaveBeenCalledOnce()
 })
+
+it('offers paste while a scan waits for a model or a readable code', async () => {
+  vi.useFakeTimers()
+  try {
+    render(<NativeScanner close={vi.fn()} label='Scan' onData={vi.fn()} onError={vi.fn()} />)
+    await vi.waitFor(() => expect(scanner.scan).toHaveBeenCalledOnce())
+    expect(screen.queryByText(/paste the request/)).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    expect(screen.getByText(/paste the request/)).toBeInTheDocument()
+    expect(scanner.cancel).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
