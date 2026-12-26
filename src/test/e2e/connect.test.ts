@@ -1,5 +1,15 @@
 import { randomBytes } from 'node:crypto'
-import { pairingLink, pairWallet, relayBus, walletLink, type Connection, type Payment } from '@arkade-os/connect'
+import {
+  pairingLink,
+  pairWallet,
+  relayBus,
+  reviewMessage,
+  verifySignature,
+  walletLink,
+  type Connection,
+  type MessageParams,
+  type Payment,
+} from '@arkade-os/connect'
 import { ArkAddress, RestIndexerProvider, RestOperatorProvider, SingleKey, toXOnlySignerHex } from '@arkade-os/sdk'
 import type { Page } from '@playwright/test'
 import { hex } from '@scure/base'
@@ -11,6 +21,7 @@ const tr = translations.en.connect
 const operator = 'http://localhost:7070'
 const relay = 'ws://localhost:7777'
 const shop = 'Regtest Shop'
+const prefix = 'regtest-shop-v1'
 const randomId = () => randomBytes(16).toString('hex')
 
 test.describe.configure({ timeout: 120_000 })
@@ -30,7 +41,7 @@ test('a same-tab Connect link explains that the feature is off on a new wallet',
   await expect(page.getByRole('button', { name: tr.connect, exact: true })).toHaveCount(0)
 })
 
-test('Connect pairs, pays once across a reload, remembers a decline and revokes access', async ({ page }) => {
+test('Connect pairs, signs, pays once across a reload, remembers a decline and revokes access', async ({ page }) => {
   const { link, secret, recipient } = await createApp()
   await createWallet(page)
   const funded = await fundWallet(page)
@@ -42,6 +53,7 @@ test('Connect pairs, pays once across a reload, remembers a decline and revokes 
   await expect(page.getByText(shop).filter({ visible: true })).toBeVisible()
   await expect(page.getByText(tr.abilityBalance)).toBeVisible()
   await expect(page.getByText(tr.abilityPay)).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: tr.abilitySign })).toContainText(prefix)
   await page.getByRole('button', { name: tr.connect, exact: true }).click()
   await expect(page.getByRole('heading', { name: tr.checkTitle })).toBeVisible()
 
@@ -54,6 +66,12 @@ test('Connect pairs, pays once across a reload, remembers a decline and revokes 
     await page.getByRole('button', { name: tr.done, exact: true }).click()
     await waitForWalletPage(page)
     expect((await app.balance()).available).toBe(funded)
+
+    const message: MessageParams = { fields: [{ name: 'orderNumber', type: 'uint', size: 2, value: '513' }] }
+    const review = reviewMessage(prefix, message)
+    const [signed] = await Promise.all([app.signMessage(message), approveSignature(page, review)])
+    expect(signed.digest).toBe(review.digest)
+    expect(verifySignature(app.info.arkade.key, review.digest, signed.signature)).toBe(true)
 
     const address = recipient.encode()
     const first = { address, amount: 600, id: randomId() }
@@ -95,8 +113,8 @@ async function createApp() {
     pubkey: getPublicKey(secret),
     state: randomId(),
     relays: [relay],
-    request_methods: ['get_info', 'get_balance', 'ark_pay'],
-    metadata: { arkade: { network, operatorPubkey } },
+    request_methods: ['get_info', 'get_balance', 'ark_pay', 'ark_sign_message'],
+    metadata: { arkade: { network, operatorPubkey, prefix } },
   })
   const recipient = new ArkAddress(
     hex.decode(operatorPubkey),
@@ -109,6 +127,29 @@ async function createApp() {
 async function decline(page: Page) {
   await page.getByRole('button', { name: tr.review }).click()
   await page.getByRole('dialog').getByRole('button', { name: tr.decline }).click()
+}
+
+async function approveSignature(page: Page, review: ReturnType<typeof reviewMessage>) {
+  await page.getByRole('button', { name: tr.review }).click()
+  const sheet = page.getByRole('dialog')
+  await expect(sheet.getByText(tr.signTitle, { exact: true })).toBeVisible()
+  await expect(sheet.getByText(prefix).filter({ visible: true })).toBeVisible()
+  const [field] = review.fields
+  const entry = sheet.getByRole('listitem').filter({ hasText: field.name })
+  await expect(entry.getByText(field.value, { exact: true })).toBeVisible()
+  await sheet.getByText(tr.exactData, { exact: true }).click()
+  for (const [label, expected] of [
+    [tr.exactMessage, review.preimage],
+    ['SHA-256', review.digest],
+  ]) {
+    const value = sheet.locator('dl > div').filter({ hasText: label }).locator('dd')
+    await value.scrollIntoViewIfNeeded()
+    await expect(value).toBeInViewport()
+    await expect(value).toHaveText(expected)
+  }
+  await sheet.getByRole('button', { name: tr.sign, exact: true }).click()
+  await expect(sheet.getByText(tr.signed, { exact: true })).toBeVisible()
+  await sheet.getByRole('button', { name: tr.done, exact: true }).click()
 }
 
 async function approve(page: Page, payment: Payment, reload = false) {

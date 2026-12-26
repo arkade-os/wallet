@@ -41,7 +41,7 @@ pnpm exec vitest run src/test/lib/connect src/test/providers/connect.test.tsx
 pnpm run test:e2e src/test/e2e/connect.test.ts
 ```
 
-The browser suite pairs a separate SDK client, gets the balance, sends a regtest payment, reloads, reproduces a lost reply, declines another payment and disconnects. It also checks a link opened in a newly created wallet with Connect disabled.
+The browser suite pairs a separate SDK client and checks the balance. It compares a named message field, exact bytes and SHA-256 digest on the approval screen with the SDK's review, then verifies the returned signature. It also sends a regtest payment, reloads, reproduces a lost reply, declines another payment, disconnects and checks a link opened in a newly created wallet with Connect disabled.
 
 ### Package provenance
 
