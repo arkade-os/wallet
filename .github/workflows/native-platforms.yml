@@ -270,8 +270,11 @@ jobs:
         run: |
           xcodegen generate --spec src-tauri/ios/wallet-tests/project.json --project src-tauri/ios/wallet-tests
           xcodebuild -project src-tauri/ios/wallet-tests/WalletServiceTests.xcodeproj -scheme WalletServiceTests -sdk iphonesimulator -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/wallet-service-tests" test
-      - name: Start the wallet and open payment links on simulator
-        run: node scripts/native-ios-links.mjs "$IOS_SIMULATOR" src-tauri/gen/apple/build/*/Arkade.app
+      - name: Verify the privacy manifest and open payment links on simulator
+        run: |
+          app=(src-tauri/gen/apple/build/*/Arkade.app)
+          test -f "${app[0]}/PrivacyInfo.xcprivacy"
+          node scripts/native-ios-links.mjs "$IOS_SIMULATOR" "${app[0]}"
       - name: Archive simulator app and checksums
         run: python scripts/native-artifacts.py ios-simulator --output native-artifacts/ios-simulator
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
