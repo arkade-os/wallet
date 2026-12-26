@@ -1,3 +1,7 @@
+import { awaitTransaction, closeDatabase, openDatabase, promisifyRequest } from '@arkade-os/sdk'
+import { hmac } from '@noble/hashes/hmac.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { hex } from '@scure/base'
 import { cashSecretCipher } from '../arkadeCashSecret'
 import { consoleError } from '../logs'
 import type { AppConnection, AppPayment } from './types'
@@ -17,9 +21,13 @@ export interface ConnectStore {
   /** The same object until something changed. */
   read: () => ConnectState
   subscribe: (listener: () => void) => () => void
-  /** On disk when it returns. If the browser refuses the write it throws, and nothing has changed. Only one tab at a
-   * time may call this: when two tabs write at the same moment, the browser loses some of the writes. */
+  /** Saved when it returns. If the browser refuses the write it throws, and nothing has changed. Only one tab at a time
+   * may call this: when two tabs write at the same moment, the browser loses some of the writes. */
   update: (change: (state: ConnectState) => ConnectState) => void
+  /** Brings the payments to the disk. localStorage can stay in memory for a minute, and is lost if the browser dies. */
+  flush: () => Promise<void>
+  /** The payments of the last `flush`. */
+  flushed: () => Promise<AppPayment[]>
   close: () => void
 }
 
@@ -28,21 +36,72 @@ const EMPTY: ConnectState = { apps: [], payments: [], handled: {} }
 /** Nobody knows yet whether this payment left the wallet. */
 export const isOpen = ({ state }: AppPayment): boolean => state === 'sending' || state === 'unknown'
 
-const isState = (value: any): value is ConnectState =>
-  Array.isArray(value?.apps) &&
-  Array.isArray(value.payments) &&
-  typeof value.handled === 'object' &&
-  value.handled !== null
+const isPayments = (value: unknown): value is AppPayment[] =>
+  Array.isArray(value) &&
+  value.every(
+    (it) =>
+      typeof it?.id === 'string' &&
+      typeof it.app === 'string' &&
+      typeof it.address === 'string' &&
+      Number.isSafeInteger(it.amount) &&
+      Number.isSafeInteger(it.fee) &&
+      Number.isSafeInteger(it.createdAt) &&
+      Number.isSafeInteger(it.validUntil) &&
+      ['sending', 'sent', 'not-sent', 'unknown'].includes(it.state) &&
+      Array.isArray(it.coins) &&
+      it.coins.every(
+        (coin: AppPayment['coins'][number]) => typeof coin?.txid === 'string' && Number.isSafeInteger(coin.vout),
+      ),
+  )
 
-const tidy = (state: ConnectState): ConnectState => ({
-  ...state,
-  payments: state.payments.filter((payment, i, { length }) => i >= length - MAX_PAYMENTS || isOpen(payment)),
-  handled: Object.fromEntries(Object.entries(state.handled).filter(([, until]) => until > Date.now())),
-})
+const isState = (value: unknown): value is ConnectState =>
+  typeof value === 'object' &&
+  value !== null &&
+  'apps' in value &&
+  Array.isArray(value.apps) &&
+  value.apps.every((app) => typeof app?.id === 'string') &&
+  'payments' in value &&
+  isPayments(value.payments) &&
+  'handled' in value &&
+  typeof value.handled === 'object' &&
+  value.handled !== null &&
+  !Array.isArray(value.handled)
+
+const tidy = (state: ConnectState): ConnectState => {
+  const active = new Set(state.apps.filter((app) => !app.ended).map((app) => app.id))
+  return {
+    ...state,
+    payments: state.payments.filter(
+      (payment, i, { length }) => i >= length - MAX_PAYMENTS || isOpen(payment) || active.has(payment.app),
+    ),
+    handled: Object.fromEntries(Object.entries(state.handled).filter(([, until]) => until > Date.now())),
+  }
+}
+
+const withCopy = async <T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> => {
+  const db = await openDatabase(STORAGE_KEY, 1, (db) => void db.createObjectStore('payments'))
+  try {
+    return await use(db)
+  } finally {
+    await closeDatabase(STORAGE_KEY)
+  }
+}
+
+const writeCopy = (change: (payments: IDBObjectStore) => void) =>
+  withCopy(async (db) => {
+    const transaction = db.transaction('payments', 'readwrite', { durability: 'strict' })
+    change(transaction.objectStore('payments'))
+    await awaitTransaction(transaction)
+  })
+
+/** For a reset of the wallet, which empties localStorage itself. */
+export const clearAppPayments = (): Promise<void> => writeCopy((payments) => payments.clear())
 
 /** Throws if the saved value cannot be read. It is never overwritten then: it can hold the only trace of a payment. */
 export const openConnectStore = (secret: Uint8Array): ConnectStore => {
   const cipher = cashSecretCipher(secret)
+  // An earlier wallet's copy is unrelated. A damaged copy of this wallet must stop it serving payments.
+  const copyKey = hex.encode(hmac(sha256, secret, new TextEncoder().encode(STORAGE_KEY)))
   const listeners = new Set<() => void>()
   let saved: string | null = null
   let state = EMPTY
@@ -60,6 +119,12 @@ export const openConnectStore = (secret: Uint8Array): ConnectStore => {
     saved = found
     state = next
     notify()
+  }
+
+  const checkOpen = () => {
+    // The event of another tab's write can still be on its way.
+    if (!closed) refresh()
+    if (closed) throw new Error('The Connect store is closed')
   }
 
   const onStorage = ({ key }: StorageEvent) => {
@@ -81,9 +146,7 @@ export const openConnectStore = (secret: Uint8Array): ConnectStore => {
       return () => void listeners.delete(listener)
     },
     update: (change) => {
-      // The event of another tab's write can still be on its way.
-      if (!closed) refresh()
-      if (closed) throw new Error('The Connect store is closed')
+      checkOpen()
       const changed = change(state)
       if (changed === state) return
       const next = tidy(changed)
@@ -92,6 +155,24 @@ export const openConnectStore = (secret: Uint8Array): ConnectStore => {
       saved = value
       state = next
       notify()
+    },
+    flush: async () => {
+      await writeCopy((payments) => {
+        checkOpen()
+        payments.put(cipher.encrypt(JSON.stringify(state.payments)), copyKey)
+      })
+      checkOpen()
+    },
+    flushed: async () => {
+      checkOpen()
+      const copy = await withCopy((db) =>
+        promisifyRequest(db.transaction('payments').objectStore('payments').get(copyKey)),
+      )
+      checkOpen()
+      if (copy === undefined) return []
+      const payments: unknown = JSON.parse(cipher.decrypt(copy))
+      if (!isPayments(payments)) throw new Error('The saved payments have another shape')
+      return payments
     },
     close: () => {
       closed = true

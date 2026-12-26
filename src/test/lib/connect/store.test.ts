@@ -1,7 +1,15 @@
+import { closeDatabase } from '@arkade-os/sdk'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cashSecretCipher } from '../../../lib/arkadeCashSecret'
 import { endConnection, openConnectStore } from '../../../lib/connect/store'
 import type { AppConnection, AppPayment } from '../../../lib/connect/types'
+import { disk, openFakeDatabase } from './fakeDatabase'
+
+vi.mock('@arkade-os/sdk', async (load) => ({
+  ...(await load<object>()),
+  openDatabase: () => openFakeDatabase(),
+  closeDatabase: vi.fn(),
+}))
 
 const KEY = 'arkade-connect'
 const SECRET = new Uint8Array(32).fill(7)
@@ -35,7 +43,10 @@ const addApp = (over?: Partial<AppConnection>) => (state: { apps: AppConnection[
 /** What the browser tells every other tab after a write. */
 const tellOtherTab = (key: string | null) => window.dispatchEvent(new StorageEvent('storage', { key }))
 
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+  localStorage.clear()
+  disk.clear()
+})
 
 describe('Connect store', () => {
   it('starts empty and finds everything again after a restart', () => {
@@ -98,6 +109,7 @@ describe('Connect store', () => {
   it.each([
     ['of another key', () => cashSecretCipher(new Uint8Array(32).fill(8)).encrypt('{"apps":[]}')],
     ['of another shape', () => cashSecretCipher(SECRET).encrypt('{"apps":[],"payments":{}}')],
+    ['with a damaged payment', () => cashSecretCipher(SECRET).encrypt('{"apps":[],"payments":[{}],"handled":{}}')],
     ['that is damaged', () => 'garbage'],
   ])('refuses a value %s and leaves it alone', (_what, make) => {
     const store = openConnectStore(SECRET)
@@ -156,7 +168,7 @@ describe('Connect store', () => {
     expect(localStorage.getItem(KEY)).toBeNull()
   })
 
-  it('neither writes nor listens after it is closed', () => {
+  it('neither writes nor listens after it is closed', async () => {
     const store = openConnectStore(SECRET)
     store.close()
     openConnectStore(SECRET).update(addApp())
@@ -164,6 +176,49 @@ describe('Connect store', () => {
 
     expect(store.read().apps).toEqual([])
     expect(() => store.update(addApp())).toThrow('closed')
+    await expect(store.flush()).rejects.toThrow('closed')
+    await expect(store.flushed()).rejects.toThrow('closed')
+    expect(disk.size).toBe(0)
+  })
+
+  it('flushes the payments encrypted, and ignores those of an earlier wallet', async () => {
+    const store = openConnectStore(SECRET)
+    expect(await store.flushed()).toEqual([])
+    store.update((state) => ({ ...state, payments: [payment('one')] }))
+    await store.flush()
+
+    expect(await store.flushed()).toEqual([payment('one')])
+    const [copy] = disk.values()
+    expect(copy).toBeTypeOf('string')
+    expect(copy).not.toContain(payment('one').address)
+    localStorage.clear()
+    expect(await openConnectStore(new Uint8Array(32).fill(8)).flushed()).toEqual([])
+  })
+
+  it.each(['garbage', cashSecretCipher(SECRET).encrypt('[{}]')])(
+    'refuses an unreadable payment journal',
+    async (bad) => {
+      const store = openConnectStore(SECRET)
+      await store.flush()
+      const [key] = disk.keys()
+      disk.set(key, bad)
+      vi.mocked(closeDatabase).mockClear()
+
+      await expect(store.flushed()).rejects.toThrow()
+
+      expect(disk.get(key)).toBe(bad)
+      expect(closeDatabase).toHaveBeenCalledExactlyOnceWith(KEY)
+    },
+  )
+
+  it('keeps every payment id of a live connection until it ends', () => {
+    const store = openConnectStore(SECRET)
+    const payments = Array.from({ length: 502 }, (_, i) => payment(String(i), i ? 'sent' : 'not-sent'))
+    store.update((state) => ({ ...state, apps: [app()], payments }))
+
+    expect(openConnectStore(SECRET).read().payments).toEqual(payments)
+    store.update((state) => endConnection(state, app().id, 'user', Date.now()))
+    expect(store.read().payments).toEqual(payments.slice(-500))
   })
 
   it('forgets handled requests after their time', () => {

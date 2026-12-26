@@ -43,6 +43,7 @@ import { stripProtocolIntentHash } from '../lib/appIntent'
 import { arkNoteInUrl } from '../lib/arknote'
 import { cashTokenInUrl, deepLinkInUrl } from '../lib/deepLink'
 import { assetNameChanged, referencedAssetIds } from '../lib/assets'
+import { clearAppPayments } from '../lib/connect/store'
 import { consoleError } from '../lib/logs'
 import { Tx, Vtxo, Wallet } from '../lib/types'
 import { activitiesToTxs, getActivities, mergeCashActivities } from '../lib/activityHistory'
@@ -1556,6 +1557,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     forgetLnurlSends()
     // clearStorage() wipes every key, so contacts and recents go with it.
     await clearStorage()
+    await clearAppPayments().catch((err) => consoleError(err, 'failed to clear the app payments'))
     await cashStoreRef.current?.clear()
     cashStoreRef.current = undefined
     cashRecordsRef.current = []

@@ -87,12 +87,13 @@ const write = (store: ConnectStore, payment: AppPayment): AppPayment => {
 }
 
 /** Sends once, and never again by itself. The page stops waiting after a minute while the service worker goes on, so
- * an error proves nothing: `unknown` is for `checkPayment`. Without an entry in the journal nothing is sent. */
+ * an error proves nothing: `unknown` is for `checkPayment`. Without an entry on the disk nothing is sent. */
 export const sendPayment = async (
   store: ConnectStore,
   wallet: Pick<IWallet, 'send'>,
   { id, app, address, amount, label, expiresAt }: PaymentOrder,
   { coins, fee }: PaymentPlan,
+  signal?: AbortSignal,
 ): Promise<AppPayment> => {
   const payment: AppPayment = {
     id,
@@ -118,26 +119,30 @@ export const sendPayment = async (
     return { ...payment, state: 'not-sent' }
   }
 
-  let result: AppPayment
+  let result: AppPayment = { ...payment, state: 'not-sent' }
   try {
-    const txid = await wallet.send({
-      recipients: [{ address, amount }],
-      selectedVtxos: coins,
-      validUntil: payment.validUntil,
-      maxChangeFee: fee,
-    })
-    result = { ...payment, state: 'sent', txid }
+    await store.flush()
+    if (!signal?.aborted && Date.now() < payment.validUntil * 1000) {
+      result = { ...payment, state: 'unknown' }
+      const txid = await wallet.send({
+        recipients: [{ address, amount }],
+        selectedVtxos: coins,
+        validUntil: payment.validUntil,
+        maxChangeFee: fee,
+      })
+      result = { ...payment, state: 'sent', txid }
+    }
   } catch (err) {
     report(err, 'An app payment failed')
-    const notSent = err instanceof Error && NOT_SENT.includes(err.name)
-    result = { ...payment, state: notSent ? 'not-sent' : 'unknown' }
+    if (err instanceof Error && NOT_SENT.includes(err.name)) result = { ...payment, state: 'not-sent' }
   }
   try {
-    return write(store, result)
+    result = write(store, result)
+    if (!isOpen(result)) await store.flush()
   } catch (err) {
     report(err, 'The end of an app payment cannot be written down')
-    return result
   }
+  return result
 }
 
 /** Asks the coins of a payment what became of it. It spends all of them or none. */
@@ -188,13 +193,28 @@ export const savePayment = (store: ConnectStore, checked: AppPayment): AppPaymen
   return write(store, { ...checked, state: taken ? 'not-sent' : 'unknown', txid: undefined })
 }
 
-/** At start: the payments whose end nobody knows. What an earlier page was sending is one of them now. */
-export const openPayments = (store: ConnectStore): AppPayment[] => {
+/** At start, before the first request is answered: the payments whose end nobody knows. What an earlier page was
+ * sending is one of them now. If the browser died, only the flushed payments may be left. */
+export const openPayments = async (store: ConnectStore): Promise<AppPayment[]> => {
+  const flushed = await store.flushed()
   store.update((state) => {
-    if (!state.payments.some((payment) => payment.state === 'sending')) return state
-    const payments = state.payments.map(
-      (payment): AppPayment => (payment.state === 'sending' ? { ...payment, state: 'unknown' } : payment),
-    )
+    const key = ({ app, id }: AppPayment) => `${app}:${id}`
+    const journal = new Map(state.payments.map((payment) => [key(payment), payment]))
+    let changed = false
+    for (const copy of flushed) {
+      const local = journal.get(key(copy))
+      if (local && (local.address !== copy.address || local.amount !== copy.amount)) {
+        throw new Error('The saved payments disagree')
+      }
+      if (!local || (isOpen(local) && !isOpen(copy))) {
+        journal.set(key(copy), copy)
+        changed = true
+      }
+    }
+    if (!changed && !state.payments.some((payment) => payment.state === 'sending')) return state
+    const payments = [...journal.values()]
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map((payment): AppPayment => (payment.state === 'sending' ? { ...payment, state: 'unknown' } : payment))
     return { ...state, payments }
   })
   return store.read().payments.filter(isOpen)
