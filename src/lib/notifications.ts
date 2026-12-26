@@ -1,4 +1,4 @@
-import { getTranslationDict } from './i18n'
+import { translate } from './i18n'
 import { getActiveLanguage } from './language'
 import { invokeHost, isNativeHost } from './nativeBridge'
 import { isNativeAndroid, isNativeIOS } from './nativePlatform'
@@ -30,9 +30,10 @@ export const sendNotification = (title: string, body: string) => {
       .then(async (native) => {
         if (!(await permissionGranted(native))) return
         if (isNativeAndroid()) {
+          const language = getActiveLanguage()
           await native.createChannel({
             id: 'wallet-activity',
-            name: getTranslationDict(getActiveLanguage()).native.notificationChannel,
+            name: translate(language, 'native.notificationChannel'),
             visibility: native.Visibility.Private,
           })
           native.sendNotification({ title, body, channelId: 'wallet-activity', visibility: native.Visibility.Private })

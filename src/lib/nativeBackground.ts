@@ -1,4 +1,4 @@
-import { getTranslationDict } from './i18n'
+import { translate } from './i18n'
 import { getActiveLanguage } from './language'
 import { invokeWalletHost, isNativeAndroid } from './nativePlatform'
 
@@ -16,12 +16,16 @@ export async function configureNativeBackground(
 ): Promise<BackgroundStatus | undefined> {
   if (!isNativeAndroid()) return
   const nextExpiryMs = Number.isFinite(nextRollover) && nextRollover > 0 ? nextRollover * 1000 : null
-  const { reminderChannel, reminderTitle, reminderDue, reminderExpired } =
-    getTranslationDict(getActiveLanguage()).native
+  const language = getActiveLanguage()
   return invokeWalletHost<BackgroundStatus>('configure_background', {
     enabled,
     nextExpiryMs,
-    messages: { channel: reminderChannel, title: reminderTitle, due: reminderDue, expired: reminderExpired },
+    messages: {
+      channel: translate(language, 'native.reminderChannel'),
+      title: translate(language, 'native.reminderTitle'),
+      due: translate(language, 'native.reminderDue'),
+      expired: translate(language, 'native.reminderExpired'),
+    },
   })
 }
 
