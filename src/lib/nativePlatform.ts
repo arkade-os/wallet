@@ -1,4 +1,7 @@
 import { invokeHost, isNativeHost } from './nativeBridge'
+import { ArkNote } from '@arkade-os/sdk'
+import { arkNoteInUrl } from './arknote'
+import { cashTokenInUrl } from './deepLink'
 import { parseAppIntent, protocolIntentSearch, toAppIntentState, type AppIntentState } from './appIntent'
 
 type Listener = { unregister(): Promise<void> }
@@ -41,7 +44,12 @@ export async function listenWalletHost(event: string, callback: (value: any) => 
   }
 }
 
-export function nativeAppIntent(raw: unknown): AppIntentState | undefined {
+export type NativeIntent =
+  | AppIntentState
+  | { status: 'cash'; token: string }
+  | { status: 'note'; note: string; satoshis: number }
+
+export function nativeAppIntent(raw: unknown): NativeIntent | undefined {
   if (typeof raw !== 'string' || raw.length > 6_000) return
   let url: URL
   try {
@@ -51,6 +59,7 @@ export function nativeAppIntent(raw: unknown): AppIntentState | undefined {
   }
   if (url.username || url.password || url.port) return
   let search: string | undefined
+  let fragment = ''
   if (url.protocol === 'bitcoin:' || url.protocol === 'lightning:') {
     const request =
       url.protocol === 'lightning:'
@@ -58,9 +67,23 @@ export function nativeAppIntent(raw: unknown): AppIntentState | undefined {
         : raw
     search = `?${new URLSearchParams({ action: 'send', request })}`
   } else if (url.protocol === 'web+arkade:' || url.protocol === 'arkade:') {
-    search = protocolIntentSearch(raw.replace(/^arkade:/i, 'web+arkade:'))
+    fragment = raw.replace(/^arkade:/i, 'web+arkade:')
+    search = protocolIntentSearch(fragment)
   } else if (url.protocol === 'https:' && url.hostname === 'arkade.money' && url.pathname === '/') {
     search = url.search
+    fragment = url.hash.slice(1)
+  }
+  if (!search && fragment) {
+    const token = cashTokenInUrl(fragment)
+    if (token) return { status: 'cash', token }
+    const note = arkNoteInUrl(fragment)
+    if (note) {
+      try {
+        return { status: 'note', note, satoshis: ArkNote.fromString(note).value }
+      } catch {
+        return { status: 'invalid', error: 'bad-request' }
+      }
+    }
   }
   if (!search) return
   const parsed = parseAppIntent(search)

@@ -77,7 +77,8 @@ import {
   DropdownMenuTrigger,
 } from '../../../components/ui/dropdown-menu'
 import { hapticLight } from '../../../lib/haptics'
-import { testDomains } from '../../../lib/constants'
+import { isMainnet, testDomains } from '../../../lib/constants'
+import { isNativeHost } from '../../../lib/nativeBridge'
 import UnverifiedBadge from '../../../components/UnverifiedBadge'
 import { useTranslation } from '../../../providers/language'
 import { CashContext } from '../../../providers/cash'
@@ -85,12 +86,6 @@ import ContactPicker from '../../../components/ContactPicker'
 import Checkbox from '../../../components/Checkbox'
 import InputContainer from '../../../components/InputContainer'
 import { contactForAddress, isReusableContact, sendDestination } from '../../../lib/contacts'
-
-const isProductionEnv = !testDomains.some((d) => window.location.hostname.includes(d))
-
-const brantaClient = new BrantaService({
-  environment: isProductionEnv ? BrantaEnvironment.Production : BrantaEnvironment.Staging,
-})
 
 const lnurlClient = createLnurlClient()
 
@@ -189,6 +184,12 @@ function AssetIcon({ asset }: { asset: AssetOption | null }) {
 
 export default function SendForm() {
   const { operatorInfo } = useContext(OperatorContext)
+  const brantaClient = useMemo(() => {
+    const production = isNativeHost()
+      ? isMainnet(operatorInfo.network)
+      : !testDomains.some((domain) => window.location.hostname.includes(domain))
+    return new BrantaService({ environment: production ? BrantaEnvironment.Production : BrantaEnvironment.Staging })
+  }, [operatorInfo.network])
   const { config, effectiveTheme, useFiat } = useContext(ConfigContext)
   const { toFiat, fromFiat, fiatDecimals } = useContext(FiatContext)
   const { appIntent, sendInfo, resetFlow, setNoteInfo, setSendInfo } = useContext(FlowContext)
@@ -589,7 +590,7 @@ export default function SendForm() {
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [rawScanData, recipient])
+  }, [rawScanData, recipient, brantaClient])
 
   // check lnurl limits
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { ErrorEvent } from '@sentry/react'
 import { isProduction, scrubBreadcrumb, scrubEvent, shouldInitializeSentry, walletFingerprint } from '../../lib/sentry'
 import fixtures from '../fixtures.json'
@@ -24,6 +24,19 @@ describe('Sentry utilities', () => {
   })
 
   describe('isProduction', () => {
+    it.each(['localhost', 'tauri.localhost'])('uses build mode on a native %s origin', (hostname) => {
+      Object.defineProperty(window, 'location', { value: { ...window.location, hostname }, writable: true })
+      vi.stubGlobal('__ARKADE_NATIVE__', { version: 1 })
+      try {
+        vi.stubEnv('PROD', true)
+        expect(isProduction()).toBe(true)
+        vi.stubEnv('PROD', false)
+        expect(isProduction()).toBe(false)
+      } finally {
+        vi.unstubAllEnvs()
+        vi.unstubAllGlobals()
+      }
+    })
     it('should return false for localhost', () => {
       Object.defineProperty(window, 'location', {
         value: {
@@ -149,6 +162,15 @@ describe('Sentry utilities', () => {
   })
 
   describe('scrubEvent', () => {
+    it('removes bearer vouchers and notes but keeps unrelated UI fields', () => {
+      const event = scrubEvent({
+        type: undefined,
+        message: 'web+arkade://tarkadecash1abcDEF123',
+        extra: { spinner: 'waiting', pinCode: 'hidden', other: 'arknote' + 'a'.repeat(49) },
+      })
+      expect(event.message).toBe('web+arkade://[redacted]')
+      expect(event.extra).toEqual({ spinner: 'waiting', pinCode: '[redacted]', other: '[redacted]' })
+    })
     const arkAddress = fixtures.lib.address.ark[0].address
     const script = fixtures.lib.address.ark[0].vtxoTaprootKey
 

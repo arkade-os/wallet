@@ -72,7 +72,9 @@ Cold/warm bitcoin, lightning, arkade and web+arkade links enter the existing
 confirmation flow. Desktop uses Tauri deep-link/single-instance support. OS handler
 association requires installation/desktop integration; raw binaries do not register
 themselves as defaults. HTTPS App Links/Universal Links need a domain association.
-Requests wait behind an active request/sheet and require **Open request**. Handoffs
+Notes and vouchers open their review pages once the wallet is unlocked. Requests wait
+behind an active request or sheet and require **Open request**. The app keeps the latest
+eight waiting links in memory and shows a warning if an older link was dropped. Handoffs
 are held in memory and are not durable across process/document loss. The app takes each
 link once, so a page reload does not open it again. External pages open outside the
 privileged WebView; a link never authorizes payment.
@@ -184,9 +186,8 @@ repository variables with the same names. A pull request from a fork cannot read
 CI uses Mutinynet when there is no operator. Everybody can read the values in the app, so
 never put a secret there.
 
-With a DSN, only Windows and Android send crash reports. The other platforms load the page
-from `localhost`, which the wallet treats as a development machine. The support chat does
-not work in the native app: the content policy blocks its script.
+With a DSN, packaged production builds can send crash reports on all platforms.
+Payment verification selects the service for the wallet’s network.
 
 ## CI binary downloads
 

@@ -1,4 +1,5 @@
 import { StrictMode, useState, type ReactNode, type SetStateAction } from 'react'
+import { ArkNote } from '@arkade-os/sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import NativeAppShell from '../../components/NativeAppShell'
@@ -198,6 +199,53 @@ it('serializes desktop cold and warm drains and preserves first-active/latest-in
   wallet.finishRequest()
   fireEvent.click(screen.getByRole('button', { name: 'Open request' }))
   expect(wallet.accepted).toHaveBeenLastCalledWith({ status: 'send', request: latest, callback: undefined })
+  wallet.finishRequest()
+  fireEvent.click(screen.getByRole('button', { name: 'Open request' }))
+  expect(wallet.accepted).toHaveBeenLastCalledWith({ status: 'send', request: second, callback: undefined })
+  expect(screen.queryByText('Open request')).toBeNull()
+})
+
+it('warns when more links arrive than the waiting list can hold', async () => {
+  const wallet = requestWallet(Pages.SendForm)
+  await openLinks('intent', ...Array.from({ length: 10 }, (_, n) => payment + '&label=' + n))
+  expect(wallet.accepted).not.toHaveBeenCalled()
+  expect(screen.getByRole('status')).toHaveTextContent('Some earlier requests were dropped')
+})
+
+it('opens notes and vouchers only after unlock, without putting them in the URL', async () => {
+  const navigate = vi.fn()
+  const setNoteInfo = vi.fn()
+  const pendingCashToken = { current: '' }
+  const note = new ArkNote(new Uint8Array(32).fill(222), 100).toString()
+  function tree(locked: boolean) {
+    return (
+      <WalletContext.Provider
+        value={{
+          ...mockWalletContextValue,
+          dataReady: true,
+          authState: locked ? 'locked' : 'authenticated',
+          pendingCashToken,
+        }}
+      >
+        <FlowContext.Provider value={{ ...mockFlowContextValue, setNoteInfo }}>
+          <NavigationContext.Provider value={{ ...mockNavigationContextValue, screen: Pages.Wallet, navigate }}>
+            <NativeAppShell>Wallet</NativeAppShell>
+          </NavigationContext.Provider>
+        </FlowContext.Provider>
+      </WalletContext.Provider>
+    )
+  }
+  const view = render(tree(true))
+  await openLinks('intent', 'web+arkade://' + note)
+  expect(setNoteInfo).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: 'Open request' })).toBeDisabled()
+  view.rerender(tree(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Open request' }))
+  expect(setNoteInfo).toHaveBeenCalledExactlyOnceWith({ note, satoshis: 100 })
+  await openLinks('intent', 'https://arkade.money/#tarkadecash1fixture')
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(Pages.CashClaim)
+  expect(pendingCashToken.current).toBe('tarkadecash1fixture')
+  expect(window.location.hash).toBe('')
 })
 
 it('does not let late StrictMode desktop listener registration consume the cold request again', async () => {

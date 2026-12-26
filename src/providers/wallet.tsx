@@ -766,8 +766,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       try {
         const { value } = ArkNote.fromString(note)
         setNoteInfo({ note, satoshis: value })
-      } catch (err) {
-        consoleError(err, 'error decoding ark note ')
+      } catch {
+        consoleError(new Error('Invalid note'), 'error decoding ark note ')
       }
     }
     pendingCashToken.current = cashTokenInUrl()
@@ -777,10 +777,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     // Precedence is given to NoteInfo, but they are mutually exclusive because depend on window.location.hash
     if (!initialized || !dataReady) return
-    if (pendingCashToken.current && !cashDeepLinkHandled.current) {
+    if (!cashDeepLinkHandled.current) {
       cashDeepLinkHandled.current = true
-      navigate(Pages.CashClaim)
-      return
+      if (pendingCashToken.current) {
+        navigate(Pages.CashClaim)
+        return
+      }
     }
     if (noteInfo.satoshis) {
       // if voucher present, go to redeem page
