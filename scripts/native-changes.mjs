@@ -25,6 +25,7 @@ const nativePaths = [
   'src/lib/notifications.ts',
   'src/lib/secretStore.ts',
   'src/lib/share.ts',
+  'src/lib/signers/',
   'src/lib/walletRuntime.ts',
   'vite.config.ts',
   'vite.worker.config.ts',

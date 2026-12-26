@@ -144,6 +144,19 @@ jobs:
             gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets --method org.freedesktop.Secret.Service.SetAlias default /org/freedesktop/secrets/collection/login >/dev/null
             cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
           '
+      - name: Exercise the smart card plugin through PC/SC
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install -y pcscd vsmartcard-vpcd
+          sudo systemctl stop pcscd.socket pcscd.service
+          options=()
+          if pcscd --help 2>&1 | grep -q -- --disable-polkit; then options+=(--disable-polkit); fi
+          sudo pcscd --foreground "${options[@]}" &
+          daemon=$!
+          trap 'sudo kill "$daemon" 2>/dev/null || true' EXIT
+          timeout 20 bash -c 'until grep -q :8C7B /proc/net/tcp; do sleep 0.25; done'
+          cargo test --manifest-path src-tauri/Cargo.toml --locked -p tauri-plugin-smartcard -- --ignored a_card_works_through_the_real_service
       - name: Collect desktop binaries and checksums
         run: python scripts/native-artifacts.py ${{ matrix.platform }} --output native-artifacts/${{ matrix.artifact }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -162,12 +175,33 @@ jobs:
           manifest-path: src-tauri/Cargo.toml
 
   android:
+    name: Android ${{ matrix.abi }}
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: universal-debug
+            target: aarch64 armv7 i686 x86_64
+            rust_target: aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          - abi: arm64
+            target: aarch64
+            rust_target: aarch64-linux-android
+          - abi: armv7
+            target: armv7
+            rust_target: armv7-linux-androideabi
+          - abi: i686
+            target: i686
+            rust_target: i686-linux-android
+          - abi: x86_64
+            target: x86_64
+            rust_target: x86_64-linux-android
     env:
       CARGO_BUILD_JOBS: '2'
+      ANDROID_PACKAGE: android-${{ matrix.abi }}${{ matrix.abi != 'universal-debug' && '-release' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -195,32 +229,48 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          rustup target add ${{ matrix.rust_target }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:native
       - run: python scripts/native-artifacts.check.py
       - name: Initialize and prepare Android host
         run: pnpm native:android:init
       - name: Build universal debug APK
-        run: pnpm native:android:build --debug --apk --ci --target aarch64 armv7 i686 x86_64 -- --locked
-      - name: Test the Android wallet plugin
+        if: matrix.abi == 'universal-debug'
+        run: pnpm native:android:build --debug --apk --ci --target ${{ matrix.target }} -- --locked
+      - name: Test the Android wallet and smart card plugins
+        if: matrix.abi == 'universal-debug'
         working-directory: src-tauri/gen/android
-        run: ./gradlew --no-daemon :tauri-plugin-wallet:testDebugUnitTest
-      - name: Verify APK architectures and collect checksums
-        run: python scripts/native-artifacts.py android --output native-artifacts/android-universal-debug
+        run: ./gradlew --no-daemon :tauri-plugin-wallet:testDebugUnitTest :tauri-plugin-smartcard:testDebugUnitTest
+      - name: Verify universal APK architectures and collect checksums
+        if: matrix.abi == 'universal-debug'
+        run: python scripts/native-artifacts.py android --output "native-artifacts/$ANDROID_PACKAGE"
+      - name: Build an unsigned release APK for one ABI
+        if: matrix.abi != 'universal-debug'
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+        run: pnpm native:android:build --apk --split-per-abi --ci --target ${{ matrix.target }} -- --locked
+      - name: Verify the release ABI and collect checksums
+        if: matrix.abi != 'universal-debug'
+        run: python scripts/native-artifacts.py android-abi/${{ matrix.abi }} --output "native-artifacts/$ANDROID_PACKAGE"
+      - name: Check that shrinking kept both wallet plugins
+        if: matrix.abi != 'universal-debug'
+        # The host loads the plugins by their class names.
+        run: |
+          apk="native-artifacts/$ANDROID_PACKAGE/Arkade-$ANDROID_PACKAGE-unsigned.apk"
+          unzip -p "$apk" 'classes*.dex' | grep -aFc 'Lio/arkade/wallet/WalletPlugin;'
+          unzip -p "$apk" 'classes*.dex' | grep -aFc 'Lio/arkade/smartcard/SmartcardPlugin;'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.PUBLISH_PACKAGES == 'true'
         with:
-          name: Arkade-android-universal-debug
-          path: native-artifacts/android-universal-debug/
+          name: Arkade-${{ env.ANDROID_PACKAGE }}
+          path: native-artifacts/${{ env.ANDROID_PACKAGE }}/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - name: Build a release APK, which shrinks the code
-        run: pnpm native:android:build --apk --ci --target aarch64 -- --locked
-      - name: Check that shrinking kept the wallet plugin
-        # The host loads the plugin by its class name.
-        run: unzip -p src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk 'classes*.dex' | grep -ac 'Lio/arkade/wallet/WalletPlugin;'
 
   ios:
     name: iOS simulator
@@ -242,6 +292,8 @@ jobs:
       - run: rustup toolchain install --no-self-update
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:native:platforms
+      - name: Test the smart card NFC session
+        run: bash src-tauri/plugins/smartcard/ios/scripts/test-state.sh
       - name: Install Xcode project generator
         run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: Select installed simulator and Rust target
