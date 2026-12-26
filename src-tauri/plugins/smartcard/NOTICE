@@ -1,0 +1,23 @@
+Satochip protocol implementation
+
+src/satochip.rs adapts protocol framing, command construction, parsing and the
+wire behaviour of the secure channel from Satochip-Java:
+https://github.com/Toporin/Satochip-Java
+Revision ad297f14d1dbc0bb6f09e6ba17ca468f945d2a62 (Apache License, Version 2.0).
+src/satochip/vendor.json holds the answers of that client to synthetic keys.
+
+Upstream author attribution: Satochip Development Team / Toporin.
+The complete Apache license is included alongside this file as LICENSE and
+applies to this crate.
+
+This version is written in Rust. It accepts the replies of the applet from
+version 0.16-0.1 on, checks the size of every field and every signature of the
+card, sends each command once and never keeps a PIN.
+
+It includes no source from the applet itself, which has another license, and
+none from the separately published SatochipSwift project. src/fake.rs, the card of
+the tests, follows the behaviour of the applet and has none of its source.
+
+The identity key of a card is no attestation of its manufacturer. The replies of
+the applet have no message authentication code; signed values and signatures are
+checked instead.

@@ -22,6 +22,12 @@ test('native host forbids remote frames and grants platform access only to local
     if (capability.identifier === 'native-wallet') {
       assert.ok(capability.permissions.includes('wallet:allow-secret-get'))
       assert.ok(capability.permissions.includes('wallet-sql:allow-restore'))
+      const smartcard = capability.permissions.filter((permission) => permission.startsWith('smartcard:'))
+      const commands = ['available', 'open', 'setup', 'sign', 'close']
+      assert.deepEqual(
+        smartcard,
+        commands.map((command) => `smartcard:allow-${command}`),
+      )
     }
   }
 })
