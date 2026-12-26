@@ -27,7 +27,7 @@ export interface PaymentPlan {
   fee: number
 }
 
-/** What the user has approved. */
+/** The app's order with the identity and deadline of its request. */
 export interface PaymentOrder extends Pick<AppPayment, 'id' | 'app' | 'address' | 'amount' | 'label'> {
   /** End of the request, Unix milliseconds. */
   expiresAt: number
@@ -73,12 +73,51 @@ export const planPayment = async (
   return first && { coins: first.coins, fee: first.change }
 }
 
-/** Returns what the journal says then: a payment that was sent stays sent. */
+const recordOrder = (store: ConnectStore, payment: AppPayment): AppPayment | undefined => {
+  let known: AppPayment | undefined
+  store.update((state) => {
+    known = state.payments.find(isSame(payment))
+    return known ? state : { ...state, payments: [...state.payments, payment] }
+  })
+  return known
+}
+
+const checkOrder = (known: AppPayment, order: Pick<AppPayment, 'address' | 'amount'>): AppPayment => {
+  if (known.address !== order.address || known.amount !== order.amount) throw new Error('Payment details changed')
+  return known
+}
+
+/** A refusal is final for this connection and id, even if an older request arrives after a restart. */
+export const refusePayment = async (
+  store: ConnectStore,
+  { id, app, address, amount, label, expiresAt }: PaymentOrder,
+  refusal: NonNullable<AppPayment['refusal']>,
+): Promise<AppPayment> => {
+  const payment: AppPayment = {
+    id,
+    app,
+    address,
+    amount,
+    label,
+    fee: 0,
+    coins: [],
+    state: 'not-sent',
+    refusal,
+    validUntil: Math.floor(expiresAt / 1000),
+    createdAt: Date.now(),
+  }
+  const known = recordOrder(store, payment)
+  if (known) checkOrder(known, payment)
+  if (!known || known.state === 'not-sent') await store.flush()
+  return known ?? payment
+}
+
+/** Returns what the journal says then: a payment that was sent or refused stays that way. */
 const write = (store: ConnectStore, payment: AppPayment): AppPayment => {
   let saved = payment
   store.update((state) => {
     const before = state.payments.find(isSame(payment))
-    if (before?.state === 'sent') saved = before
+    if (before?.state === 'sent' || before?.refusal) saved = before
     if (before?.state === saved.state) return state
     const others = state.payments
     return { ...state, payments: before ? others.map((it) => (it === before ? saved : it)) : [...others, saved] }
@@ -107,17 +146,14 @@ export const sendPayment = async (
     validUntil: Math.floor(expiresAt / 1000),
     createdAt: Date.now(),
   }
+  let known: AppPayment | undefined
   try {
-    let known: AppPayment | undefined
-    store.update((state) => {
-      known = state.payments.find(isSame(payment))
-      return known ? state : { ...state, payments: [...state.payments, payment] }
-    })
-    if (known) return known
+    known = recordOrder(store, payment)
   } catch (err) {
     report(err, 'An app payment was not sent, because it cannot be written down')
     return { ...payment, state: 'not-sent' }
   }
+  if (known) return checkOrder(known, payment)
 
   let result: AppPayment = { ...payment, state: 'not-sent' }
   try {
@@ -151,6 +187,7 @@ export const checkPayment = async (
   payment: AppPayment,
   now: number,
 ): Promise<AppPayment> => {
+  if (!isOpen(payment)) return payment
   const unknown: AppPayment = { ...payment, state: 'unknown' }
   const notSent: AppPayment = { ...payment, state: 'not-sent' }
   try {
@@ -203,9 +240,7 @@ export const openPayments = async (store: ConnectStore): Promise<AppPayment[]> =
     let changed = false
     for (const copy of flushed) {
       const local = journal.get(key(copy))
-      if (local && (local.address !== copy.address || local.amount !== copy.amount)) {
-        throw new Error('The saved payments disagree')
-      }
+      if (local) checkOrder(local, copy)
       if (!local || (isOpen(local) && !isOpen(copy))) {
         journal.set(key(copy), copy)
         changed = true
@@ -230,7 +265,8 @@ export const earlierPayment = (
   const possible = payments.filter((it) => it.state !== 'not-sent')
   const same = possible.filter((it) => it.address === address && it.amount === amount)
   return (
-    same.filter((it) => it.id === id || isOpen(it) || now - it.createdAt < REPEAT_MS).pop() ??
+    possible.filter((it) => it.id === id).pop() ??
+    same.filter((it) => isOpen(it) || now - it.createdAt < REPEAT_MS).pop() ??
     possible.filter((it) => it.app === app && isOpen(it)).pop()
   )
 }

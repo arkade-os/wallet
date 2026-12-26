@@ -7,6 +7,7 @@ import {
   knownPayment,
   openPayments,
   planPayment,
+  refusePayment,
   savePayment,
   sendPayment,
 } from '../../../lib/connect/payments'
@@ -117,6 +118,75 @@ describe('planPayment', () => {
   it('keeps small change if the operator accepts it, but not with assets', async () => {
     expect(await pay1000([coin(A, 1001)], 1n)).toEqual({ coins: [A], fee: 0 })
     expect(await pay1000([withAsset(A, 1329)], 1n)).toBeUndefined()
+  })
+})
+
+describe('refusePayment', () => {
+  it.each(['USER_REJECTED', 'INSUFFICIENT_BALANCE', 'PAYMENT_FAILED'] as const)(
+    'keeps %s after a restart and an older request with the same id',
+    async (refusal) => {
+      const store = openConnectStore(SECRET)
+      const send = vi.fn().mockResolvedValue(TX)
+      const refused = await refusePayment(store, order, refusal)
+      expect(refused).toEqual(payment({ state: 'not-sent', coins: [], refusal }))
+      expect(await store.flushed()).toEqual([refused])
+      store.close()
+      localStorage.clear()
+
+      const next = openConnectStore(SECRET)
+      expect(await openPayments(next)).toEqual([])
+      expect(knownPayment(next.read().payments, order)).toEqual({ is: 'same', payment: refused })
+      expect(await refusePayment(next, order, 'PAYMENT_FAILED')).toEqual(refused)
+      expect(await sendPayment(next, { send }, order, plan)).toEqual(refused)
+      expect(send).not.toHaveBeenCalled()
+      expect(saved()).toEqual([refused])
+    },
+  )
+
+  it('does not turn a payment already under way or sent into a refusal', async () => {
+    const store = openConnectStore(SECRET)
+    const pending = sendPayment(store, { send: vi.fn().mockResolvedValue(TX) }, order, plan)
+
+    expect((await refusePayment(store, order, 'USER_REJECTED')).state).toBe('sending')
+    const sent = await pending
+    expect(await refusePayment(store, order, 'USER_REJECTED')).toEqual(sent)
+    expect(saved()).toEqual([sent])
+  })
+
+  it('rechecks after approval, even before a storage event reaches this tab', async () => {
+    const store = openConnectStore(SECRET)
+    const send = vi.fn().mockResolvedValue(TX)
+    const refused = await refusePayment(openConnectStore(SECRET), order, 'USER_REJECTED')
+
+    expect(await sendPayment(store, { send }, order, plan)).toEqual(refused)
+    expect(savePayment(store, payment())).toEqual(refused)
+    expect(send).not.toHaveBeenCalled()
+    expect((await sendPayment(store, { send }, { ...order, app: 'app-2' }, plan)).state).toBe('sent')
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('never returns a receipt for a different order with the same id', async () => {
+    const store = openConnectStore(SECRET)
+    const send = vi.fn().mockResolvedValue(TX)
+    const sent = await sendPayment(store, { send }, order, plan)
+
+    await expect(sendPayment(store, { send }, { ...order, amount: 5 }, plan)).rejects.toThrow()
+    await expect(refusePayment(store, { ...order, address: 'another' }, 'PAYMENT_FAILED')).rejects.toThrow()
+    expect(saved()).toEqual([sent])
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('does not confirm a refusal before the disk accepts it', async () => {
+    const store = openConnectStore(SECRET)
+    vi.spyOn(disk, 'set').mockImplementationOnce(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+
+    await expect(refusePayment(store, order, 'USER_REJECTED')).rejects.toThrow('full')
+    expect(await store.flushed()).toEqual([])
+    const retried = await refusePayment(store, order, 'PAYMENT_FAILED')
+    expect(retried.refusal).toBe('USER_REJECTED')
+    expect(await store.flushed()).toEqual([retried])
   })
 })
 
@@ -398,6 +468,7 @@ describe('earlierPayment', () => {
     ['the same payment', {}, 9],
     ['the same payment to an app that is connected again', { app: 'app-2' }, 9],
     ['the same order of an app that is connected again', { app: 'app-2', id: 'order-2' }, 600],
+    ['the same id after pairing again with a new address', { app: 'app-2', id: 'order-2', address: 'other' }, 600],
     ['the same open payment of any age and app', { app: 'app-2', state: 'unknown' }, 600],
     ['any open payment of this app', { amount: 5, address: 'tark1other', state: 'unknown' }, 600],
     ['a payment that is being sent', { amount: 5, state: 'sending' }, 1],
