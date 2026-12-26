@@ -9,6 +9,15 @@ import { resolvePlatform, stageIosResources, tauriArguments } from './native-cro
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
 
+test('the simulator Keychain test app generates a scene manifest and keeps its isolated entitlements', () => {
+  const project = json('../src-tauri/ios/wallet-tests/project.json')
+  const settings = { ...project.settings.base, ...project.targets.KeychainTestHost.settings.base }
+  assert.equal(settings.SUPPORTED_PLATFORMS, 'iphonesimulator')
+  assert.equal(settings.GENERATE_INFOPLIST_FILE, 'YES')
+  assert.equal(settings.INFOPLIST_KEY_UIApplicationSceneManifest_Generation, 'YES')
+  assert.equal(settings.CODE_SIGN_ENTITLEMENTS, 'TestHost.entitlements')
+})
+
 test('stages the privacy manifest and camera translations before XcodeGen without overwriting existing files', () => {
   const root = mkdtempSync(join(tmpdir(), 'arkade-ios-'))
   try {
