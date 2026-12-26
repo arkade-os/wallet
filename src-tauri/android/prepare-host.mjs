@@ -28,6 +28,15 @@ export async function prepareAndroidHost(projectDirectory) {
   }
   let preparedManifest = manifest
   const additions = []
+  if (!manifest.includes('android:name="android.permission.NFC"')) {
+    additions.push('    <uses-permission android:name="android.permission.NFC" />')
+  }
+  const nfc = manifest.match(/<uses-feature\b[^>]*android:name="android\.hardware\.nfc"[^>]*>/g) ?? []
+  if (!nfc.length) {
+    additions.push('    <uses-feature android:name="android.hardware.nfc" android:required="false" />')
+  } else if (nfc.length !== 1 || !nfc[0].includes('android:required="false"')) {
+    throw new Error('Expected optional NFC in the Android manifest.')
+  }
   if (!manifest.includes('android:name="android.permission.CAMERA"')) {
     additions.push('    <uses-permission android:name="android.permission.CAMERA" />')
   }
@@ -89,7 +98,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const projectDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '../gen/android')
   try {
     await prepareAndroidHost(projectDirectory)
-    console.log('Android host prepared: SDK 36, optional QR camera, and AndroidX.')
+    console.log('Android host prepared: SDK 36, optional QR camera and NFC, and AndroidX.')
   } catch (error) {
     console.error(`Android host preparation failed: ${error instanceof Error ? error.message : String(error)}`)
     console.error('Run pnpm exec tauri android init first; a changed template needs review before building.')

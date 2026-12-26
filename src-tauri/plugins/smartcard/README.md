@@ -69,9 +69,8 @@ The session also ends when the page starts to load again and when the window clo
 ## Phones
 
 Kotlin (`io.arkade.smartcard.SmartcardPlugin`) and Swift (`init_plugin_smartcard`) only connect to a
-card and move bytes. They do not read commands or replies and never log them. **Both are not written
-yet, and the phone apps do not start without them.** The folders go into `build.rs` with
-`.android_path("android")` and `.ios_path("ios")`.
+card and move bytes. They never log commands or replies. Android uses foreground reader mode with
+optional NFC. The generated manifest has no intent filter for cards. The iPhone bridge is pending.
 
 Rust calls these methods. The page cannot, because no permission names them.
 
@@ -112,6 +111,10 @@ Other cards stay as they are: each one is asked once, over a shared connection, 
 application. Only the card that has it is taken for this app alone, and it is reset at the end.
 
 ## Tests
+
+After `pnpm native:android:init` and the debug APK build, run
+`./gradlew --no-daemon :tauri-plugin-smartcard:testDebugUnitTest` in `src-tauri/gen/android`.
+The tests use fake tags and a controlled clock.
 
 `cargo test -p tauri-plugin-smartcard` needs neither a reader nor a card. The card of the tests is
 `src/fake.rs`.
