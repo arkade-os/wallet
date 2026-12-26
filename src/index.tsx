@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import './tokens.css'
 import './app.css'
@@ -26,6 +27,10 @@ import { BackupProvider } from './providers/backup'
 import { LanguageProvider } from './providers/language'
 import { CashProvider } from './providers/cash'
 import { reloadOnWorkerTakeover } from './lib/serviceWorkerTakeover'
+import { takeLaunchLink } from './lib/connect/links'
+
+// First of all: error reports and analytics carry the URL.
+takeLaunchLink()
 
 // On takeover, not on updatefound: a page reloaded while the new worker still installs boots against the
 // old one, which skipWaiting then retires mid-init, leaving "Connecting to service worker" for the 30s timeout.
@@ -43,6 +48,19 @@ if (shouldInitializeSentry(sentryDsn)) {
     beforeSend,
     beforeBreadcrumb: scrubBreadcrumb,
   })
+}
+
+/** Plausible reports the whole URL, and the hash of a launch link can be money: Arkade Cash or a note. The last
+ * sibling runs its effect after all the providers before it, and WalletProvider's effect empties the hash. */
+const Analytics = () => {
+  useEffect(() => {
+    if (window.location.hash) return
+    const script = document.createElement('script')
+    script.src = 'https://plausible.io/js/script.js'
+    script.dataset.domain = 'arkade.money'
+    document.head.append(script)
+  }, [])
+  return null
 }
 
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement)
@@ -89,6 +107,7 @@ root.render(
         </LanguageProvider>
       </ConfigProvider>
     </NavigationProvider>
+    <Analytics />
   </DevModeProvider>,
   // </React.StrictMode>,
 )

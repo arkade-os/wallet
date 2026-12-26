@@ -39,6 +39,7 @@ import { OperatorContext } from './operator'
 import { AssetsContext } from './assets'
 import { NotificationsContext } from './notifications'
 import { FlowContext, type InitInfo } from './flow'
+import { stripProtocolIntentHash } from '../lib/appIntent'
 import { arkNoteInUrl } from '../lib/arknote'
 import { cashTokenInUrl, deepLinkInUrl } from '../lib/deepLink'
 import { assetNameChanged, referencedAssetIds } from '../lib/assets'
@@ -755,7 +756,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       }
     }
     pendingCashToken.current = cashTokenInUrl()
-    window.location.hash = ''
+    // Not `location.hash = ''`, which keeps the launch URL in the history: a cash token in it is money.
+    stripProtocolIntentHash()
   }, [])
 
   useEffect(() => {

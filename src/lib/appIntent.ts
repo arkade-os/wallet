@@ -219,7 +219,7 @@ export const readInitialAppIntent = (): AppIntentState | undefined => {
   return toAppIntentState(parsed)
 }
 
-const protocolFragment = (hash: string): string | undefined => {
+export const protocolFragment = (hash: string): string | undefined => {
   let fragment = hash.startsWith('#') ? hash.slice(1) : hash
   if (!fragment) return undefined
   if (fragment.toLowerCase().startsWith('web+arkade:')) return fragment
@@ -277,7 +277,7 @@ export const openInstalledApp = (
   return 'opened'
 }
 
-const stripProtocolIntentHash = (): void => {
+export const stripProtocolIntentHash = (): void => {
   const url = new URL(window.location.href)
   if (!url.hash) return
   window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`)
