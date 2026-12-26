@@ -114,6 +114,14 @@ Use the matching OS/architecture. See [`src-tauri/README.md`](../src-tauri/READM
 The minimum versions are Android 10, iOS 15 and macOS 11. A build without `--debug` needs
 the operator URL. See [Deployment values](#deployment-values).
 
+On a new iOS project, `pnpm native:ios:init` copies the privacy manifest and Spanish
+and Portuguese camera prompts into `gen/apple/Sources` before XcodeGen runs. For an
+existing project, copy any missing files from `src-tauri/ios/resources` into that
+folder and add them to the app target's Copy Bundle Resources phase in Xcode.
+`pnpm native:ios:prepare --check` verifies the manifest's resource entry and the
+[Apple API reasons](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons)
+for local SQLite files, user-selected backups and elapsed time.
+
 `rust-toolchain.toml` pins the Rust compiler, and rustup installs it on the first use.
 CI refuses a `Cargo.lock` that does not match, Rust code that is not formatted or has
 Clippy warnings, and crates with a known vulnerability. Clippy runs on the desktop systems,

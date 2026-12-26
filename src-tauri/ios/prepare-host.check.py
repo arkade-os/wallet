@@ -19,7 +19,11 @@ class IosHostTests(unittest.TestCase):
         app.mkdir()
         project = root / "arkade.xcodeproj"
         project.mkdir()
+        (root / "Sources").mkdir()
+        manifest = "PrivacyInfo.xcprivacy"
+        (root / "Sources" / manifest).write_bytes((SOURCE / "resources" / manifest).read_bytes())
         (project / "project.pbxproj").write_text(
+            '/* PrivacyInfo.xcprivacy in Resources */\n'
             'CODE_SIGN_ENTITLEMENTS = "arkade_iOS/arkade_iOS.entitlements";\n'
             'IPHONEOS_DEPLOYMENT_TARGET = 15.0;\n', encoding="utf-8"
         )
@@ -34,8 +38,13 @@ class IosHostTests(unittest.TestCase):
             root = Path(directory)
             app, project = self.fixture(root)
             project_before = (project / "project.pbxproj").read_bytes()
+            manifest = root / "Sources" / "PrivacyInfo.xcprivacy"
+            custom = host.read_plist(manifest)
+            custom["NSPrivacyTracking"] = False
+            manifest.write_bytes(plistlib.dumps(custom))
             host.prepare(root)
             host.prepare(root, check=True)
+            self.assertEqual(host.read_plist(manifest), custom)
             info = host.read_plist(app / "Info.plist")
             self.assertEqual(info["ExistingWork"], "retained")
             scene = info["UIApplicationSceneManifest"]
@@ -51,6 +60,31 @@ class IosHostTests(unittest.TestCase):
             bytes_before = (app / "Info.plist").read_bytes()
             host.prepare(root)
             self.assertEqual((app / "Info.plist").read_bytes(), bytes_before)
+
+    def test_privacy_manifest_covers_local_data_and_user_selected_files(self):
+        manifest = host.read_plist(SOURCE / "resources" / "PrivacyInfo.xcprivacy")
+        reasons = {entry["NSPrivacyAccessedAPIType"]: entry["NSPrivacyAccessedAPITypeReasons"]
+                   for entry in manifest["NSPrivacyAccessedAPITypes"]}
+        self.assertEqual(reasons["NSPrivacyAccessedAPICategoryFileTimestamp"], ["C617.1", "3B52.1"])
+        self.assertEqual(reasons["NSPrivacyAccessedAPICategorySystemBootTime"], ["35F9.1"])
+
+    def test_missing_or_unbundled_manifest_is_refused_before_any_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app, project = self.fixture(root)
+            info_before = (app / "Info.plist").read_bytes()
+            manifest = root / "Sources" / "PrivacyInfo.xcprivacy"
+            manifest.write_bytes(plistlib.dumps({}))
+            with self.assertRaisesRegex(ValueError, "Review Sources/PrivacyInfo"):
+                host.prepare(root)
+            manifest.unlink()
+            with self.assertRaisesRegex(ValueError, "regular generated plist"):
+                host.prepare(root)
+            pbx = project / "project.pbxproj"
+            pbx.write_text(pbx.read_text().replace("PrivacyInfo.xcprivacy in Resources", ""))
+            with self.assertRaisesRegex(ValueError, "Copy Bundle Resources"):
+                host.prepare(root)
+            self.assertEqual((app / "Info.plist").read_bytes(), info_before)
 
     def test_conflicting_backup_policy_fails_before_any_write(self):
         with tempfile.TemporaryDirectory() as directory:
