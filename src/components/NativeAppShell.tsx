@@ -30,6 +30,7 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
   const [queue, setQueue] = useState<NativeIntent[]>([])
   const [incoming] = queue
   const [overflow, setOverflow] = useState(false)
+  const [linkFailed, setLinkFailed] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [resumeCount, setResumeCount] = useState(0)
   const overlayCount = useSyncExternalStore(subscribeNativeBack, getNativeBackCount)
@@ -101,6 +102,7 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
         .catch(consoleError)
       return reads
     }
+    void listen('link-error', () => setLinkFailed(true)).catch(consoleError)
     void listen('intent', () => void readPending())
       .then(readPending)
       .catch(consoleError)
@@ -118,6 +120,12 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
   if (!isNativeHost()) return <>{children}</>
   return (
     <div className='native-app-shell'>
+      {linkFailed ? (
+        <div role='alert' className='native-incoming-link'>
+          <p>{t('native.linkFailed')}</p>
+          <Button secondary label={t('common.dismiss')} onClick={() => setLinkFailed(false)} />
+        </div>
+      ) : null}
       {incoming && (!dismissed || canOpenRequest) ? (
         <div role='status' className='native-incoming-link flex-wrap'>
           <div className='w-full min-w-0'>

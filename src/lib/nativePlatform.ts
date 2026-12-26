@@ -31,9 +31,9 @@ export async function listenWalletHost(event: string, callback: (value: any) => 
   const host = (window as HostWindow).__TAURI__
   if (!isNativeHost()) return () => {}
   // Rust receives the payment links everywhere but on Android.
-  if (event === 'intent' && !isNativeAndroid()) {
+  if (event === 'link-error' || (event === 'intent' && !isNativeAndroid())) {
     if (!host?.event?.listen) throw new Error('Native wallet events are unavailable')
-    return host.event.listen('wallet:intent', () => callback(undefined))
+    return host.event.listen(`wallet:${event}`, () => callback(undefined))
   }
   if (!isNativeMobile()) return () => {}
   const core = host?.core

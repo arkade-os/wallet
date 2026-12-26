@@ -94,6 +94,15 @@ function shell(
   )
 }
 
+it('reports external link errors without showing the private address', async () => {
+  render(shell(true, true))
+  await waitFor(() => expect(listeners.has('wallet:link-error')).toBe(true))
+  act(() => listeners.get('wallet:link-error')?.())
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not open this link in your browser.')
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
 function requestWallet(page: Pages, overlay = false) {
   const accepted = vi.fn()
   let updatePage!: (page: Pages) => void

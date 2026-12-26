@@ -4,8 +4,12 @@ import * as React from 'react'
 import { Drawer as DrawerPrimitive } from 'vaul-base'
 
 import { cn } from '@/lib/utils'
+import { useNativeBack } from '@/hooks/useNativeBack'
 
 function Drawer({ ...props }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
+  useNativeBack(props.open, () => {
+    if (props.dismissible !== false) props.onOpenChange?.(false)
+  })
   return <DrawerPrimitive.Root data-slot='drawer' {...props} />
 }
 
