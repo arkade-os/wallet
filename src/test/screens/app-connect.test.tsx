@@ -115,6 +115,7 @@ describe('the question', () => {
   it('lists only what the app asked for, and its end', () => {
     ask({ expiresAt: new Date(2027, 0, 31, 12).getTime(), methods: ['get_info'], signingName: undefined })
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByText(/same public key/)).toHaveTextContent(/recognize this wallet/)
     expect(screen.getByText(/^Ends on .*2027/)).toBeInTheDocument()
   })
 

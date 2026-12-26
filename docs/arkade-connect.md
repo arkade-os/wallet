@@ -7,7 +7,7 @@ Arkade Connect lets a separate app ask this wallet for an address, a balance, a 
 1. Enable developer mode or set `VITE_CONNECT_ENABLED=true` when building the wallet. The Docker image also accepts this setting at startup.
 2. Open the link from the app, scan its QR code or paste the link in **Settings → Connected apps**. Unlock the wallet and keep it open. A browser without Web Locks or BroadcastChannel cannot serve requests. Only one tab handles requests at a time.
 3. Check the network, operator, requested permissions, relay addresses and expiry. The app supplies its name and website. A familiar name alone cannot identify it. Decline an unexpected request.
-4. Compare the full payout address shown by the app with your wallet. This connection shares the wallet key and payout address. Multiple apps can associate the same wallet with your activity.
+4. Compare the full payout address shown by the app with your wallet. Connected apps see the same public key and payout address, so they can link your activity across apps. Your private key stays in the wallet.
 
 Relays carry encrypted messages. They can still observe connection keys and timing. Keep the pairing link private. Locking stops requests until you unlock again. **Disconnect** in **Settings → Connected apps** ends access and removes the connection key. It cannot recall an issued signature or a payment already sent.
 
