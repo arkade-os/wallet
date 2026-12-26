@@ -21,7 +21,7 @@ class IosHostTests(unittest.TestCase):
         project.mkdir()
         (project / "project.pbxproj").write_text(
             'CODE_SIGN_ENTITLEMENTS = "arkade_iOS/arkade_iOS.entitlements";\n'
-            'IPHONEOS_DEPLOYMENT_TARGET = 14.0;\n', encoding="utf-8"
+            'IPHONEOS_DEPLOYMENT_TARGET = 15.0;\n', encoding="utf-8"
         )
         with (app / "Info.plist").open("wb") as output:
             plistlib.dump({"ExistingWork": "retained", "NSCameraUsageDescription": "Custom camera text"}, output)
@@ -38,6 +38,10 @@ class IosHostTests(unittest.TestCase):
             host.prepare(root, check=True)
             info = host.read_plist(app / "Info.plist")
             self.assertEqual(info["ExistingWork"], "retained")
+            scene = info["UIApplicationSceneManifest"]
+            self.assertFalse(scene["UIApplicationSupportsMultipleScenes"])
+            sessions = scene["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"]
+            self.assertEqual(sessions[0]["UISceneDelegateClassName"], "TaoSceneDelegate")
             self.assertEqual(info["NSCameraUsageDescription"], "Custom camera text")
             self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["bitcoin", "lightning", "arkade", "web+arkade"])
             entitlements = host.read_plist(app / "arkade_iOS.entitlements")
@@ -63,8 +67,8 @@ class IosHostTests(unittest.TestCase):
             self.assertEqual(before, {file: file.read_bytes() for file in app.iterdir()})
 
     def test_changed_entitlement_path_and_old_deployment_are_preserved(self):
-        for setting in ["CODE_SIGN_ENTITLEMENTS = other.entitlements;\nIPHONEOS_DEPLOYMENT_TARGET = 14.0;",
-                        "CODE_SIGN_ENTITLEMENTS = arkade_iOS/arkade_iOS.entitlements;\nIPHONEOS_DEPLOYMENT_TARGET = 13.0;"]:
+        for setting in ["CODE_SIGN_ENTITLEMENTS = other.entitlements;\nIPHONEOS_DEPLOYMENT_TARGET = 15.0;",
+                        "CODE_SIGN_ENTITLEMENTS = arkade_iOS/arkade_iOS.entitlements;\nIPHONEOS_DEPLOYMENT_TARGET = 14.0;"]:
             with self.subTest(setting=setting), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 app, project = self.fixture(root)
@@ -102,6 +106,8 @@ class IosHostTests(unittest.TestCase):
 
     def test_malformed_existing_arrays_are_refused(self):
         required_info = host.read_plist(SOURCE / "Info.plist")
+        with self.assertRaisesRegex(ValueError, "Conflicting scene"):
+            host.merge_info({"UIApplicationSceneManifest": {"custom": True}}, required_info)
         for value in ("invalid", [12]):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 host.merge_info({"CFBundleURLTypes": value}, required_info)

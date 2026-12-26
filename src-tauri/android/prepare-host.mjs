@@ -37,6 +37,9 @@ export async function prepareAndroidHost(projectDirectory) {
       throw new Error(`Expected one ${setting} setting using SDK 36 or the Tauri template SDK 37.`)
     }
   }
+  if (!/\bminSdk\s*=\s*29\b/.test(gradle)) {
+    throw new Error('Expected minSdk 29. Regenerate the Android project with pnpm native:android:init.')
+  }
   if (!/<manifest\b[^>]*>/.test(manifest) || !/<application\b/.test(manifest)) {
     throw new Error('The Android manifest does not match the supported Tauri template.')
   }
@@ -51,8 +54,11 @@ export async function prepareAndroidHost(projectDirectory) {
   if (!manifest.includes('android:name="android.permission.POST_NOTIFICATIONS"')) {
     additions.push('    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />')
   }
-  if (!manifest.includes('android:name="android.hardware.camera"')) {
-    additions.push('    <uses-feature android:name="android.hardware.camera" android:required="false" />')
+  for (const feature of ['camera', 'camera.any', 'camera.autofocus']) {
+    const name = 'android.hardware.' + feature
+    if (!manifest.includes('android:name="' + name + '"')) {
+      additions.push('    <uses-feature android:name="' + name + '" android:required="false" />')
+    }
   }
   if (additions.length) {
     preparedManifest = manifest.replace(/<manifest\b[^>]*>/, (opening) => `${opening}\n${additions.join('\n')}`)
@@ -65,7 +71,13 @@ export async function prepareAndroidHost(projectDirectory) {
         dataExtractionRules: '@xml/wallet_data_extraction_rules',
       }),
     )
-    .replace(mainActivity, (opening) => setAttributes(opening, { configChanges }))
+    .replace(mainActivity, (opening) => setAttributes(opening, { configChanges, taskAffinity: '' }))
+  if (!preparedManifest.includes('android:name="com.google.mlkit.vision.DEPENDENCIES"')) {
+    preparedManifest = preparedManifest.replace(
+      /<application\b[^>]*>/,
+      '$&\n        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode" />',
+    )
+  }
   const preparedGradle = gradle.replace(/\b(compileSdk|targetSdk)\s*=\s*37\b/g, '$1 = 36')
   const preparedProperties = /^android\.useAndroidX=/m.test(properties)
     ? properties.replace(/^android\.useAndroidX=.*$/m, 'android.useAndroidX=true')

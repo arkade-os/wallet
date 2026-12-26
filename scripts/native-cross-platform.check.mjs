@@ -46,7 +46,7 @@ test('platform overrides retain software-wallet services without external helper
   const mac = json('../src-tauri/tauri.macos.conf.json')
   assert.equal(ios.bundle.externalBin, undefined)
   assert.equal(ios.bundle.resources, undefined)
-  assert.equal(ios.bundle.iOS.minimumSystemVersion, '14.0')
+  assert.equal(ios.bundle.iOS.minimumSystemVersion, '15.0')
   assert.equal(ios.bundle.iOS.infoPlist, 'ios/Info.plist')
   assert.equal(linux.bundle.resources, undefined)
   assert.equal(mac.bundle.resources, undefined)

@@ -15,6 +15,8 @@ export function androidBuildTarget(args) {
   for (let index = 0; index < args.length; index++) {
     if (args[index] === '--target') targets.push(args[++index])
     else if (args[index].startsWith('--target=')) targets.push(args[index].slice('--target='.length))
+    else continue
+    if (args[index + 1] && !args[index + 1].startsWith('-')) return undefined
   }
   if (targets.length !== 1 || !Object.hasOwn(androidTargets, targets[0])) return undefined
   return { name: targets[0], ...androidTargets[targets[0]] }

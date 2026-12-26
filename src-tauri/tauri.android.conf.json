@@ -1,5 +1,6 @@
 {
   "bundle": {
-    "targets": "all"
+    "targets": "all",
+    "android": { "minSdkVersion": 29 }
   }
 }
