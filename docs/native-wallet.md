@@ -167,8 +167,11 @@ Native CI builds the packages of every platform. It also runs:
 - the JVM tests of the Android plugin
 - a release build of the Android app. Only this variant removes unused code. Its APK is
   not signed and not uploaded.
-- on an iOS simulator, the Keychain tests in a signed test host, the start of the app and
-  payment links that open it
+- on an iOS simulator, Keychain and policy tests in a signed test host, app startup,
+  a payment link with the app running and a cold launch for each registered scheme
+
+The iOS job builds its tests before booting the simulator. The link checks keep the
+first process ID seen after each launch and fail if the app stops or restarts.
 
 ### Not verified on real devices
 
