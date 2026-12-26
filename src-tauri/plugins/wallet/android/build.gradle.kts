@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "io.arkade.wallet"
+    namespace = "io.arkade.wallet.host"
     testNamespace = "io.arkade.wallet.vault.test"
     compileSdk = 36
     defaultConfig {
-        minSdk = 24
+        minSdk = 29
         testApplicationId = "io.arkade.wallet.vault.test"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")

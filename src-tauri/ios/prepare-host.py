@@ -24,6 +24,9 @@ def merge_info(current, required):
         if key in result and result[key] is not False:
             raise ValueError(f"{key} must remain false; existing project was preserved")
         result[key] = False
+    scene = "UIApplicationSceneManifest"
+    if result.setdefault(scene, copy.deepcopy(required[scene])) != required[scene]:
+        raise ValueError("Conflicting scene configuration; existing project was preserved")
     types = result.setdefault("CFBundleURLTypes", [])
     if not isinstance(types, list) or any(not isinstance(value, dict) for value in types):
         raise ValueError("Invalid existing CFBundleURLTypes")
@@ -90,8 +93,8 @@ def prepare(project, check=False, source=None):
     if not settings or any(value.strip() != entitlement_path for value in settings):
         raise ValueError("Xcode must reference Tauri's generated entitlements path; existing settings were preserved")
     versions = re.findall(r'IPHONEOS_DEPLOYMENT_TARGET\s*=\s*"?([\d.]+)"?\s*;', pbx)
-    if not versions or any(tuple((list(map(int, value.split("."))) + [0])[:2]) < (14, 0) for value in versions):
-        raise ValueError("Set the existing Xcode deployment target to iOS 14.0 or newer before building")
+    if not versions or any(tuple((list(map(int, value.split("."))) + [0])[:2]) < (15, 0) for value in versions):
+        raise ValueError("Set the existing Xcode deployment target to iOS 15.0 or newer before building")
     info_path = app / "Info.plist"
     entitlements_path = app / f"{app.name}.entitlements"
     if entitlements_path.is_symlink():

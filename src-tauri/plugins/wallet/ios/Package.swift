@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "tauri-plugin-wallet",
-    platforms: [.iOS(.v14)],
+    platforms: [.iOS("15.0")],
     products: [.library(name: "tauri-plugin-wallet", type: .static, targets: ["tauri-plugin-wallet"])],
     dependencies: [.package(name: "Tauri", path: "../.tauri/tauri-api")],
     targets: [
