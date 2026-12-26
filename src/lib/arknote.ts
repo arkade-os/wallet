@@ -5,7 +5,7 @@ export const isArkNote = (input: string): boolean => {
   return regex.test(input) && input.length > 55
 }
 
-export const arkNoteInUrl = (): string => {
-  const fragment = window.location.hash.slice(1).replace('web+arkade://', '')
+export const arkNoteInUrl = (hash = window.location.hash.slice(1)): string => {
+  const fragment = hash.replace(/^web\+arkade:\/\//i, '')
   return isArkNote(fragment) ? fragment : ''
 }

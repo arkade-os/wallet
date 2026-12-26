@@ -1,3 +1,5 @@
+import { isNativeHost } from './nativeBridge'
+
 export const isMobileBrowser: boolean = 'ontouchstart' in window || Boolean(navigator.maxTouchPoints)
 
 export const isIOS = (): boolean => {
@@ -34,4 +36,3 @@ export const isInAppBrowser = (): boolean => {
 
   return false
 }
-import { isNativeHost } from './nativeBridge'
