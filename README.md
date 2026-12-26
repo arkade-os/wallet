@@ -43,6 +43,8 @@ Recovery records are stored in this browser, not in the Nostr backup; use the sa
 | `VITE_EXECUTOR_ENABLED`       | Set to `false` to turn the Executor off (no in-app setting)         | `VITE_EXECUTOR_ENABLED=false`                                                        |
 | `VITE_EXECUTOR_URL`           | Override the network's Executor, which boards and renews offline    | `VITE_EXECUTOR_URL=http://localhost:7280`                                            |
 | `VITE_EXECUTOR_RENEWAL_WINDOW`| Regtest only: the Executor's renewal window in seconds              | `VITE_EXECUTOR_RENEWAL_WINDOW=85800`                                                 |
+| `VITE_LNURL_DOMAIN`           | Lightning address domain, if not the host of `VITE_LNURL_SERVER`    | `VITE_LNURL_DOMAIN=example.com`                                                      |
+| `VITE_LNURL_SERVER`           | Lightning address server. Without it, there is no Lightning address | `VITE_LNURL_SERVER=https://lnurl.example.com`                                        |
 | `VITE_MAX_PERCENTAGE`         | Override the max fee percentage (default 10)                        | `VITE_MAX_PERCENTAGE=5`                                                              |
 | `VITE_NOSTR_RELAY_URL`        | Override the default Nostr relay URLs for backup                    | `VITE_NOSTR_RELAY_URL=wss://relay.example.com`                                       |
 | `VITE_SENTRY_DSN`             | Enable Sentry error tracking (only in production, not on localhost) | `VITE_SENTRY_DSN=your-sentry-dsn`                                                    |
@@ -52,7 +54,6 @@ Recovery records are stored in this browser, not in the Nostr backup; use the sa
 | `VITE_VTXO_MAX_AMOUNT`        | Override the server's vtxoMaxAmount                                 | `VITE_VTXO_MAX_AMOUNT=-1`                                                            |
 | `VITE_VTXO_MIN_AMOUNT`        | Override the server's vtxoMinAmount                                 | `VITE_VTXO_MIN_AMOUNT=330`                                                           |
 | `CI`                          | Set to `true` for Continuous Integration environments               | `CI=true`                                                                            |
-| `GENERATE_SOURCEMAP`          | Disable source map generation during build                          | `GENERATE_SOURCEMAP=false`                                                           |
 
 ## Docker
 
@@ -136,6 +137,11 @@ It correctly bundles React in production mode and optimizes the build for the be
 
 The build is minified and the filenames include the hashes.\
 Your app is ready to be deployed!
+
+### Native app
+
+The same wallet also builds as an app for Windows, macOS, Linux, Android and iOS. See
+[docs/native-wallet.md](docs/native-wallet.md).
 
 ### `pnpm run regtest:start`
 

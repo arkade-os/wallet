@@ -7,8 +7,9 @@ let isDirty = false
 let success = false
 
 try {
-  // Determine commit hash using git rev-parse HEAD
-  commitHash = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim().substring(0, 8)
+  // The native workflow sets this for pull requests, where HEAD is a temporary merge commit
+  const sourceCommit = process.env.ARKADE_SOURCE_SHA
+  commitHash = (sourceCommit || execSync('git rev-parse HEAD', { encoding: 'utf8' })).trim().substring(0, 8)
   // Check for uncommitted changes
   try {
     execSync('git diff-index --quiet HEAD --')

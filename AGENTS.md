@@ -104,6 +104,8 @@ A task is complete when:
 - Hooks/providers/lib: `src/hooks/`, `src/providers/`, `src/lib/`
 - Service worker: `src/wallet-service-worker.ts`, `public/wallet-service-worker.mjs`
 - Build and tooling config: `vite.config.ts`, `vitest.config.ts`, `playwright.config.ts`, `tsconfig.json`
+- Native app: `src-tauri/`, `src/lib/native*.ts`, guide in `docs/native-wallet.md`
+- Native builds and CI: `scripts/native-*`, `.github/workflows/native-platforms.yml`
 
 ## Notes For Future Agents
 
