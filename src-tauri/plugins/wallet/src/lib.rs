@@ -248,11 +248,16 @@ async fn configure_background<R: Runtime>(
     app: AppHandle<R>,
     enabled: bool,
     next_expiry_ms: Option<i64>,
+    messages: Value,
 ) -> Result<Value, String> {
     if next_expiry_ms.is_some_and(|value| value < 0) {
         return Err("UNAVAILABLE: invalid expiry".into());
     }
-    let args = json!({ "enabled": enabled, "nextExpiryMs": next_expiry_ms });
+    let args = json!({
+        "enabled": enabled,
+        "nextExpiryMs": next_expiry_ms,
+        "messages": messages
+    });
     mobile(&app, "configureBackground", args).await
 }
 

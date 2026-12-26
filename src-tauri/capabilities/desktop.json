@@ -6,6 +6,9 @@
   "local": true,
   "platforms": ["windows", "linux", "macOS"],
   "permissions": [
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission",
+    "notification:allow-notify",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

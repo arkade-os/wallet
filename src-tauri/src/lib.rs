@@ -39,6 +39,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_clipboard_manager::init());
+    #[cfg(not(target_os = "ios"))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     builder
         // The click handler would cancel target="_blank" links and call a command that no
         // capability grants. The window hooks below open these links.
@@ -47,7 +49,6 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_wallet::init())
         .plugin(tauri_plugin_wallet_sql::init())
         .setup(|app| {

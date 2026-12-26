@@ -61,11 +61,13 @@ describe('native wallet adapters', () => {
   it('schedules only public expiry in milliseconds and cancels explicitly', async () => {
     await configureNativeBackground(true, 1800000000)
     expect(invoke).toHaveBeenCalledWith('plugin:wallet|configure_background', {
+      messages: expect.objectContaining({ title: 'Wallet reminder' }),
       enabled: true,
       nextExpiryMs: 1800000000000,
     })
     await configureNativeBackground(false, NaN)
     expect(invoke).toHaveBeenLastCalledWith('plugin:wallet|configure_background', {
+      messages: expect.objectContaining({ title: 'Wallet reminder' }),
       enabled: false,
       nextExpiryMs: null,
     })

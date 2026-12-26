@@ -82,14 +82,16 @@ class WalletBackgroundTest {
         assertTrue(recovered.getBoolean("permissionGranted"))
         assertTrue(recovered.getBoolean("scheduled"))
         assertEquals(expiry, recovered.getLong("nextExpiryMs"))
-        val first = activeWork().single()
+        val jobs = activeWork()
+        assertEquals(2, jobs.size)
+        val first = jobs.single { WalletBackground.EARLY in it.tags }
         assertEquals(WorkInfo.State.ENQUEUED, first.state)
         assertTrue(first.tags.contains(ExpiryReminderPolicy.fingerprint(expiry)))
         assertTrue(ExpiryReminderPolicy.delay(expiry, System.currentTimeMillis()) > ExpiryReminderPolicy.DAY_MS)
 
         val repeated = background.configure(true, expiry)
         assertTrue(repeated.getBoolean("scheduled"))
-        assertEquals(first.id, activeWork().single().id)
+        assertEquals(jobs.map { it.id }.toSet(), activeWork().map { it.id }.toSet())
         assertTrue(preferences.edit().putLong(WalletBackground.DELIVERED, expiry).commit())
         val delivered = background.configure(true, expiry)
         assertTrue(delivered.getBoolean("enabled"))
