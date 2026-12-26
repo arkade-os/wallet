@@ -11,6 +11,7 @@ import { setBootAnimActive as syncBootAnimFlag } from './lib/logoAnchor'
 import { PageTransition } from './components/PageTransition'
 import BootError from './components/BootError'
 import LoadingLogo from './components/LoadingLogo'
+import AppRequests from './components/connect/AppRequests'
 import { useReducedMotion } from './hooks/useReducedMotion'
 import { useLoadingStatus } from './hooks/useLoadingStatus'
 import { appSendNeedsDriver } from './lib/sendRouter'
@@ -32,6 +33,7 @@ const DESKTOP_WALLET_PAGES = new Set([
   Pages.CashDetail,
   Pages.CashIssue,
   Pages.CashClaim,
+  Pages.Connect,
   Pages.AppAssets,
   Pages.AppAssetDetail,
   Pages.AppAssetImport,
@@ -382,6 +384,7 @@ export default function App() {
     )
 
   const usesDesktopWalletShell = DESKTOP_WALLET_PAGES.has(page)
+  const isUnlocked = hasStoredWallet && initialized && authState === 'authenticated' && !isSettingUpWallet && !isIAB
   const isDesktopRoot =
     page === Pages.Wallet || page === Pages.Activity || (page === Pages.Settings && option === SettingsOptions.Menu)
   const animatedPage = (
@@ -393,35 +396,38 @@ export default function App() {
   )
 
   return (
-    <div className='page' data-testid='app'>
-      {usesDesktopWalletShell ? (
-        <>
-          <DesktopWalletShell page={page} logoVisible={!bootAnimActive} />
-          <main
-            className={
-              isDesktopRoot
-                ? 'desktop-wallet-main desktop-wallet-main--root'
-                : 'desktop-wallet-main desktop-wallet-main--panel'
-            }
-          >
-            {animatedPage}
-          </main>
-        </>
-      ) : (
-        animatedPage
-      )}
-      {bootAnimActive ? (
-        loadError ? (
-          <BootError />
+    <>
+      {isUnlocked ? <AppRequests /> : null}
+      <div className='page' data-testid='app'>
+        {usesDesktopWalletShell ? (
+          <>
+            <DesktopWalletShell page={page} logoVisible={!bootAnimActive} />
+            <main
+              className={
+                isDesktopRoot
+                  ? 'desktop-wallet-main desktop-wallet-main--root'
+                  : 'desktop-wallet-main desktop-wallet-main--panel'
+              }
+            >
+              {animatedPage}
+            </main>
+          </>
         ) : (
-          <LoadingLogo
-            text={loadingStatus}
-            exitMode={bootExitMode}
-            done={bootAnimDone}
-            onExitComplete={handleBootAnimComplete}
-          />
-        )
-      ) : null}
-    </div>
+          animatedPage
+        )}
+        {bootAnimActive ? (
+          loadError ? (
+            <BootError />
+          ) : (
+            <LoadingLogo
+              text={loadingStatus}
+              exitMode={bootExitMode}
+              done={bootAnimDone}
+              onExitComplete={handleBootAnimComplete}
+            />
+          )
+        ) : null}
+      </div>
+    </>
   )
 }

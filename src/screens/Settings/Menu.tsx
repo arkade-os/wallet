@@ -1,19 +1,23 @@
 import Header from './Header'
 import { options } from '../../providers/options'
 import Content from '../../components/Content'
-import { SettingsSections } from '../../lib/types'
+import { SettingsOptions, SettingsSections } from '../../lib/types'
 import Menu from '../../components/Menu'
 import FlexCol from '../../components/FlexCol'
 import Padded from '../../components/Padded'
+import { ConnectContext } from '@/providers/connect'
 import { NavigationContext, Pages } from '@/providers/navigation'
 import { useContext } from 'react'
 import { useTranslation } from '../../providers/language'
 
 export default function SettingsMenu() {
+  const { enabled } = useContext(ConnectContext)
   const { navigate } = useContext(NavigationContext)
   const { t } = useTranslation()
 
-  const displayRows = options.filter((o) => o.section === SettingsSections.General)
+  const displayRows = options
+    .filter((o) => o.section === SettingsSections.General)
+    .filter((o) => o.option !== SettingsOptions.ConnectedApps || enabled)
   const securityRows = options.filter((o) => o.section === SettingsSections.Security)
 
   return (

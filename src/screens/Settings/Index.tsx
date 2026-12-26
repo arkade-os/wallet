@@ -26,6 +26,7 @@ import LanguageSettings from './Language'
 import Lnurl from './Lnurl'
 import Cash from '../Wallet/Cash/Index'
 import Contacts from './Contacts'
+import ConnectedApps from './ConnectedApps'
 
 function settingsContent(option: SettingsOptions): JSX.Element {
   switch (option) {
@@ -33,6 +34,8 @@ function settingsContent(option: SettingsOptions): JSX.Element {
       return <SettingsMenu />
     case SettingsOptions.Contacts:
       return <Contacts />
+    case SettingsOptions.ConnectedApps:
+      return <ConnectedApps />
     case SettingsOptions.About:
       return <About />
     case SettingsOptions.Advanced:
