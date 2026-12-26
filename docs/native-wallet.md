@@ -54,7 +54,8 @@ unavailable vault offers only a retry.
 
 Core wallet, contract, intent and virtual-transaction state uses the SDK's SQLite
 repositories, one database per wallet and network. The SDK queues all repositories of
-a database, so none writes into another's transaction. A page reload rolls back a
+a database, so none writes into another's transaction. Each connection enforces
+foreign keys regardless of SQLite's build defaults. A page reload rolls back a
 transaction that the page left open. Swap/LNURL repositories retain IndexedDB and join
 encrypted backups.
 
@@ -103,10 +104,14 @@ nothing changes while it collects the data. Afterwards, also after a cancel or a
 the wallet opens again without an unlock. A wallet without a password can be exported too.
 
 An empty profile restores through **Restore wallet → Restore encrypted wallet
-backup**. The SQLite part records its own table definitions, so a backup of an older
-app version still restores and the SDK then upgrades it. An interrupted import blocks
-startup until you finish it with the same file or discard it. Discarding erases what the
-import wrote to the device; a key that was in the vault before stays.
+backup**. A backup stores SQLite table definitions and rows. On first use after
+restore, the SDK upgrades the tables and rebuilds the indexes, including the unique
+intent index. The current SDK uses no triggers. Before adding triggers or indexes
+outside repository initialization, update the restore path and its tests.
+
+An interrupted import blocks startup until you finish it with the same file or
+discard it. Discarding removes the imported data and keeps any key that was already
+in the vault.
 Back closes an idle password sheet; submitted imports keep ownership until finished.
 Unsubmitted password fields clear on backgrounding; submitted operations continue
 with their confirmed password. Signer-bearing backups are not software-wallet backups.

@@ -76,6 +76,7 @@ fn table_names(connection: &Connection) -> Result<Vec<String>, String> {
 }
 
 fn capture(connection: &Connection, namespace: &str) -> Result<Snapshot, String> {
+    // The SDK recreates its indexes when each repository opens. No trigger SQL travels in a backup.
     let mut tables = BTreeMap::new();
     for name in table_names(connection)? {
         let sql = connection
@@ -227,7 +228,10 @@ fn configure(connection: &mut Connection) -> Result<(), String> {
         .map_err(failed(FAILED))?;
     // secure_delete overwrites rows when the user resets the wallet.
     connection
-        .execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;")
+        .execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+             PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON;",
+        )
         .map_err(failed(FAILED))?;
     connection
         .authorizer(Some(authorize))
@@ -739,6 +743,24 @@ mod tests {
             .unwrap(),
             (vec!["payload".into()], vec![vec![json!("value")]])
         );
+    }
+
+    #[test]
+    fn storage_enforces_foreign_keys_even_if_the_connection_default_is_off() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+        configure(&mut connection).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                 CREATE TABLE child (parent_id INTEGER REFERENCES parent(id));",
+            )
+            .unwrap();
+        assert!(write(&connection, "PRAGMA foreign_keys=OFF", vec![]).is_err());
+        let insert = "INSERT INTO child VALUES (1)";
+        assert!(write(&connection, insert, vec![]).is_err());
+        write(&connection, "INSERT INTO parent VALUES (1)", vec![]).unwrap();
+        write(&connection, insert, vec![]).unwrap();
     }
 
     #[test]

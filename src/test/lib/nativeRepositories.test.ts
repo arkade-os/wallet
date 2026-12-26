@@ -135,6 +135,32 @@ describe('native SQLite repositories', () => {
     expect(steps.join(' ')).toMatch(/^(BEGIN COMMIT )+BEGIN snapshot COMMIT( BEGIN COMMIT)+$/)
   })
 
+  it('rebuilds every SDK index when reopening a backup with only table definitions', async () => {
+    const definitions = (type: string) =>
+      sql
+        .prepare('SELECT sql FROM sqlite_master WHERE type = ? AND sql IS NOT NULL ORDER BY name')
+        .all(type)
+        .map((row) => String(row.sql))
+    await clearNativeRepositories(options)
+    const tables = definitions('table')
+    const indexes = definitions('index')
+    expect(indexes).toContainEqual(expect.stringMatching(/^CREATE UNIQUE INDEX /))
+    expect(definitions('trigger')).toEqual([])
+
+    sql.close()
+    sql = new DatabaseSync(':memory:')
+    for (const table of tables) sql.exec(table)
+    expect(definitions('index')).toEqual([])
+
+    vi.resetModules()
+    const restored = await (await import('../../lib/nativeRepositories')).openNativeRepositories(options)
+    await restored.walletRepository.getWalletState()
+    await collectContracts(restored.contractRepository)
+    await restored.intentRepository.getLockedVtxoOutpoints()
+    await restored.virtualTxRepository.getVirtualTx('a'.repeat(64))
+    expect(definitions('index')).toEqual(indexes)
+  })
+
   it('starts with a new database after the host has erased them all', async () => {
     const { walletRepository } = await openNativeRepositories(options)
     await walletRepository.saveWalletState({ settings: { old: true } })
