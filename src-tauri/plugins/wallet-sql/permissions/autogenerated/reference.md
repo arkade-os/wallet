@@ -36,6 +36,32 @@ Denies the all command without any pre-configured scope.
 <tr>
 <td>
 
+`wallet-sql:allow-erase`
+
+</td>
+<td>
+
+Enables the erase command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`wallet-sql:deny-erase`
+
+</td>
+<td>
+
+Denies the erase command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `wallet-sql:allow-restore`
 
 </td>

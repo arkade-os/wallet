@@ -1,6 +1,5 @@
 // Hash links (`#app+...`, ark notes) are separate from query-string app links in lib/appIntent.ts.
-export const cashTokenInUrl = (): string | undefined => {
-  const fragment = window.location.hash.slice(1)
+export const cashTokenInUrl = (fragment = window.location.hash.slice(1)): string | undefined => {
   return /^(?:web\+arkade:\/\/)?t?arkadecash1/i.test(fragment) ? fragment : undefined
 }
 

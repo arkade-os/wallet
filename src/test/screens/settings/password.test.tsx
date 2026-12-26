@@ -5,6 +5,7 @@ import { WalletContext } from '../../../providers/wallet'
 import { getMnemonic, setMnemonic } from '../../../lib/mnemonic'
 import { getPrivateKey, setPrivateKey } from '../../../lib/privateKey'
 import { clearSecrets, initializeSecretStore } from '../../../lib/secretStore'
+import { isBiometricsSupported } from '../../../lib/biometrics'
 
 const mnemonic = 'abandon '.repeat(11) + 'about'
 const privateKey = new Uint8Array(32).fill(7)
@@ -44,11 +45,13 @@ const enterNewPassword = async (password: string) => {
 it.each(['words', 'private key'])('changes the password of %s in the native vault', async (kind) => {
   if (kind === 'words') await setMnemonic(mnemonic, 'old password')
   else await setPrivateKey(privateKey, 'old password')
-  mount()
+  expect(isBiometricsSupported()).toBe(false)
+  const updateWallet = mount({ passkeyId: 'old', passkeyRpId: 'example.com' })
   fireEvent.change(await screen.findByLabelText('Insert password'), { target: { value: 'old password' } })
   fireEvent.click(screen.getByRole('button', { name: 'Unlock wallet' }))
   await enterNewPassword('new password')
   expect(await screen.findByText('Password changed')).toBeInTheDocument()
+  expect(updateWallet).toHaveBeenCalledWith({ lockedByBiometrics: false, passkeyId: undefined, passkeyRpId: undefined })
   if (kind === 'words') expect(await getMnemonic('new password')).toBe(mnemonic)
   else expect(await getPrivateKey('new password')).toEqual(privateKey)
 })

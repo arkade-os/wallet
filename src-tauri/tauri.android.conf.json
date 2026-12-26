@@ -1,5 +1,7 @@
 {
+  "plugins": { "notification": { "icon": "ic_arkade_reminder" } },
   "bundle": {
-    "targets": "all"
+    "targets": "all",
+    "android": { "minSdkVersion": 29 }
   }
 }

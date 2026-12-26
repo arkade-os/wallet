@@ -46,6 +46,8 @@ test('refuses missing, unsupported, duplicate, and multi-target fallback request
     [],
     ['--target'],
     ['--target', 'armv7'],
+    ['--target', 'aarch64', 'armv7', 'i686', 'x86_64'],
+    ['--target=aarch64', 'armv7'],
     ['--target', 'aarch64,x86_64'],
     ['--target', 'aarch64', '--target=x86_64'],
   ]) {

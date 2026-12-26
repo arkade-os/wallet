@@ -44,6 +44,15 @@ when the OS vault is unavailable, with no fallback to browser secret storage. Un
 the device/keyring and retry; the error screen preserves wallet data. Passkey wallets
 and biometric unlock are browser features and are not offered here.
 
+The vault can outlive the rest of the app, as on iOS after a new installation. The start
+screen then offers to open the wallet of that key, to restore a backup of it, or to remove
+the key. The app never replaces or removes such a key on its own, because it can be the
+last copy. Opening works like a restore from the recovery phrase, with the default operator.
+If the key is permanently lost, retry or confirm removal of the local wallet data before
+restoring from a recovery phrase or an encrypted backup. Keep in mind that a phrase alone
+cannot recover the keys of saved vouchers or interrupted payments. A locked or temporarily
+unavailable vault offers only a retry.
+
 Core wallet, contract, intent and virtual-transaction state uses the SDK's SQLite
 repositories, one database per wallet and network. The SDK queues all repositories of
 a database, so none writes into another's transaction. A page reload rolls back a
@@ -55,6 +64,7 @@ encrypted backups.
 Android/iOS use the Tauri scanner with the wallet overlay, runtime camera permission,
 cancel and retry. Desktop/browser scanning keeps the existing implementation. Cancel
 and Android Back discard late scan results, including delayed permission callbacks.
+If a scan takes too long, the screen suggests pasting the request.
 Back follows wallet navigation and payment-request handoff.
 
 A copied recovery phrase or private key is marked as sensitive, so clipboard history
@@ -64,18 +74,25 @@ Cold/warm bitcoin, lightning, arkade and web+arkade links enter the existing
 confirmation flow. Desktop uses Tauri deep-link/single-instance support. OS handler
 association requires installation/desktop integration; raw binaries do not register
 themselves as defaults. HTTPS App Links/Universal Links need a domain association.
-Requests wait behind an active request/sheet and require **Open request**. Handoffs
+Notes and vouchers open their review pages once the wallet is unlocked. Requests wait
+behind an active request or sheet and require **Open request**. The app keeps the latest
+eight waiting links in memory and shows a warning if an older link was dropped. Handoffs
 are held in memory and are not durable across process/document loss. The app takes each
 link once, so a page reload does not open it again. External pages open outside the
 privileged WebView; a link never authorizes payment.
 
 From `arkade` and `web+arkade` links the app accepts only `send` and `connect`.
 
-Android WorkManager schedules opt-in expiry reminders from public deadlines only;
-it never signs, renews or claims swaps. Doze/OS scheduling may delay reminders.
-iOS/desktop notifications require an open app; background expiry reminders are not
-implemented there. Windows notification delivery requires an installed app, and
-Linux needs a desktop notification service.
+Android WorkManager schedules opt-in reminders using public expiry dates and localized
+messages. The wallet excludes coins covered by an active Executor renewal watch until
+half the renewal window remains. The first reminder is three days before expiry or
+halfway through a shorter remaining lifetime. When reminders would overlap, only the
+last-day reminder is scheduled. Android may delay delivery. The worker never opens
+the vault or signs transactions.
+
+Desktop notifications need an open app. Windows requires installation and Linux needs
+a desktop notification service. Notifications stay off on iOS because the native
+notification plugin can crash on a tap after the app restarts.
 
 ## Backup and restore
 
@@ -88,8 +105,9 @@ the wallet opens again without an unlock. A wallet without a password can be exp
 
 An empty profile restores through **Restore wallet → Restore encrypted wallet
 backup**. The SQLite part records its own table definitions, so a backup of an older
-app version still restores and the SDK then upgrades it. Interrupted imports block
-startup and can resume from the same file.
+app version still restores and the SDK then upgrades it. An interrupted import blocks
+startup until you finish it with the same file or discard it. Discarding erases what the
+import wrote to the device; a key that was in the vault before stays.
 Back closes an idle password sheet; submitted imports keep ownership until finished.
 Unsubmitted password fields clear on backgrounding; submitted operations continue
 with their confirmed password. Signer-bearing backups are not software-wallet backups.
@@ -113,6 +131,14 @@ Use the matching OS/architecture. See [`src-tauri/README.md`](../src-tauri/READM
 The minimum versions are Android 10, iOS 15 and macOS 11. A build without `--debug` needs
 the operator URL. See [Deployment values](#deployment-values).
 
+On a new iOS project, `pnpm native:ios:init` copies the privacy manifest and Spanish
+and Portuguese camera and NFC prompts into `gen/apple/Sources` before XcodeGen runs. For an
+existing project, copy any missing files from `src-tauri/ios/resources` into that
+folder and add them to the app target's Copy Bundle Resources phase in Xcode.
+`pnpm native:ios:prepare --check` verifies the manifest's resource entry and the
+[Apple API reasons](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons)
+for local SQLite files, user-selected backups and elapsed time.
+
 `rust-toolchain.toml` pins the Rust compiler, and rustup installs it on the first use.
 CI refuses a `Cargo.lock` that does not match, Rust code that is not formatted or has
 Clippy warnings, and crates with a known vulnerability. Clippy runs on the desktop systems,
@@ -132,9 +158,9 @@ Run `pnpm test:unit`, `pnpm exec tsc --noEmit`, `pnpm test:native` and
 Native CI builds the packages of every platform. It also runs:
 
 - the Rust tests on Linux, macOS and Windows
-- the JVM tests of the Android plugin
-- a release build of the Android app. Only this variant removes unused code. Its APK is
-  not signed and not uploaded.
+- the Android wallet and smart card plugin tests and the Swift NFC session tests
+- four unsigned Android release builds with code shrinking. CI verifies the native
+  architecture, stripped symbols and both plugin classes in each APK.
 - on an iOS simulator, the Keychain tests in a signed test host, the start of the app and
   payment links that open it
 
@@ -143,6 +169,8 @@ Native CI builds the packages of every platform. It also runs:
 Nobody has tested the current version on a physical phone. Check on real devices:
 
 - the camera and its permission prompt
+- Satochip NFC discovery, cancellation and reconnection on Android and iOS. The
+  iPhone build needs NFC Tag Reading in the provisioning profile.
 - the Keystore and the Keychain while the phone is locked, and after a restart
 - Android reminders while the phone saves power
 - payment links from other apps, with the wallet closed and open
@@ -175,9 +203,11 @@ repository variables with the same names. A pull request from a fork cannot read
 CI uses Mutinynet when there is no operator. Everybody can read the values in the app, so
 never put a secret there.
 
-With a DSN, only Windows and Android send crash reports. The other platforms load the page
-from `localhost`, which the wallet treats as a development machine. The support chat does
-not work in the native app: the content policy blocks its script.
+With a DSN, packaged production builds can send crash reports on all platforms.
+Payment verification selects the service for the wallet’s network.
+When both Chatwoot variables are configured with an HTTPS address, support opens
+in the system browser without sending wallet information. A failed link shows an
+error in the app. The log export shares CSV text on mobile and copies it on desktop.
 
 ## CI binary downloads
 
@@ -204,6 +234,7 @@ the branch commit in its About screen. All packages take their version from `pac
 | `Arkade-linux-x64` | DEB and archived AppImage |
 | `Arkade-macos-arm64`, `Arkade-macos-x64` | DMG and archived app bundle |
 | `Arkade-android-universal-debug` | Debug APK covering ARM64, ARMv7, x86 and x86_64 |
+| `Arkade-android-{arm64,armv7,i686,x86_64}-release` | One unsigned APK per architecture |
 | `Arkade-ios-simulator` | Archived simulator app |
 | `Arkade-ios-unsigned` | Unsigned device IPA |
 
@@ -213,7 +244,12 @@ Desktop packages are unsigned; the IPA needs signing/provisioning before install
 These jobs upload CI artifacts without publishing a release or configuring distribution
 credentials.
 
-The Android package is a debug build of more than 500 MB. Over USB debugging, a computer can
+To reproduce the ARM64 release locally, set the build operator, then use
+`pnpm native:android:build --apk --split-per-abi --ci --target aarch64 -- --locked`.
+CI also sets the Cargo release profile to strip symbols, use LTO, optimize for size
+and use one codegen unit. Each release APK needs a trusted signature before installation.
+
+The universal Android package is a debug build of more than 500 MB. Over USB debugging, a computer can
 read the data of a debug app. Every CI run signs with a new debug key, and Android refuses
 an update with another key. Before you install a newer package, export an encrypted backup
 and write down the recovery phrase. Then uninstall the old app, which deletes the wallet.
@@ -243,3 +279,14 @@ The owners of the project must decide these points:
 - **Operator and network.** Set the repository variables from
   [Deployment values](#deployment-values). `VITE_OPERATOR_URL` also decides the network of a
   new wallet. Without it, CI builds a Mutinynet app.
+
+## Mobile privacy and recovery
+
+System sheets hide typed secrets without stopping payments. Leaving the app suspends
+the wallet. On iOS copied wallet secrets expire after a minute. Android asks to clear
+the marked clip after a minute, or when the app regains focus if the system prevented
+clipboard access. This cannot clear copies saved by a keyboard or another app.
+
+Android reads an exported backup back before reporting success. If saving fails,
+choose a new file and keep the last known good backup. Closing the app mid-export can
+leave an incomplete document.

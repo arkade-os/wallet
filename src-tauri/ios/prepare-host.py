@@ -26,6 +26,9 @@ def merge_info(current, required):
         if key in result and result[key] is not False:
             raise ValueError(f"{key} must remain false; existing project was preserved")
         result[key] = False
+    scene = "UIApplicationSceneManifest"
+    if result.setdefault(scene, copy.deepcopy(required[scene])) != required[scene]:
+        raise ValueError("Conflicting scene configuration; existing project was preserved")
     types = result.setdefault("CFBundleURLTypes", [])
     if not isinstance(types, list) or any(not isinstance(value, dict) for value in types):
         raise ValueError("Invalid existing CFBundleURLTypes")
@@ -64,6 +67,12 @@ def read_plist(path):
     return value
 
 
+def privacy_reasons(path):
+    entries = read_plist(path).get("NSPrivacyAccessedAPITypes", [])
+    return {(entry["NSPrivacyAccessedAPIType"], reason)
+            for entry in entries for reason in entry["NSPrivacyAccessedAPITypeReasons"]}
+
+
 def write_plist(path, value):
     temporary = None
     try:
@@ -95,8 +104,14 @@ def prepare(project, check=False, source=None):
     if not settings or any(value.strip() != entitlement_path for value in settings):
         raise ValueError("Xcode must reference Tauri's generated entitlements path; existing settings were preserved")
     versions = re.findall(r'IPHONEOS_DEPLOYMENT_TARGET\s*=\s*"?([\d.]+)"?\s*;', pbx)
-    if not versions or any(tuple((list(map(int, value.split("."))) + [0])[:2]) < (14, 0) for value in versions):
-        raise ValueError("Set the existing Xcode deployment target to iOS 14.0 or newer before building")
+    if not versions or any(tuple((list(map(int, value.split("."))) + [0])[:2]) < (15, 0) for value in versions):
+        raise ValueError("Set the existing Xcode deployment target to iOS 15.0 or newer before building")
+    manifest = "PrivacyInfo.xcprivacy"
+    if f"{manifest} in Resources" not in pbx:
+        raise ValueError("Add Sources/PrivacyInfo.xcprivacy to Copy Bundle Resources in the iOS app target")
+    required_reasons = privacy_reasons(source / "resources" / manifest)
+    if not required_reasons.issubset(privacy_reasons(project / "Sources" / manifest)):
+        raise ValueError("Review Sources/PrivacyInfo.xcprivacy against the wallet privacy manifest before building")
     info_path = app / "Info.plist"
     entitlements_path = app / f"{app.name}.entitlements"
     if entitlements_path.is_symlink():

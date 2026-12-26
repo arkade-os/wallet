@@ -2,12 +2,11 @@ import type { Breadcrumb, ErrorEvent, EventHint } from '@sentry/react'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hex } from '@scure/base'
 import { signerErrorOf } from './signers/types'
+import { isNativeHost } from './nativeBridge'
 
-/**
- * Check if the current environment is production (not localhost)
- * @returns true if the hostname is not localhost or 127.0.0.1
- */
+/** A packaged native app also loads from localhost. */
 export const isProduction = (): boolean => {
+  if (isNativeHost()) return import.meta.env.PROD
   const hostname = window.location.hostname
   return hostname !== 'localhost' && hostname !== '127.0.0.1'
 }
@@ -27,17 +26,18 @@ const REDACTED = '[redacted]'
 const HEX_RUN = /[0-9a-f]{40,}/gi
 // 6 chars = the bech32 checksum, the minimum after the separator (BIP173).
 const BECH32 = /\b(?:bc|tb|bcrt|ark|tark|nsec)1[02-9ac-hj-np-z]{6,}/gi
+const VOUCHER = /(?:t?arkadecash1|arknote)[a-z0-9]+/gi
 // BOLT11 needs its own pattern: BECH32 cannot reach the 'bc' inside 'lnbc…'
 // because \b requires a boundary, and n→b is word-to-word. The amount field
 // ([0-9]*[munp]?) sits between the prefix and the '1' separator.
 const BOLT11 = /\b(?:lnbc|lntb|lntbs|lnbcrt|lnsb)[0-9]*[munp]?1[02-9ac-hj-np-z]{20,}/gi
 const SENSITIVE_KEY =
-  /preimage|secret|seckey|priv|mnemonic|seed|addr|script|pubkey|outpoint|auth|cookie|token|password|passphrase|api[-_]?key|session|pin|puk/i
+  /preimage|secret|seckey|priv|mnemonic|seed|addr|script|pubkey|outpoint|auth|cookie|token|password|passphrase|api[-_]?key|session|(?:pin|puk)(?![a-z])|^(?:pin|puk)/i
 
 // BOLT11 first: an invoice can contain a 40+ char [0-9a-f] run, and letting
 // HEX_RUN punch a hole in it would leave the rest of the invoice in the clear.
 const scrubString = (value: string): string =>
-  value.replace(BOLT11, REDACTED).replace(HEX_RUN, REDACTED).replace(BECH32, REDACTED)
+  value.replace(VOUCHER, REDACTED).replace(BOLT11, REDACTED).replace(HEX_RUN, REDACTED).replace(BECH32, REDACTED)
 
 const scrubValue = (value: unknown, seen: WeakSet<object> = new WeakSet()): unknown => {
   if (typeof value === 'string') return scrubString(value)
@@ -79,6 +79,7 @@ export const scrubBreadcrumb = (breadcrumb: Breadcrumb): Breadcrumb => {
  * and scripts are removed whatever the call site attached.
  */
 export const scrubEvent = (event: ErrorEvent): ErrorEvent => {
+  if (event.message) event.message = scrubString(event.message)
   if (event.contexts) event.contexts = scrubValue(event.contexts) as ErrorEvent['contexts']
   if (event.extra) event.extra = scrubValue(event.extra) as ErrorEvent['extra']
   if (event.tags) event.tags = scrubValue(event.tags) as ErrorEvent['tags']

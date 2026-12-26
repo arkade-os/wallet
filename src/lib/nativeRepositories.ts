@@ -73,6 +73,12 @@ export async function clearNativeRepositories(options: Options): Promise<void> {
   for (const repository of Object.values(await openNativeRepositories(options))) await repository.clear()
 }
 
+/** Deletes the databases of every wallet, also of one whose key the app cannot read. */
+export async function eraseNativeDatabases(): Promise<void> {
+  await storage('erase', {})
+  databases.clear()
+}
+
 /** The result is opaque: only the host reads it. */
 export async function exportNativeSqlState(options: Options): Promise<string> {
   const { executor } = await database(options)

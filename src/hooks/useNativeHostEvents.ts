@@ -3,6 +3,12 @@ import { handleNativeBack } from '../lib/nativeBack'
 import { invokeWalletHost, isNativeAndroid, isNativeMobile, listenWalletHost } from '../lib/nativePlatform'
 import { consoleError } from '../lib/logs'
 
+// Only one host command may be in flight, even when replacing the whole app shell.
+let settingBack = Promise.resolve()
+function setBackHandler(enabled: boolean) {
+  settingBack = settingBack.then(() => invokeWalletHost<void>('set_back_handler', { enabled })).catch(consoleError)
+}
+
 type Options = { backEnabled: boolean; onBack?: () => void; onResume?: () => void }
 
 export function useNativeHostEvents({ backEnabled, onBack, onResume }: Options): void {
@@ -28,6 +34,7 @@ export function useNativeHostEvents({ backEnabled, onBack, onResume }: Options):
           ]
         : []),
       listen('lifecycle', (value) => {
+        if (value?.state === 'inactive') window.dispatchEvent(new Event('arkade-native-inactive'))
         if (value?.state === 'paused') window.dispatchEvent(new Event('arkade-native-paused'))
         if (value?.state === 'resumed') {
           window.dispatchEvent(new Event('arkade-native-resumed'))
@@ -37,15 +44,13 @@ export function useNativeHostEvents({ backEnabled, onBack, onResume }: Options):
     ]).catch(consoleError)
     return () => {
       stopped = true
+      if (isNativeAndroid()) setBackHandler(false)
       disposers.forEach((dispose) => dispose())
     }
   }, [])
 
   useEffect(() => {
     if (!isNativeAndroid()) return
-    void invokeWalletHost('set_back_handler', { enabled: backEnabled }).catch(consoleError)
-    return () => {
-      void invokeWalletHost('set_back_handler', { enabled: false }).catch(consoleError)
-    }
+    setBackHandler(backEnabled)
   }, [backEnabled])
 }

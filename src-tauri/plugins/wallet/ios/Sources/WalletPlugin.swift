@@ -5,14 +5,15 @@ import UniformTypeIdentifiers
 import WebKit
 
 private struct SecretArgs: Decodable { let key: String; let value: String? }
-private struct TextArgs: Decodable { let text: String; let title: String? }
+private struct TextArgs: Decodable { let text: String; let title: String?; let sensitive: Bool? }
 private struct BackupArgs: Decodable { let contents: String; let fileName: String }
 
 private enum WalletServiceError: Error { case unavailable, busy, invalidArguments }
 
 final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     private weak var webview: WKWebView?
-    private let worker = DispatchQueue(label: "io.arkade.wallet.services")
+    private let vaultQueue = DispatchQueue(label: "io.arkade.wallet.vault")
+    private let fileQueue = DispatchQueue(label: "io.arkade.wallet.files")
     private var vault: KeychainVault?
     private var storageReady = false
     private var observers: [NSObjectProtocol] = []
@@ -27,12 +28,18 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
         DispatchQueue.main.async {
             self.webview = webview
             self.prepareStorage()
+            self.fileQueue.async {
+                if let root = try? self.exportRoot() { try? FileManager.default.removeItem(at: root) }
+            }
             let center = NotificationCenter.default
             self.observers.forEach { center.removeObserver($0) }
             self.observers.removeAll()
             self.observers.append(center.addObserver(
                 forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in self?.cover() })
+            ) { [weak self] _ in
+                self?.cover()
+                if self?.trusted() == true { self?.trigger("lifecycle", data: ["state": "inactive"]) }
+            })
             self.observers.append(center.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
             ) { [weak self] _ in self?.pause() })
@@ -56,7 +63,7 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
             }
             do { try operation() } catch {
                 if case WalletServiceError.busy = error {
-                    invoke.reject("Finish the open system sheet first.")
+                    invoke.reject("BUSY", code: "BUSY")
                 } else { invoke.reject("Native wallet operation unavailable.") }
             }
         }
@@ -68,7 +75,7 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
                 invoke.reject("Secure storage unavailable.")
                 return
             }
-            self.worker.async {
+            self.vaultQueue.async {
                 do {
                     let result = try operation(vault)
                     DispatchQueue.main.async {
@@ -120,8 +127,9 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
             guard args.text.utf8.count <= 1_000_000, !args.text.contains("\0") else {
                 throw WalletServiceError.invalidArguments
             }
-            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: args.text]],
-                                          options: [.localOnly: true])
+            var options: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
+            if args.sensitive == true { options[.expirationDate] = Date(timeIntervalSinceNow: 60) }
+            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: args.text]], options: options)
             invoke.resolve()
         }
     }
@@ -155,7 +163,7 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
             _ = try self.presenter()
             self.presentationInvoke = invoke
             self.exporting = true
-            self.worker.async {
+            self.fileQueue.async {
                 var temporary: URL?
                 do {
                     let data = Data(args.contents.utf8)
@@ -232,7 +240,7 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
         }
         // The picker has returned; keep the operation reserved until the bounded read finishes.
         activePresentation = nil
-        worker.async {
+        fileQueue.async {
             do {
                 let contents = try self.readBackup(url)
                 DispatchQueue.main.async { self.finishPresentation(contents: contents) }
@@ -246,19 +254,24 @@ final class WalletPlugin: Plugin, UIDocumentPickerDelegate, UIAdaptivePresentati
         activePresentation = nil
         presentationInvoke = nil
         exportDirectory = nil
+        let wasExporting = exporting
         exporting = false
-        if let directory = temporary { worker.async { try? FileManager.default.removeItem(at: directory) } }
+        if let directory = temporary { fileQueue.async { try? FileManager.default.removeItem(at: directory) } }
         if cancelled { invoke.reject("USER_CANCELLED", code: "USER_CANCELLED") }
-        else if failed || !trusted() { invoke.reject("Native wallet operation unavailable.") }
+        else if !trusted() { invoke.reject("UNAVAILABLE", code: "UNAVAILABLE") }
+        else if failed && wasExporting { invoke.reject("WRITE_FAILED", code: "WRITE_FAILED") }
+        else if failed { invoke.reject("UNAVAILABLE", code: "UNAVAILABLE") }
         else if let contents = contents { invoke.resolve(["contents": contents] as JsonObject) }
         else { invoke.resolve() }
     }
 
-    private func createExportDirectory() throws -> URL {
-        let root = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
-                                              appropriateFor: nil, create: true)
+    private func exportRoot() throws -> URL {
+        try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("arkade-backup-exports", isDirectory: true)
-        let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }
+
+    private func createExportDirectory() throws -> URL {
+        let directory = try exportRoot().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.complete])
         var excluded = URLResourceValues()

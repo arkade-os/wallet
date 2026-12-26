@@ -120,6 +120,7 @@ export class ForegroundWallet extends Wallet {
     const sync = this.getContractManager().then((contracts) => contracts.refreshVtxos())
     await Promise.race([sync.catch(() => undefined), limit])
     return Object.create(this, {
+      getContractManager: { value: () => this.getContractManager() },
       getBalance: { value: () => this.getStoredBalance() },
       contractSnapshot: { value: () => this.contractSnapshotStored() },
       // No repository keeps these: without the chain, only the rows of on-chain deposits are missing.

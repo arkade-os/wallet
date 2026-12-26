@@ -10,7 +10,7 @@ async function fixture(run) {
   await mkdir(resolve(directory, 'app/src/main'), { recursive: true })
   await writeFile(
     resolve(directory, 'app/build.gradle.kts'),
-    'plugins { id("com.android.application") }\nandroid {\n compileSdk = 37\n defaultConfig { targetSdk = 37 }\n}\n',
+    'plugins { id("com.android.application") }\nandroid {\n compileSdk = 37\n defaultConfig { minSdk = 29; targetSdk = 37 }\n}\n',
   )
   await writeFile(
     resolve(directory, 'app/src/main/AndroidManifest.xml'),
@@ -34,15 +34,16 @@ test('prepares the generated host idempotently with optional QR camera permissio
     assert.match(first, /<uses-permission android:name="android\.permission\.NFC" \/>/)
     assert.match(first, /<uses-feature android:name="android\.hardware\.nfc" android:required="false" \/>/)
     assert.doesNotMatch(first, /android\.nfc\.action\./)
+    assert.match(first, /android.hardware.camera.autofocus" android:required="false"/)
+    assert.match(first, /android.hardware.camera.any" android:required="false"/)
+    assert.match(first, /android:taskAffinity=""/)
+    assert.match(first, /<meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode"/)
     assert.match(first, /android:allowBackup="false"/)
     assert.match(first, /android:fullBackupContent="false"/)
     assert.match(first, /android:dataExtractionRules="@xml\/wallet_data_extraction_rules"/)
-    const [, configChanges] = first.match(/<activity\s+android:name=".MainActivity" android:configChanges="([^"]*)">/)
+    const [, configChanges] = first.match(/<activity\s+android:name=".MainActivity" android:configChanges="([^"]*)"[^>]*>/)
     for (const change of ['locale', 'layoutDirection', 'navigation', 'density', 'fontScale', 'fontWeightAdjustment'])
       assert.ok(configChanges.split('|').includes(change), change)
-    assert.equal((first.match(/android.intent.action.VIEW/g) ?? []).length, 1)
-    for (const scheme of ['bitcoin', 'lightning', 'arkade', 'web+arkade'])
-      assert.ok(first.includes(`android:scheme="${scheme}"`))
     const rules = await readFile(resolve(directory, 'app/src/main/res/xml/wallet_data_extraction_rules.xml'), 'utf8')
     assert.match(rules, /<cloud-backup>/)
     assert.match(rules, /<device-transfer>/)
@@ -85,5 +86,13 @@ test('rejects missing or malformed manifests before changing SDK settings', asyn
     await writeFile(resolve(directory, 'app/src/main/AndroidManifest.xml'), '<broken />')
     await assert.rejects(prepareAndroidHost(directory), /manifest does not match/)
     assert.match(await readFile(resolve(directory, 'app/build.gradle.kts'), 'utf8'), /compileSdk = 37/)
+  })
+})
+
+test('rejects generated projects below Android 10', async () => {
+  await fixture(async (directory) => {
+    const gradle = resolve(directory, 'app/build.gradle.kts')
+    await writeFile(gradle, (await readFile(gradle, 'utf8')).replace('minSdk = 29', 'minSdk = 24'))
+    await assert.rejects(prepareAndroidHost(directory), /minSdk/)
   })
 })

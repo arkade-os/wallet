@@ -1,6 +1,6 @@
 #[cfg(desktop)]
 use tauri::Manager;
-use tauri::{webview::NewWindowResponse, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{webview::NewWindowResponse, Emitter, Url, WebviewUrl, WebviewWindowBuilder};
 #[cfg(desktop)]
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
@@ -10,14 +10,17 @@ fn is_web_page(url: &Url) -> bool {
     url.scheme() == "https" || (url.scheme() == "http" && this_device)
 }
 
-/// Opens web pages in the system browser. Other addresses open nothing.
+/// Do not send the address or the system error back: links can carry payment data.
 fn open_external<R: tauri::Runtime>(app: &tauri::AppHandle<R>, url: &Url) {
     if !is_web_page(url) {
+        let _ = app.emit_to("main", "wallet:link-error", ());
         return;
     }
     let (app, url) = (app.clone(), url.to_string());
     tauri::async_runtime::spawn_blocking(move || {
-        let _ = app.opener().open_url(url, None::<&str>);
+        if app.opener().open_url(url, None::<&str>).is_err() {
+            let _ = app.emit_to("main", "wallet:link-error", ());
+        }
     });
 }
 
@@ -39,6 +42,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_clipboard_manager::init());
+    #[cfg(not(target_os = "ios"))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     builder
         // The click handler would cancel target="_blank" links and call a command that no
         // capability grants. The window hooks below open these links.
@@ -47,7 +52,6 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_smartcard::init())
         .plugin(tauri_plugin_wallet::init())
         .plugin(tauri_plugin_wallet_sql::init())

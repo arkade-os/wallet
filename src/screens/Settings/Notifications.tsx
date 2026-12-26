@@ -16,7 +16,7 @@ import { WalletContext } from '../../providers/wallet'
 export default function Notifications() {
   const { backupAndUpdateConfig } = useContext(BackupContext)
   const { config } = useContext(ConfigContext)
-  const { wallet } = useContext(WalletContext)
+  const { wallet, nextNativeReminder } = useContext(WalletContext)
   const { t } = useTranslation()
 
   const { toast } = useToast()
@@ -62,7 +62,10 @@ export default function Notifications() {
         return
       }
       const permission = await requestPermission()
-      const status = await configureNativeBackground(permission, wallet.signer ? 0 : wallet.nextRollover)
+      const status = await configureNativeBackground(
+        permission,
+        wallet.signer ? 0 : (nextNativeReminder ?? wallet.nextRollover),
+      )
       if (native) setBackground(status)
       const notifications = permission && (!native || status?.permissionGranted === true)
       if (notifications) sendTestNotification()

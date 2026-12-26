@@ -1,4 +1,5 @@
 import { prettyDate } from '../lib/format'
+import { isNativeHost } from '../lib/nativeBridge'
 import { useTranslation } from '../providers/language'
 import {
   CalendarEvent,
@@ -58,9 +59,11 @@ export default function Reminder({ callback, duration, name, isOpen, startTime }
           <Button outline onClick={handleGoogle}>
             Google Calendar
           </Button>
-          <Button outline onClick={handleApple}>
-            Apple Calendar
-          </Button>
+          {isNativeHost() ? null : (
+            <Button outline onClick={handleApple}>
+              Apple Calendar
+            </Button>
+          )}
           <Button outline onClick={handleOutlook}>
             Outlook
           </Button>

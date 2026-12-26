@@ -29,12 +29,8 @@ public final class WalletPolicy {
             String content = uri.getSchemeSpecificPart();
             if (content == null || content.isEmpty() || content.chars().anyMatch(c -> c < 32 || c == 127)) return false;
             if ("bitcoin".equals(scheme) || "lightning".equals(scheme)) return uri.isOpaque();
-            if ("arkade".equals(scheme) || "web+arkade".equals(scheme)) {
-                return "send".equals(uri.getHost()) || "connect".equals(uri.getHost());
-            }
-            return "https".equals(scheme) && "arkade.money".equalsIgnoreCase(uri.getHost())
-                && ("".equals(uri.getRawPath()) || "/".equals(uri.getRawPath()))
-                && (uri.getPort() == -1 || uri.getPort() == 443);
+            return ("arkade".equals(scheme) || "web+arkade".equals(scheme))
+                && ("send".equals(uri.getHost()) || "connect".equals(uri.getHost()));
         } catch (Exception ignored) {
             return false;
         }

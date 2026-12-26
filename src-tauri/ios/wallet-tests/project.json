@@ -1,7 +1,7 @@
 {
   "name": "WalletServiceTests",
   "options": {
-    "deploymentTarget": { "iOS": "14.0" },
+    "deploymentTarget": { "iOS": "15.0" },
     "bundleIdPrefix": "io.arkade.wallet.tests"
   },
   "settings": {

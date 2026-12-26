@@ -493,6 +493,13 @@ export const translations = {
       cameraOff: 'Camera access is off. Allow it for Arkade in {system} settings to scan a QR code.',
       dfxContinue: 'Continue with DFX in your browser to buy or sell bitcoin.',
       dfxOpen: 'Open DFX',
+      keyFound: 'This device still has a wallet key',
+      keyFoundHint:
+        'The app has no wallet data, but the secure storage holds the key of a wallet. Open that wallet, or restore a backup of it.',
+      keyLost: 'The wallet key is no longer available',
+      keyLostHint:
+        'To restore from a recovery phrase or backup, remove the wallet data from this device first. This also removes any saved vouchers and pending payments.',
+      notificationChannel: 'Wallet activity',
       notificationsAndroid:
         'Get wallet activity updates, and reminders before your coins expire. Android may delay reminders; open Arkade to renew.',
       notificationsBlocked:
@@ -500,12 +507,25 @@ export const translations = {
       notificationsWhileOpen:
         'Get wallet activity notifications while Arkade is open. There are no reminders on this device before coins expire.',
       openRequest: 'Open request',
+      openWallet: 'Open this wallet',
       openingStorage: 'Opening secure storage…',
       paymentPaused: 'Open the app to resume this payment',
+      removeKey: 'Remove it and start new',
+      removeKeyHint:
+        'This can be the only copy of the key. Without the recovery phrase or a backup, the bitcoin in that wallet is lost.',
+      removeKeyTitle: 'Remove this wallet key?',
+      reminderChannel: 'Wallet reminders',
+      reminderDue: 'Open Arkade to review your wallet renewal.',
+      reminderExpired: 'Some coins may have expired. Open Arkade to check.',
+      reminderTitle: 'Wallet reminder',
       requestBusy: 'Finish the current task or return to your wallet.',
+      requestOverflow: 'Some earlier requests were dropped. Open their links again to review them.',
+      linkFailed: 'Could not open this link in your browser.',
+      shareLogsFailed: 'Could not share the logs.',
       requestWaiting: 'A new wallet request is waiting.',
       scanHint: 'Place the QR code inside the frame',
       scanPaused: 'Scanner paused. Try again when you are ready.',
+      scanSlow: 'No code found yet. You can paste the request instead.',
       storageUnavailable: 'Wallet storage unavailable',
       storageUnavailableHint:
         'Unlock your device’s secure storage or desktop keyring, then try again. Your wallet data is still there.',
@@ -517,6 +537,10 @@ export const translations = {
       chooseFile: 'Choose backup and restore',
       confirmPassword: 'Confirm backup password',
       databaseFailed: 'The app could not read or write its data. Try again.',
+      discard: 'Discard restore',
+      discardHint:
+        'This removes the wallet data and the key that the restore has written to this device. Your backup file does not change.',
+      discardTitle: 'Discard this restore?',
       encryptAndSave: 'Encrypt and save file',
       exportFailed: 'The backup could not be saved. Try again.',
       exportHint:
@@ -525,7 +549,8 @@ export const translations = {
       exportPauses: 'Saving pauses your wallet and active payments. They continue afterwards.',
       exportTitle: 'Back up wallet',
       finishRestore: 'Finish restoring your wallet',
-      finishRestoreHint: 'Select the same encrypted backup to complete the interrupted restore.',
+      finishRestoreHint:
+        'Select the same encrypted backup to complete the interrupted restore. If you cannot, discard it and start again.',
       havePassword: 'I have the original wallet password if I set one.',
       havePasswordFirst: 'Confirm that you have the original wallet password if you set one.',
       importFailed: 'The backup file could not be opened. Try again.',
@@ -537,9 +562,9 @@ export const translations = {
       minPassword: 'At least 12 characters',
       needsPassword: 'Switch to a wallet password before creating this backup.',
       notEmpty: 'This app already holds wallet data. Reset the wallet before you restore another one.',
-      otherBackup: 'Finish the interrupted restore first, with the same backup file.',
+      otherBackup: 'Finish the interrupted restore with the same backup file, or discard it.',
       otherKey:
-        'The secure storage of this device still holds the key of another wallet. To remove that key, create a new wallet here and reset it. Then restore again.',
+        'This device still holds a wallet key that differs from the one in this backup. It can belong to another wallet, or to the same one with another password. When the app starts, you can open that wallet or remove its key.',
       password: 'Backup password',
       paymentsPaused: 'Payments are paused while your wallet is backed up. Try again in a moment.',
       repeatPassword: 'Repeat your backup password',
@@ -1777,19 +1802,39 @@ export const translations = {
         'El acceso a la cámara está desactivado. Permítelo para Arkade en los ajustes de {system} para escanear un código QR.',
       dfxContinue: 'Continúa con DFX en tu navegador para comprar o vender bitcoin.',
       dfxOpen: 'Abrir DFX',
+      keyFound: 'Este dispositivo todavía tiene la clave de una wallet',
+      keyFoundHint:
+        'La app no tiene datos de la wallet, pero el almacenamiento seguro guarda su clave. Abre esa wallet o restaura un respaldo de ella.',
+      keyLost: 'La clave de la wallet ya no está disponible',
+      keyLostHint:
+        'Para restaurar con una frase de recuperación o un respaldo, primero elimina de este dispositivo los datos de la wallet. También se eliminarán los vales guardados y los pagos pendientes.',
+      notificationChannel: 'Actividad de la cartera',
       notificationsAndroid:
         'Recibe avisos de la actividad de tu wallet y recordatorios antes de que venzan tus monedas. Android puede retrasar los recordatorios; abre Arkade para renovarlas.',
       notificationsBlocked:
-        'Permite las notificaciones de Arkade y «Wallet reminders» en Ajustes de Android → Aplicaciones → Arkade → Notificaciones.',
+        'Permite las notificaciones de Arkade y «Recordatorios de la cartera» en Ajustes de Android → Aplicaciones → Arkade → Notificaciones.',
       notificationsWhileOpen:
         'Recibe avisos de la actividad de tu wallet mientras Arkade está abierto. En este dispositivo no hay recordatorios antes de que venzan las monedas.',
       openRequest: 'Abrir solicitud',
+      openWallet: 'Abrir esta wallet',
       openingStorage: 'Abriendo el almacenamiento seguro…',
       paymentPaused: 'Abre la app para continuar este pago',
+      removeKey: 'Eliminarla y empezar de nuevo',
+      removeKeyHint:
+        'Puede ser la única copia de la clave. Sin la frase de recuperación o un respaldo, el bitcoin de esa wallet se pierde.',
+      removeKeyTitle: '¿Eliminar esta clave de wallet?',
+      reminderChannel: 'Recordatorios de la cartera',
+      reminderDue: 'Abre Arkade para revisar la renovación de tus fondos.',
+      reminderExpired: 'Algunas monedas podrían haber caducado. Abre Arkade para comprobarlo.',
+      reminderTitle: 'Recordatorio de la cartera',
       requestBusy: 'Termina la tarea actual o vuelve a tu wallet.',
+      requestOverflow: 'Se descartaron algunas solicitudes anteriores. Vuelve a abrir sus enlaces para revisarlas.',
+      linkFailed: 'No se pudo abrir este enlace en el navegador.',
+      shareLogsFailed: 'No se pudieron compartir los registros.',
       requestWaiting: 'Hay una nueva solicitud esperando.',
       scanHint: 'Coloca el código QR dentro del marco',
       scanPaused: 'Escáner en pausa. Vuelve a intentarlo cuando quieras.',
+      scanSlow: 'No se encontró el código. También puedes pegar la solicitud.',
       storageUnavailable: 'El almacenamiento de la wallet no está disponible',
       storageUnavailableHint:
         'Desbloquea el almacenamiento seguro del dispositivo o el llavero del escritorio y vuelve a intentarlo. Los datos de tu wallet siguen ahí.',
@@ -1803,6 +1848,10 @@ export const translations = {
       chooseFile: 'Elegir respaldo y restaurar',
       confirmPassword: 'Confirmar contraseña del respaldo',
       databaseFailed: 'La app no pudo leer o escribir sus datos. Vuelve a intentarlo.',
+      discard: 'Descartar la restauración',
+      discardHint:
+        'Se eliminarán los datos de la wallet y la clave que la restauración haya guardado en este dispositivo. Tu archivo de respaldo no cambia.',
+      discardTitle: '¿Descartar esta restauración?',
       encryptAndSave: 'Cifrar y guardar archivo',
       exportFailed: 'No se pudo guardar el respaldo. Vuelve a intentarlo.',
       exportHint:
@@ -1811,7 +1860,8 @@ export const translations = {
       exportPauses: 'Al guardar se pausan tu wallet y los pagos activos. Después continúan.',
       exportTitle: 'Respaldar wallet',
       finishRestore: 'Termina de restaurar tu wallet',
-      finishRestoreHint: 'Selecciona el mismo respaldo cifrado para completar la restauración interrumpida.',
+      finishRestoreHint:
+        'Selecciona el mismo respaldo cifrado para completar la restauración interrumpida. Si no puedes, descártala y empieza de nuevo.',
       havePassword: 'Tengo la contraseña original de la wallet si configuré una.',
       havePasswordFirst: 'Confirma que tienes la contraseña original de la wallet si configuraste una.',
       importFailed: 'No se pudo abrir el archivo de respaldo. Vuelve a intentarlo.',
@@ -1823,9 +1873,9 @@ export const translations = {
       minPassword: 'Al menos 12 caracteres',
       needsPassword: 'Cambia a una contraseña de wallet antes de crear este respaldo.',
       notEmpty: 'Esta app ya contiene datos de una wallet. Restablécela antes de restaurar otra.',
-      otherBackup: 'Termina primero la restauración interrumpida, con el mismo archivo de respaldo.',
+      otherBackup: 'Termina la restauración interrumpida con el mismo archivo de respaldo, o descártala.',
       otherKey:
-        'El almacenamiento seguro de este dispositivo todavía guarda la clave de otra wallet. Para eliminar esa clave, crea aquí una wallet nueva y restablécela. Después, restaura de nuevo.',
+        'Este dispositivo todavía guarda una clave de wallet distinta de la de este respaldo. Puede ser de otra wallet, o de la misma con otra contraseña. Al iniciar la app puedes abrir esa wallet o eliminar su clave.',
       password: 'Contraseña del respaldo',
       paymentsPaused:
         'Los pagos están en pausa mientras se guarda el respaldo de tu wallet. Vuelve a intentarlo en un momento.',
@@ -3076,19 +3126,39 @@ export const translations = {
         'O acesso à câmera está desativado. Permita-o para o Arkade nas configurações do {system} para escanear um QR code.',
       dfxContinue: 'Continue com a DFX no navegador para comprar ou vender bitcoin.',
       dfxOpen: 'Abrir DFX',
+      keyFound: 'Este dispositivo ainda tem a chave de uma carteira',
+      keyFoundHint:
+        'O app não tem dados da carteira, mas o armazenamento seguro guarda a chave dela. Abra essa carteira ou restaure um backup dela.',
+      keyLost: 'A chave da carteira não está mais disponível',
+      keyLostHint:
+        'Para restaurar com uma frase de recuperação ou um backup, remova primeiro os dados da carteira deste dispositivo. Isso também remove os vouchers salvos e os pagamentos pendentes.',
+      notificationChannel: 'Atividade da carteira',
       notificationsAndroid:
         'Receba avisos da atividade da carteira e lembretes antes que suas moedas vençam. O Android pode atrasar os lembretes; abra o Arkade para renová-las.',
       notificationsBlocked:
-        'Permita as notificações do Arkade e «Wallet reminders» em Configurações do Android → Apps → Arkade → Notificações.',
+        'Permita as notificações do Arkade e «Lembretes da carteira» em Configurações do Android → Apps → Arkade → Notificações.',
       notificationsWhileOpen:
         'Receba avisos da atividade da carteira enquanto o Arkade está aberto. Neste dispositivo não há lembretes antes que as moedas vençam.',
       openRequest: 'Abrir solicitação',
+      openWallet: 'Abrir esta carteira',
       openingStorage: 'Abrindo o armazenamento seguro…',
       paymentPaused: 'Abra o app para continuar este pagamento',
+      removeKey: 'Remover a chave e começar de novo',
+      removeKeyHint:
+        'Esta pode ser a única cópia da chave. Sem a frase de recuperação ou um backup, o bitcoin dessa carteira se perde.',
+      removeKeyTitle: 'Remover esta chave de carteira?',
+      reminderChannel: 'Lembretes da carteira',
+      reminderDue: 'Abra o Arkade para revisar a renovação dos seus fundos.',
+      reminderExpired: 'Algumas moedas podem ter expirado. Abra o Arkade para conferir.',
+      reminderTitle: 'Lembrete da carteira',
       requestBusy: 'Conclua a tarefa atual ou volte para sua carteira.',
+      requestOverflow: 'Algumas solicitações anteriores foram descartadas. Abra os links novamente para revisá-las.',
+      linkFailed: 'Não foi possível abrir este link no navegador.',
+      shareLogsFailed: 'Não foi possível compartilhar os registros.',
       requestWaiting: 'Há uma nova solicitação aguardando.',
       scanHint: 'Posicione o QR code dentro da moldura',
       scanPaused: 'Leitura pausada. Tente novamente quando quiser.',
+      scanSlow: 'Nenhum código encontrado. Você também pode colar a solicitação.',
       storageUnavailable: 'O armazenamento da carteira não está disponível',
       storageUnavailableHint:
         'Desbloqueie o armazenamento seguro do dispositivo ou o chaveiro do computador e tente novamente. Os dados da sua carteira continuam lá.',
@@ -3101,6 +3171,10 @@ export const translations = {
       chooseFile: 'Escolher backup e restaurar',
       confirmPassword: 'Confirmar senha do backup',
       databaseFailed: 'O app não conseguiu ler ou gravar seus dados. Tente novamente.',
+      discard: 'Descartar a restauração',
+      discardHint:
+        'Isso remove os dados da carteira e a chave que a restauração tenha gravado neste dispositivo. Seu arquivo de backup não muda.',
+      discardTitle: 'Descartar esta restauração?',
       encryptAndSave: 'Criptografar e salvar arquivo',
       exportFailed: 'Não foi possível salvar o backup. Tente novamente.',
       exportHint:
@@ -3109,7 +3183,8 @@ export const translations = {
       exportPauses: 'Ao salvar, sua carteira e os pagamentos ativos são pausados. Depois, eles continuam.',
       exportTitle: 'Fazer backup da carteira',
       finishRestore: 'Conclua a restauração da sua carteira',
-      finishRestoreHint: 'Selecione o mesmo backup criptografado para concluir a restauração interrompida.',
+      finishRestoreHint:
+        'Selecione o mesmo backup criptografado para concluir a restauração interrompida. Se não puder, descarte-a e comece de novo.',
       havePassword: 'Tenho a senha original da carteira caso tenha definido uma.',
       havePasswordFirst: 'Confirme que você tem a senha original da carteira caso tenha definido uma.',
       importFailed: 'Não foi possível abrir o arquivo de backup. Tente novamente.',
@@ -3121,9 +3196,9 @@ export const translations = {
       minPassword: 'Pelo menos 12 caracteres',
       needsPassword: 'Mude para uma senha de carteira antes de criar este backup.',
       notEmpty: 'Este app já contém dados de uma carteira. Redefina a carteira antes de restaurar outra.',
-      otherBackup: 'Conclua primeiro a restauração interrompida, com o mesmo arquivo de backup.',
+      otherBackup: 'Conclua a restauração interrompida com o mesmo arquivo de backup ou descarte-a.',
       otherKey:
-        'O armazenamento seguro deste dispositivo ainda guarda a chave de outra carteira. Para remover essa chave, crie uma nova carteira aqui e redefina-a. Depois, restaure novamente.',
+        'Este dispositivo ainda guarda uma chave de carteira diferente da deste backup. Ela pode ser de outra carteira, ou da mesma com outra senha. Ao iniciar o app, você pode abrir essa carteira ou remover a chave dela.',
       password: 'Senha do backup',
       paymentsPaused:
         'Os pagamentos estão pausados enquanto o backup da sua carteira é salvo. Tente novamente em instantes.',

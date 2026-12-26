@@ -1,5 +1,5 @@
 import { readInitialAppIntent, type AppIntentState } from '../lib/appIntent'
-import { ReactNode, SetStateAction, createContext, useState } from 'react'
+import { ReactNode, SetStateAction, createContext, useContext, useEffect, useState } from 'react'
 import type { Asset, AssetDetails, RouteQuote, ServiceWorkerWalletMode } from '@arkade-os/sdk'
 import { Tx, Wallet } from '../lib/types'
 import type { FiatAccountSend } from '../lib/accountAssets'
@@ -14,6 +14,8 @@ export interface InitInfo {
   passkeyPrf?: boolean
   /** How this wallet unlocks, saved with its pubkey only once init succeeds, so a failed attempt leaves nothing. */
   passkeyUnlock?: Pick<Wallet, 'lockedByBiometrics' | 'passkeyId' | 'passkeyPrf' | 'passkeyRpId'>
+  /** The native boot found this secret in the vault, so the restore starts without asking for it. */
+  fromVault?: boolean
 }
 
 export interface NoteInfo {
@@ -159,8 +161,14 @@ export const FlowContext = createContext<FlowContextProps>({
   resetFlow: () => {},
 })
 
+export const VaultRestoreContext = createContext<{ current?: InitInfo } | null>(null)
+
 export const FlowProvider = ({ children }: { children: ReactNode }) => {
-  const [initInfo, setInitInfo] = useState(emptyInitInfo)
+  const vault = useContext(VaultRestoreContext)
+  const [initInfo, setInitInfo] = useState<InitInfo>(() => vault?.current ?? emptyInitInfo)
+  useEffect(() => {
+    if (vault) vault.current = undefined
+  }, [vault])
   const [noteInfo, setNoteInfo] = useState(emptyNoteInfo)
   const [deepLinkInfo, setDeepLinkInfo] = useState<DeepLinkInfo | undefined>()
   // Captured during the first render, before any navigation pushState clears the query.

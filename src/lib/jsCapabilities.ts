@@ -1,3 +1,5 @@
+import { isNativeHost } from './nativeBridge'
+
 /**
  * Detects if JavaScript and required capabilities are available in the current environment.
  * This is particularly important for restricted browsers (like iOS PWAs with JIT disabled)
@@ -121,4 +123,3 @@ export const getRestrictedEnvironmentMessage = (isIOS: boolean): string => {
   }
   return 'We need JavaScript enabled with full capabilities. Please check your browser settings and enable JavaScript.'
 }
-import { isNativeHost } from './nativeBridge'

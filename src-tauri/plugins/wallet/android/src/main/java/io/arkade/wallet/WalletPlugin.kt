@@ -8,7 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
@@ -22,10 +25,10 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.util.UUID
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -39,6 +42,7 @@ class SecretArgs {
 class TextArgs {
     var text: String = ""
     var title: String? = null
+    var sensitive: Boolean = false
 }
 
 @InvokeArg
@@ -50,6 +54,7 @@ class BackArgs {
 class BackgroundArgs {
     var enabled: Boolean = false
     var nextExpiryMs: Long? = null
+    var messages: Map<String, String> = emptyMap()
 }
 
 @InvokeArg
@@ -66,16 +71,26 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     private val fileQueue = Executors.newSingleThreadExecutor()
     private val vault = AndroidSecretVault(context)
     private val background by lazy { WalletBackground(context) }
+    private val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    private var expiringClip: String? = null
+    private var clearAt = 0L
     private val pickerBusy = AtomicBoolean(false)
     private var current: AppCompatActivity? = null
-    private var pendingIntent: String? = intentUrl(activity.intent)
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             trigger("back", JSObject())
         }
     }
 
+    init {
+        PaymentLinks.arrived = { trigger("intent", JSObject()) }
+    }
+
     override fun load(webView: WebView) {
+        // The notification plugin creates an unused fallback channel on every launch.
+        webView.post { WalletBackground.notificationManager(context).deleteNotificationChannel("default") }
+        webView.filterTouchesWhenObscured = true
+        webView.viewTreeObserver.addOnWindowFocusChangeListener { focused -> if (focused) clearExpiredClip() }
         (webView.context as? AppCompatActivity)?.let(::attach)
     }
 
@@ -84,6 +99,7 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
         current = activity
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         backCallback.remove()
+        backCallback.isEnabled = false
         activity.onBackPressedDispatcher.addCallback(activity, backCallback)
     }
 
@@ -91,6 +107,8 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     private fun attempt(invoke: Invoke, operation: () -> Unit) {
         try {
             operation()
+        } catch (error: CodedException) {
+            invoke.reject(error.cause?.javaClass?.simpleName ?: error.code, error.code)
         } catch (error: Exception) {
             // Only the class name leaves, because the message of a parser repeats the arguments.
             invoke.reject(error.javaClass.simpleName, "UNAVAILABLE")
@@ -123,7 +141,6 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
 
     @Command
     fun clipboardRead(invoke: Invoke) = attempt(invoke) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() ?: ""
         check(text.length <= 1_000_000)
         invoke.resolve(JSObject().put("text", text))
@@ -133,14 +150,33 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     fun clipboardWrite(invoke: Invoke) = attempt(invoke) {
         val args = invoke.parseArgs(TextArgs::class.java)
         check(args.text.length <= 1_000_000 && !args.text.contains('\u0000'))
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val id = if (args.sensitive) UUID.randomUUID().toString() else null
         val clip = ClipData.newPlainText("Arkade", args.text).apply {
             description.extras = PersistableBundle().apply {
                 putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                if (id != null) putString("io.arkade.wallet.clip", id)
             }
         }
         clipboard.setPrimaryClip(clip)
+        expiringClip = id
+        if (id != null) {
+            clearAt = SystemClock.elapsedRealtime() + 60_000
+            Handler(Looper.getMainLooper()).postDelayed({ clearExpiredClip() }, 60_000)
+        }
         invoke.resolve()
+    }
+
+    // Android permits clipboard reads only while the app has focus.
+    private fun clearExpiredClip() {
+        val id = expiringClip ?: return
+        if (SystemClock.elapsedRealtime() < clearAt) return
+        try {
+            val current = clipboard.primaryClipDescription ?: return
+            if (current.extras?.getString("io.arkade.wallet.clip") == id) clipboard.clearPrimaryClip()
+            expiringClip = null
+        } catch (_: SecurityException) {
+            // Retry on focus.
+        }
     }
 
     @Command
@@ -152,15 +188,13 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
             putExtra(Intent.EXTRA_TEXT, args.text)
             args.title?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
         }
-        checkNotNull(current).startActivity(Intent.createChooser(intent, "Share from Arkade"))
+        checkNotNull(current).startActivity(Intent.createChooser(intent, null))
         invoke.resolve()
     }
 
     @Command
     fun pendingIntents(invoke: Invoke) = attempt(invoke) {
-        val urls = JSONArray(listOfNotNull(pendingIntent))
-        pendingIntent = null
-        invoke.resolve(JSObject().put("urls", urls))
+        invoke.resolve(JSObject().put("urls", JSONArray(PaymentLinks.take())))
     }
 
     @Command
@@ -177,7 +211,7 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     @Command
     fun configureBackground(invoke: Invoke) = fileQueue.attempt(invoke) {
         val args = invoke.parseArgs(BackgroundArgs::class.java)
-        invoke.resolve(background.configure(args.enabled, args.nextExpiryMs))
+        invoke.resolve(background.configure(args.enabled, args.nextExpiryMs, args.messages))
     }
 
     @Command
@@ -189,78 +223,55 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
     @Command
     fun exportBackup(invoke: Invoke) = attempt(invoke) {
         val args = invoke.parseArgs(BackupArgs::class.java)
-        pickFile(invoke, Intent(Intent.ACTION_CREATE_DOCUMENT).putExtra(Intent.EXTRA_TITLE, args.fileName), "backupExportResult")
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").putExtra(Intent.EXTRA_TITLE, args.fileName)
+        pickFile(invoke, intent, "backupExportResult")
     }
 
     @Command
     fun importBackup(invoke: Invoke) = attempt(invoke) {
-        pickFile(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT), "backupImportResult")
+        // Some folders do not know the type of the file, and the picker would refuse it.
+        pickFile(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), "backupImportResult")
     }
 
     private fun pickFile(invoke: Invoke, intent: Intent, callback: String) {
-        if (!pickerBusy.compareAndSet(false, true)) {
-            invoke.reject("BUSY", "BUSY")
-            return
-        }
+        if (!pickerBusy.compareAndSet(false, true)) throw CodedException("BUSY")
         try {
-            startActivityForResult(invoke, intent.addCategory(Intent.CATEGORY_OPENABLE).setType("application/json"), callback)
+            startActivityForResult(invoke, intent.addCategory(Intent.CATEGORY_OPENABLE), callback)
         } catch (error: Exception) {
             pickerBusy.set(false)
             throw error
         }
     }
 
-    private fun picked(invoke: Invoke, result: ActivityResult, operation: (Uri) -> JSObject) {
-        val uri = result.data?.data
-        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+    private fun picked(invoke: Invoke, result: ActivityResult, operation: (Uri) -> JSObject) = fileQueue.attempt(invoke) {
+        val answer = try {
+            val uri = result.data?.data
+            if (result.resultCode != Activity.RESULT_OK || uri == null) throw CodedException("USER_CANCELLED")
+            check(uri.scheme == "content")
+            operation(uri)
+        } finally {
             pickerBusy.set(false)
-            invoke.reject("USER_CANCELLED", "USER_CANCELLED")
-            return
         }
-        fileQueue.attempt(invoke) {
-            val answer = try {
-                check(uri.scheme == "content")
-                operation(uri)
-            } finally {
-                pickerBusy.set(false)
-            }
-            invoke.resolve(answer)
-        }
+        invoke.resolve(answer)
     }
 
     @ActivityCallback
     private fun backupExportResult(invoke: Invoke, result: ActivityResult) = picked(invoke, result) { uri ->
-        val args = invoke.parseArgs(BackupArgs::class.java)
-        context.contentResolver.openOutputStream(uri, "wt").use { output ->
-            check(output != null)
-            output.write(args.contents.toByteArray(Charsets.UTF_8))
-        }
+        BackupFile.write(context.contentResolver, uri, invoke.parseArgs(BackupArgs::class.java).contents.toByteArray())
         JSObject()
     }
 
     @ActivityCallback
     private fun backupImportResult(invoke: Invoke, result: ActivityResult) = picked(invoke, result) { uri ->
-        val content = ByteArrayOutputStream()
-        context.contentResolver.openInputStream(uri).use { input ->
-            check(input != null)
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                check(content.size().toLong() + count <= BackupPolicy.MAX_BYTES)
-                content.write(buffer, 0, count)
-            }
-        }
-        JSObject().put("contents", BackupPolicy.decode(content.toByteArray()))
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        pendingIntent = intentUrl(intent) ?: return
-        trigger("intent", JSObject())
+        JSObject().put("contents", BackupFile.read(context.contentResolver, uri))
     }
 
     override fun onPause(activity: AppCompatActivity) {
-        trigger("lifecycle", JSObject().put("state", "paused"))
+        trigger("lifecycle", JSObject().put("state", "inactive"))
+    }
+
+    override fun onStop(activity: AppCompatActivity) {
+        if (activity === current) trigger("lifecycle", JSObject().put("state", "paused"))
     }
 
     override fun onResume(activity: AppCompatActivity) {
@@ -287,7 +298,4 @@ class WalletPlugin(activity: Activity) : Plugin(activity) {
         val content = activity.window.findViewById<ViewGroup>(android.R.id.content) ?: return emptyList()
         return (0 until content.childCount).mapNotNull { content.getChildAt(it) as? WebView }
     }
-
-    private fun intentUrl(intent: Intent?): String? = intent?.takeIf { it.action == Intent.ACTION_VIEW }
-        ?.dataString?.takeIf { WalletPolicy.allowedIntent(it) }
 }

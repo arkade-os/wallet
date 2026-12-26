@@ -89,22 +89,29 @@ describe('native notifications', () => {
     expect(native.sendNotification).not.toHaveBeenCalled()
   })
 
-  it('uses iOS permissions and local notifications without Android channels', async () => {
+  it('keeps iOS notification prompts and delivery disabled', async () => {
     const notifications = await import('../../lib/notifications')
-    expect(notifications.notificationApiSupport).toBe(true)
+    expect(notifications.notificationApiSupport).toBe(false)
+    expect(await notifications.requestPermission()).toBe(false)
+    notifications.sendNotification('Hidden', 'Unavailable')
+    expect(native.isPermissionGranted).not.toHaveBeenCalled()
+    expect(native.requestPermission).not.toHaveBeenCalled()
+    expect(native.sendNotification).not.toHaveBeenCalled()
+  })
+
+  it('checks Android system permission again after returning from Settings', async () => {
+    host.__ARKADE_NATIVE__.platform = 'android'
+    host.__TAURI__.core.invoke.mockResolvedValue(true)
     native.isPermissionGranted.mockResolvedValue(false)
-    native.requestPermission.mockResolvedValue('granted')
-    expect(await notifications.requestPermission()).toBe(true)
-    native.isPermissionGranted.mockResolvedValue(true)
-    notifications.sendNotification('Received', 'Payment received')
-    await vi.waitFor(() =>
-      expect(native.sendNotification).toHaveBeenCalledWith({ title: 'Received', body: 'Payment received' }),
-    )
-    expect(native.createChannel).not.toHaveBeenCalled()
+    const { requestPermission } = await import('../../lib/notifications')
+    expect(await requestPermission()).toBe(true)
+    expect(host.__TAURI__.core.invoke).toHaveBeenCalledWith('plugin:notification|is_permission_granted', undefined)
+    expect(native.requestPermission).not.toHaveBeenCalled()
   })
 
   it('keeps Android activity notifications private and sends none without permission', async () => {
     host.__ARKADE_NATIVE__.platform = 'android'
+    host.__TAURI__.core.invoke.mockResolvedValue(true)
     const { sendNotification } = await import('../../lib/notifications')
     sendNotification('Received', 'Payment received')
     await vi.waitFor(() =>
@@ -121,7 +128,7 @@ describe('native notifications', () => {
       visibility: 'private',
     })
     native.sendNotification.mockClear()
-    native.isPermissionGranted.mockResolvedValue(false)
+    host.__TAURI__.core.invoke.mockResolvedValue(false)
     sendNotification('Hidden', 'No permission')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(native.sendNotification).not.toHaveBeenCalled()

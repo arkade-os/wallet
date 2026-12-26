@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { handleNativeBack } from '../../lib/nativeBack'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readPendingAssetMint, savePendingAssetMint, type PendingAssetMint } from '../../lib/assetMintRecovery'
 import AppAssetMint from '../../screens/Apps/Assets/Mint'
@@ -85,17 +86,30 @@ describe('asset mint recovery screen', () => {
 
   it('does not offer retry for an uncertain issuance and requires confirmation to discard', async () => {
     savePendingAssetMint({ ...pending, stage: 'issuing-asset' })
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
     render(<AppAssetMint />)
     expect(screen.queryByRole('button', { name: 'Resume mint' })).not.toBeInTheDocument()
     const discard = screen.getByRole('button', { name: 'Discard recovery record' })
     fireEvent.click(discard)
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     expect(readPendingAssetMint()).not.toBeNull()
     fireEvent.click(discard)
+    const dialog = within(await screen.findByRole('alertdialog'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Discard recovery record' }))
     expect(await screen.findByTestId('asset-name')).toBeInTheDocument()
     expect(readPendingAssetMint()).toBeNull()
-    expect(confirm).toHaveBeenCalledTimes(2)
-    confirm.mockRestore()
+  })
+
+  it('cancels the confirmation on native Back without discarding the recovery record', async () => {
+    vi.stubGlobal('__ARKADE_NATIVE__', { version: 1 })
+    savePendingAssetMint(pending)
+    render(<AppAssetMint />)
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recovery record' }))
+    await screen.findByRole('alertdialog')
+    act(() => {
+      expect(handleNativeBack()).toBe(true)
+    })
+    expect(await screen.findByRole('button', { name: 'Resume mint' })).toBeInTheDocument()
+    expect(readPendingAssetMint()).toEqual(pending)
   })
 
   it('fails closed when the recovery record is corrupt', () => {

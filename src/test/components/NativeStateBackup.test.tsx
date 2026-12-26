@@ -2,10 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 
-const mocks = vi.hoisted(() => ({ native: true, exportState: vi.fn(), importState: vi.fn() }))
+const mocks = vi.hoisted(() => ({ native: true, exportState: vi.fn(), importState: vi.fn(), pending: vi.fn() }))
 vi.mock('../../lib/nativeBridge', () => ({ isNativeHost: () => mocks.native }))
 vi.mock('../../lib/nativeStateBackup', () => ({
   exportNativeStateBackup: mocks.exportState,
+  hasPendingNativeStateRestore: mocks.pending,
   importNativeStateBackup: mocks.importState,
 }))
 
@@ -17,6 +18,7 @@ beforeEach(() => {
   mocks.native = true
   mocks.exportState.mockReset().mockResolvedValue(undefined)
   mocks.importState.mockReset().mockResolvedValue(undefined)
+  mocks.pending.mockReset().mockReturnValue(false)
 })
 
 const backgroundCases = (['export', 'import'] as const).flatMap((mode) =>
@@ -231,6 +233,30 @@ describe('native state backup controls', () => {
       await screen.findByText('The backup password is incorrect, or the backup file was changed.'),
     ).toBeInTheDocument()
     expect(restored).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { failure: 'stops halfway', before: false, after: true, reloads: 1 },
+    { failure: 'has written nothing', before: false, after: false, reloads: 0 },
+    { failure: 'was the next attempt', before: true, after: true, reloads: 0 },
+  ])('restarts into the recovery only after a restore that $failure', async ({ before, after, reloads }) => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    mocks.pending.mockReturnValue(before)
+    mocks.importState.mockImplementationOnce(async () => {
+      mocks.pending.mockReturnValue(after)
+      throw new Error('Vault unavailable')
+    })
+    render(<NativeStateBackup mode='import' />)
+    fireEvent.click(screen.getByRole('button', { name: 'Restore encrypted wallet backup' }))
+    fireEvent.change(screen.getByLabelText('Backup password'), { target: { value: 'local backup password' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose backup and restore' }))
+    expect(await screen.findByText('Vault unavailable')).toBeInTheDocument()
+    expect(reload).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(reload).toHaveBeenCalledTimes(reloads)
+    vi.unstubAllGlobals()
   })
 
   it('shows why an export failed and lets the user try again', async () => {

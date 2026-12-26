@@ -3,7 +3,7 @@
   "bundle": {
     "targets": "all",
     "iOS": {
-      "minimumSystemVersion": "14.0",
+      "minimumSystemVersion": "15.0",
       "frameworks": ["CoreNFC", "AVFoundation"],
       "infoPlist": "ios/Info.plist"
     }

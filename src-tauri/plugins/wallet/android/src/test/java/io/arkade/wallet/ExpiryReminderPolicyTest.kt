@@ -24,7 +24,17 @@ class ExpiryReminderPolicyTest {
     }
 
     @Test
-    fun schedulesForTwentyFourHoursBeforeExpiry() {
+    fun firstReminderIsNeverLaterThanTheFinalOne() {
+        val day = ExpiryReminderPolicy.DAY_MS
+        assertEquals(now + 7 * day, ExpiryReminderPolicy.firstAt(now + 10 * day, now))
+        assertEquals(now + 2 * day, ExpiryReminderPolicy.firstAt(now + 4 * day, now))
+        assertEquals(now + day, ExpiryReminderPolicy.firstAt(now + 2 * day, now))
+        assertEquals(now, ExpiryReminderPolicy.firstAt(now + day, now))
+        assertEquals(now, ExpiryReminderPolicy.firstAt(now - day, now))
+    }
+
+    @Test
+    fun finalReminderIsTwentyFourHoursBeforeExpiry() {
         assertEquals(2 * ExpiryReminderPolicy.DAY_MS, ExpiryReminderPolicy.delay(now + 3 * ExpiryReminderPolicy.DAY_MS, now))
         assertEquals(0, ExpiryReminderPolicy.delay(now + ExpiryReminderPolicy.DAY_MS, now))
         assertEquals(0, ExpiryReminderPolicy.delay(now - ExpiryReminderPolicy.DAY_MS, now))
@@ -43,6 +53,6 @@ class ExpiryReminderPolicyTest {
         assertFalse(ExpiryReminderPolicy.pending(true, now, true, now))
         assertFalse(ExpiryReminderPolicy.pending(true, now - 1, true, now))
         assertTrue(ExpiryReminderPolicy.pending(true, now + 1, true, now))
-        assertEquals("expiry-v1:$now", ExpiryReminderPolicy.fingerprint(now))
+        assertEquals("expiry-v2:$now", ExpiryReminderPolicy.fingerprint(now))
     }
 }

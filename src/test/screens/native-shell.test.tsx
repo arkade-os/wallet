@@ -1,4 +1,5 @@
 import { StrictMode, useState, type ReactNode, type SetStateAction } from 'react'
+import { ArkNote } from '@arkade-os/sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import NativeAppShell from '../../components/NativeAppShell'
@@ -93,6 +94,15 @@ function shell(
     </ConfigContext.Provider>
   )
 }
+
+it('reports external link errors without showing the private address', async () => {
+  render(shell(true, true))
+  await waitFor(() => expect(listeners.has('wallet:link-error')).toBe(true))
+  act(() => listeners.get('wallet:link-error')?.())
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not open this link in your browser.')
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+})
 
 function requestWallet(page: Pages, overlay = false) {
   const accepted = vi.fn()
@@ -221,6 +231,53 @@ it('serializes desktop cold and warm drains and preserves first-active/latest-in
   wallet.finishRequest()
   fireEvent.click(screen.getByRole('button', { name: 'Open request' }))
   expect(wallet.accepted).toHaveBeenLastCalledWith({ status: 'send', request: latest, callback: undefined })
+  wallet.finishRequest()
+  fireEvent.click(screen.getByRole('button', { name: 'Open request' }))
+  expect(wallet.accepted).toHaveBeenLastCalledWith({ status: 'send', request: second, callback: undefined })
+  expect(screen.queryByText('Open request')).toBeNull()
+})
+
+it('warns when more links arrive than the waiting list can hold', async () => {
+  const wallet = requestWallet(Pages.SendForm)
+  await openLinks('intent', ...Array.from({ length: 10 }, (_, n) => payment + '&label=' + n))
+  expect(wallet.accepted).not.toHaveBeenCalled()
+  expect(screen.getByRole('status')).toHaveTextContent('Some earlier requests were dropped')
+})
+
+it('opens notes and vouchers only after unlock, without putting them in the URL', async () => {
+  const navigate = vi.fn()
+  const setNoteInfo = vi.fn()
+  const pendingCashToken = { current: '' }
+  const note = new ArkNote(new Uint8Array(32).fill(222), 100).toString()
+  function tree(locked: boolean) {
+    return (
+      <WalletContext.Provider
+        value={{
+          ...mockWalletContextValue,
+          dataReady: true,
+          authState: locked ? 'locked' : 'authenticated',
+          pendingCashToken,
+        }}
+      >
+        <FlowContext.Provider value={{ ...mockFlowContextValue, setNoteInfo }}>
+          <NavigationContext.Provider value={{ ...mockNavigationContextValue, screen: Pages.Wallet, navigate }}>
+            <NativeAppShell>Wallet</NativeAppShell>
+          </NavigationContext.Provider>
+        </FlowContext.Provider>
+      </WalletContext.Provider>
+    )
+  }
+  const view = render(tree(true))
+  await openLinks('intent', 'web+arkade://' + note)
+  expect(setNoteInfo).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: 'Open request' })).toBeDisabled()
+  view.rerender(tree(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Open request' }))
+  expect(setNoteInfo).toHaveBeenCalledExactlyOnceWith({ note, satoshis: 100 })
+  await openLinks('intent', 'https://arkade.money/#tarkadecash1fixture')
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(Pages.CashClaim)
+  expect(pendingCashToken.current).toBe('tarkadecash1fixture')
+  expect(window.location.hash).toBe('')
 })
 
 it('does not let late StrictMode desktop listener registration consume the cold request again', async () => {
@@ -262,6 +319,8 @@ it('ignores desktop malformed batches and refuses further reads after unmount', 
 
 it('handles iOS links and lifecycle without Android Back or background scheduling', async () => {
   host.__ARKADE_NATIVE__.platform = 'ios'
+  const inactive = vi.fn()
+  window.addEventListener('arkade-native-inactive', inactive)
   const paused = vi.fn()
   const resumed = vi.fn()
   window.addEventListener('arkade-native-paused', paused)
@@ -271,6 +330,9 @@ it('handles iOS links and lifecycle without Android Back or background schedulin
     await openLinks('wallet:intent', payment)
     expect(listeners.has('back')).toBe(false)
     expect(wallet.accepted).toHaveBeenCalledWith({ status: 'send', request: payment, callback: undefined })
+    act(() => listeners.get('lifecycle')?.({ state: 'inactive' }))
+    expect(inactive).toHaveBeenCalledOnce()
+    expect(paused).not.toHaveBeenCalled()
     act(() => listeners.get('lifecycle')?.({ state: 'paused' }))
     act(() => listeners.get('lifecycle')?.({ state: 'resumed' }))
     expect(paused).toHaveBeenCalledOnce()
@@ -278,6 +340,7 @@ it('handles iOS links and lifecycle without Android Back or background schedulin
     expect(invoke).not.toHaveBeenCalledWith('plugin:wallet|set_back_handler', expect.anything())
     expect(invoke).not.toHaveBeenCalledWith('plugin:wallet|configure_background', expect.anything())
   } finally {
+    window.removeEventListener('arkade-native-inactive', inactive)
     window.removeEventListener('arkade-native-paused', paused)
     window.removeEventListener('arkade-native-resumed', resumed)
   }
@@ -380,6 +443,7 @@ it('preserves durable reminders through config boot and locked wallet states', a
   view.rerender(shell(true, true))
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith('plugin:wallet|configure_background', {
+      messages: expect.objectContaining({ title: 'Wallet reminder' }),
       enabled: true,
       nextExpiryMs: 1800000000000,
     }),
@@ -412,7 +476,7 @@ it('rearms opted-in reminders after system permission is restored with unchanged
   act(() => listeners.get('lifecycle')?.({ state: 'resumed' }))
   await waitFor(() => expect(scheduled).toBe(true))
   expect(configurations()).toHaveLength(2)
-  expect(configurations()[1][1]).toEqual({ enabled: true, nextExpiryMs: 1800000000000 })
+  expect(configurations()[1][1]).toEqual(configurations()[0][1])
 })
 
 it.each([

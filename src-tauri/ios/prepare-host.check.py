@@ -22,9 +22,13 @@ class IosHostTests(unittest.TestCase):
         app.mkdir()
         project = root / "arkade.xcodeproj"
         project.mkdir()
+        (root / "Sources").mkdir()
+        manifest = "PrivacyInfo.xcprivacy"
+        (root / "Sources" / manifest).write_bytes((SOURCE / "resources" / manifest).read_bytes())
         (project / "project.pbxproj").write_text(
+            '/* PrivacyInfo.xcprivacy in Resources */\n'
             'CODE_SIGN_ENTITLEMENTS = "arkade_iOS/arkade_iOS.entitlements";\n'
-            'IPHONEOS_DEPLOYMENT_TARGET = 14.0;\n', encoding="utf-8"
+            'IPHONEOS_DEPLOYMENT_TARGET = 15.0;\n', encoding="utf-8"
         )
         with (app / "Info.plist").open("wb") as output:
             plistlib.dump({"ExistingWork": "retained", "NSCameraUsageDescription": "Custom camera text"}, output)
@@ -37,10 +41,19 @@ class IosHostTests(unittest.TestCase):
             root = Path(directory)
             app, project = self.fixture(root)
             project_before = (project / "project.pbxproj").read_bytes()
+            manifest = root / "Sources" / "PrivacyInfo.xcprivacy"
+            custom = host.read_plist(manifest)
+            custom["NSPrivacyTracking"] = False
+            manifest.write_bytes(plistlib.dumps(custom))
             host.prepare(root)
             host.prepare(root, check=True)
+            self.assertEqual(host.read_plist(manifest), custom)
             info = host.read_plist(app / "Info.plist")
             self.assertEqual(info["ExistingWork"], "retained")
+            scene = info["UIApplicationSceneManifest"]
+            self.assertFalse(scene["UIApplicationSupportsMultipleScenes"])
+            sessions = scene["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"]
+            self.assertEqual(sessions[0]["UISceneDelegateClassName"], "TaoSceneDelegate")
             self.assertEqual(info["NSCameraUsageDescription"], "Custom camera text")
             self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["bitcoin", "lightning", "arkade", "web+arkade"])
             entitlements = host.read_plist(app / "arkade_iOS.entitlements")
@@ -50,6 +63,31 @@ class IosHostTests(unittest.TestCase):
             bytes_before = (app / "Info.plist").read_bytes()
             host.prepare(root)
             self.assertEqual((app / "Info.plist").read_bytes(), bytes_before)
+
+    def test_privacy_manifest_covers_local_data_and_user_selected_files(self):
+        manifest = host.read_plist(SOURCE / "resources" / "PrivacyInfo.xcprivacy")
+        reasons = {entry["NSPrivacyAccessedAPIType"]: entry["NSPrivacyAccessedAPITypeReasons"]
+                   for entry in manifest["NSPrivacyAccessedAPITypes"]}
+        self.assertEqual(reasons["NSPrivacyAccessedAPICategoryFileTimestamp"], ["C617.1", "3B52.1"])
+        self.assertEqual(reasons["NSPrivacyAccessedAPICategorySystemBootTime"], ["35F9.1"])
+
+    def test_missing_or_unbundled_manifest_is_refused_before_any_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app, project = self.fixture(root)
+            info_before = (app / "Info.plist").read_bytes()
+            manifest = root / "Sources" / "PrivacyInfo.xcprivacy"
+            manifest.write_bytes(plistlib.dumps({}))
+            with self.assertRaisesRegex(ValueError, "Review Sources/PrivacyInfo"):
+                host.prepare(root)
+            manifest.unlink()
+            with self.assertRaisesRegex(ValueError, "regular generated plist"):
+                host.prepare(root)
+            pbx = project / "project.pbxproj"
+            pbx.write_text(pbx.read_text().replace("PrivacyInfo.xcprivacy in Resources", ""))
+            with self.assertRaisesRegex(ValueError, "Copy Bundle Resources"):
+                host.prepare(root)
+            self.assertEqual((app / "Info.plist").read_bytes(), info_before)
 
     def test_conflicting_backup_policy_fails_before_any_write(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -66,8 +104,8 @@ class IosHostTests(unittest.TestCase):
             self.assertEqual(before, {file: file.read_bytes() for file in app.iterdir()})
 
     def test_changed_entitlement_path_and_old_deployment_are_preserved(self):
-        for setting in ["CODE_SIGN_ENTITLEMENTS = other.entitlements;\nIPHONEOS_DEPLOYMENT_TARGET = 14.0;",
-                        "CODE_SIGN_ENTITLEMENTS = arkade_iOS/arkade_iOS.entitlements;\nIPHONEOS_DEPLOYMENT_TARGET = 13.0;"]:
+        for setting in ["CODE_SIGN_ENTITLEMENTS = other.entitlements;\nIPHONEOS_DEPLOYMENT_TARGET = 15.0;",
+                        "CODE_SIGN_ENTITLEMENTS = arkade_iOS/arkade_iOS.entitlements;\nIPHONEOS_DEPLOYMENT_TARGET = 14.0;"]:
             with self.subTest(setting=setting), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 app, project = self.fixture(root)
@@ -143,6 +181,8 @@ class IosHostTests(unittest.TestCase):
 
     def test_malformed_existing_arrays_are_refused(self):
         required_info = host.read_plist(SOURCE / "Info.plist")
+        with self.assertRaisesRegex(ValueError, "Conflicting scene"):
+            host.merge_info({"UIApplicationSceneManifest": {"custom": True}}, required_info)
         for value in ("invalid", [12]):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 host.merge_info({"CFBundleURLTypes": value}, required_info)

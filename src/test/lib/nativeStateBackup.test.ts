@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   exportSql: vi.fn(),
   restoreSql: vi.fn(),
   validateSql: vi.fn(),
+  eraseSql: vi.fn(),
   values: new Map<string, string>(),
   setSecret: vi.fn(),
   consoleError: vi.fn(),
@@ -19,9 +20,10 @@ vi.mock('../../lib/nativeBridge', () => ({ isNativeHost: () => mocks.native }))
 vi.mock('../../lib/nativePlatform', () => ({ invokeWalletHost: mocks.invoke }))
 vi.mock('../../lib/logs', () => ({ consoleError: mocks.consoleError }))
 vi.mock('../../lib/secretStore', () => ({
-  clearSecrets: async () => {
-    mocks.values.clear()
+  clearSecrets: async (keep: string[] = []) => {
+    for (const key of [...mocks.values.keys()]) if (!keep.includes(key)) mocks.values.delete(key)
   },
+  hasSecret: (key: string) => mocks.values.has(key),
   getSecretStore: () => ({
     getItem: async (key: string) => mocks.values.get(key) ?? null,
     setItem: mocks.setSecret,
@@ -31,6 +33,7 @@ vi.mock('../../lib/secretStore', () => ({
   }),
 }))
 vi.mock('../../lib/nativeRepositories', () => ({
+  eraseNativeDatabases: mocks.eraseSql,
   exportNativeSqlState: mocks.exportSql,
   restoreNativeSqlState: mocks.restoreSql,
   validateNativeSqlState: mocks.validateSql,
@@ -41,6 +44,7 @@ import {
   collectNativeState,
   decodeNativeState,
   decryptNativeState,
+  discardNativeStateRestore,
   encodeNativeState,
   encryptNativeState,
   exportNativeStateBackup,
@@ -97,6 +101,7 @@ beforeEach(() => {
   mocks.exportSql.mockReset().mockResolvedValue(sql)
   mocks.restoreSql.mockReset().mockResolvedValue(undefined)
   mocks.validateSql.mockReset().mockResolvedValue(undefined)
+  mocks.eraseSql.mockReset().mockResolvedValue(undefined)
   mocks.consoleError.mockReset()
   mocks.setSecret.mockReset().mockImplementation(async (key: string, value: string) => {
     mocks.values.set(key, value)
@@ -295,7 +300,7 @@ describe('native recovery export and restore', () => {
     await exportNativeStateBackup(password)
     const [command, args] = mocks.invoke.mock.calls[0]
     expect(command).toBe('export_backup')
-    expect(args.fileName).toBe('arkade-wallet-backup.json')
+    expect(args.fileName).toMatch(/^arkade-wallet-backup-\d{4}-\d{2}-\d{2}\.json$/)
     expect(JSON.parse(args.contents).format).toBe('arkade-native-state')
     expect(args.contents).not.toContain(secret)
     expect(args.contents).not.toContain(publicKey)
@@ -370,7 +375,7 @@ describe('native recovery export and restore', () => {
   it('refuses other wallet data and the key of another wallet, and accepts its own leftover key', async () => {
     const contents = await encrypted(payload())
     mocks.values.set(NSEC_STORAGE_KEY, secret)
-    await expect(restoreNativeState(contents, password)).rejects.toThrow('still holds the key of another wallet')
+    await expect(restoreNativeState(contents, password)).rejects.toThrow('still holds a wallet key that differs')
     mocks.values.clear()
     mocks.values.set(MNEMONIC_STORAGE_KEY, secret)
     const db = await database('existing-state', 1, (db) => db.createObjectStore('records'))
@@ -538,5 +543,43 @@ describe('native recovery export and restore', () => {
     await restoreNativeState(contents, password)
     expect(localStorage.getItem('wallet')).not.toBeNull()
     expect(hasPendingNativeStateRestore()).toBe(false)
+  })
+
+  it.each([
+    { before: 'an empty vault', stored: [], left: [] },
+    { before: 'the same key in the vault', stored: [secret], left: [secret] },
+  ])('discards an interrupted restore over $before, with only what it wrote', async ({ stored, left }) => {
+    for (const value of stored) mocks.values.set(MNEMONIC_STORAGE_KEY, value)
+    const settings = { ...config, pubkey: '', theme: 'Dark', apps: { assets: { enabled: true } } }
+    localStorage.setItem('config', JSON.stringify(settings))
+    const state = payload()
+    state.indexedDb = [{ name: 'swap-state', version: 1, stores: [] }]
+    const contents = await encrypted(state)
+    mocks.setSecret.mockImplementation(async (key: string, value: string) => {
+      mocks.values.set(key, value)
+      throw new Error('Vault unavailable')
+    })
+    await expect(restoreNativeState(contents, password)).rejects.toThrow('Vault unavailable')
+    // The second attempt finds the key of the first one in the vault.
+    await expect(restoreNativeState(contents, password)).rejects.toThrow('Vault unavailable')
+
+    mocks.eraseSql.mockRejectedValueOnce(new Error('file is open'))
+    await expect(discardNativeStateRestore()).rejects.toThrow('could not read or write its data')
+    expect(hasPendingNativeStateRestore()).toBe(true)
+
+    await discardNativeStateRestore()
+    expect(hasPendingNativeStateRestore()).toBe(false)
+    expect(await indexedDB.databases()).toEqual([])
+    expect([...mocks.values.values()]).toEqual(left)
+    expect(Object.keys(localStorage)).toEqual(['config'])
+    expect(JSON.parse(localStorage.getItem('config')!)).toMatchObject({ pubkey: '', theme: 'Dark' })
+  })
+
+  it('keeps every key when the marker of the interrupted restore cannot be read', async () => {
+    localStorage.setItem('arkade-native-state-import', 'damaged')
+    mocks.values.set(MNEMONIC_STORAGE_KEY, secret)
+    await discardNativeStateRestore()
+    expect(hasPendingNativeStateRestore()).toBe(false)
+    expect(mocks.values.get(MNEMONIC_STORAGE_KEY)).toBe(secret)
   })
 })

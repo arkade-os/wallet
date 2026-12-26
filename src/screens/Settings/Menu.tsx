@@ -1,7 +1,8 @@
 import Header from './Header'
 import { useWalletOptions } from '../../providers/options'
 import Content from '../../components/Content'
-import { SettingsSections } from '../../lib/types'
+import { SettingsOptions, SettingsSections } from '../../lib/types'
+import { isNativeIOS } from '../../lib/nativePlatform'
 import Menu from '../../components/Menu'
 import FlexCol from '../../components/FlexCol'
 import Padded from '../../components/Padded'
@@ -14,7 +15,9 @@ export default function SettingsMenu() {
   const { t } = useTranslation()
   const options = useWalletOptions()
 
-  const displayRows = options.filter((o) => o.section === SettingsSections.General)
+  const displayRows = options.filter(
+    (o) => o.section === SettingsSections.General && !(o.option === SettingsOptions.Notifications && isNativeIOS()),
+  )
   const securityRows = options.filter((o) => o.section === SettingsSections.Security)
 
   return (

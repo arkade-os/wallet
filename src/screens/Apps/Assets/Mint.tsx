@@ -1,4 +1,14 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../../../components/ui/alert-dialog'
 import Button from '../../../components/Button'
 import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import Content from '../../../components/Content'
@@ -74,6 +84,7 @@ export default function AppAssetMint() {
   const [ctrlAmount, setCtrlAmount] = useState(1)
   const [mintingText, setMintingText] = useState(() => t('loading.mintingAsset'))
   const [mintDone, setMintDone] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const pendingNav = useRef<() => void>()
   const [recovery, setRecovery] = useState<{ pending: PendingAssetMint | null; error: string }>(() => {
     try {
@@ -344,21 +355,35 @@ export default function AppAssetMint() {
         {pending ? (
           <ButtonsOnBottom>
             {!uncertain ? <Button label={t('mint.resumeMint')} onClick={handleMint} /> : null}
-            <Button
-              secondary
-              label={t('mint.discardMint')}
-              onClick={async () => {
-                if (!window.confirm(t('mint.discardMintWarning'))) return
-                try {
-                  await withAssetMintLock(async () => clearPendingAssetMint())
-                  setRecovery({ pending: null, error: '' })
-                  setError('')
-                  setSignerError('')
-                } catch (err) {
-                  setError(extractError(err))
-                }
-              }}
-            />
+            <Button secondary label={t('mint.discardMint')} onClick={() => setConfirmDiscard(true)} />
+            <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t('mint.discardMint')}</AlertDialogTitle>
+                  <AlertDialogDescription>{t('mint.discardMintWarning')}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel className='min-h-11'>{t('common.cancel')}</AlertDialogCancel>
+                  <AlertDialogAction
+                    className='min-h-11'
+                    variant='destructive'
+                    onClick={async () => {
+                      setConfirmDiscard(false)
+                      try {
+                        await withAssetMintLock(async () => clearPendingAssetMint())
+                        setRecovery({ pending: null, error: '' })
+                        setError('')
+                        setSignerError('')
+                      } catch (err) {
+                        setError(extractError(err))
+                      }
+                    }}
+                  >
+                    {t('mint.discardMint')}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </ButtonsOnBottom>
         ) : null}
       </>
