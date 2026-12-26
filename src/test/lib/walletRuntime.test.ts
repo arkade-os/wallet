@@ -178,6 +178,16 @@ describe('opening and closing', () => {
     expect(await (await open()).getStatus()).toMatchObject({ walletInitialized: true })
   })
 
+  it('starts the manager on the wallet itself when a display read retries after an outage', async () => {
+    const wallet = await open()
+    const getManager = vi.spyOn(Wallet.prototype, 'getContractManager').mockRejectedValueOnce(new Error('offline'))
+    const reader = await wallet.reader()
+    await reader.getContractManager()
+    expect(getManager.mock.contexts.at(-1) === wallet).toBe(true)
+    await wallet.clear()
+    await expect(reader.getContractManager()).rejects.toThrow('locked')
+  })
+
   it('starts no contract manager again after it closed, but keeps it for the work in flight', async () => {
     const wallet = await open()
     const contracts = await wallet.getContractManager()
