@@ -25,7 +25,7 @@ const MAX_WAITING = 8
 export default function NativeAppShell({ children }: { children: ReactNode }) {
   const { screen, goBack, navigate } = useContext(NavigationContext)
   const { appIntent, setAppIntent, setNoteInfo } = useContext(FlowContext)
-  const { reloadWallet, wallet, signerLink, authState, dataReady, pendingCashToken, nextNativeReminder } =
+  const { reloadWallet, wallet, signerLink, authState, initialized, dataReady, pendingCashToken, nextNativeReminder } =
     useContext(WalletContext)
   const reminder = wallet.signer ? 0 : (nextNativeReminder ?? wallet.nextRollover)
   const { config, configLoaded } = useContext(ConfigContext)
@@ -41,7 +41,12 @@ export default function NativeAppShell({ children }: { children: ReactNode }) {
   const canOpen = (intent: NativeIntent) => {
     if (appIntent || overlayCount > 0) return false
     if (intent.status === 'cash' || intent.status === 'note')
-      return screen === Pages.Wallet && dataReady && authState === 'authenticated'
+      return (
+        screen === Pages.Wallet &&
+        initialized &&
+        dataReady &&
+        (authState === 'authenticated' || authState === 'passwordless')
+      )
     return ROOT_SCREENS.has(screen)
   }
   const canOpenRequest = incoming && canOpen(incoming)

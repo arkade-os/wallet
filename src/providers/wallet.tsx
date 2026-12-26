@@ -492,12 +492,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     return () => {
-      if (!signerLink.current) return
-      void signerLink.current.close()
+      if (!isNativeHost() || (!initAbortRef.current && !signerLink.current)) return
+      const closing = signerLink.current?.close()
       signerLink.current = undefined
-      initAbortRef.current?.abort('lock-reset')
+      abortInitSession()
       stopWatchingWallet()
-      void ForegroundWallet.close()
+      void Promise.all([closing, ForegroundWallet.close()]).catch(consoleError)
     }
   }, [])
 
