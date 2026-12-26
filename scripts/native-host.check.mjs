@@ -39,7 +39,7 @@ test('the start script marks only the bundled page and hands new windows on iOS 
     const visited = []
     const window = { location: { protocol, hostname, port, assign: (url) => visited.push(url) }, open: () => 'window' }
     window.top = framed ? {} : window
-    runInNewContext(script.replace('__PLATFORM__', platform), { window })
+    runInNewContext(script.replace('__PLATFORM__', platform), { window, URL })
     return { window, visited }
   }
   for (const href of ['tauri://localhost/', 'http://tauri.localhost/', 'https://tauri.localhost/']) {
@@ -53,6 +53,10 @@ test('the start script marks only the bundled page and hands new windows on iOS 
 
   const { window, visited } = load('tauri://localhost/', 'ios')
   assert.equal(window.open('https://example.com', '_blank', 'noreferrer'), null)
+  const explorer = 'http://localhost:7080/tx/00?tab=details#outputs'
+  assert.equal(window.open(new URL(explorer)), null)
   assert.equal(window.open(), null)
-  assert.deepEqual(visited, ['https://example.com'])
+  const blocked = ['javascript:void(0)', 'data:text/plain,x', 'file:///a', 'tauri://localhost', '/local', 'https://']
+  for (const url of blocked) assert.equal(window.open(url), null)
+  assert.deepEqual(visited, ['https://example.com', explorer])
 })

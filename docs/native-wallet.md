@@ -55,7 +55,8 @@ unavailable vault offers only a retry.
 
 Core wallet, contract, intent and virtual-transaction state uses the SDK's SQLite
 repositories, one database per wallet and network. The SDK queues all repositories of
-a database, so none writes into another's transaction. A page reload rolls back a
+a database, so none writes into another's transaction. Each connection enforces
+foreign keys regardless of SQLite's build defaults. A page reload rolls back a
 transaction that the page left open. Swap/LNURL repositories retain IndexedDB and join
 encrypted backups.
 
@@ -78,8 +79,10 @@ Notes and vouchers open their review pages once the wallet is unlocked. Requests
 behind an active request or sheet and require **Open request**. The app keeps the latest
 eight waiting links in memory and shows a warning if an older link was dropped. Handoffs
 are held in memory and are not durable across process/document loss. The app takes each
-link once, so a page reload does not open it again. External pages open outside the
-privileged WebView; a link never authorizes payment.
+link once, so a page reload does not open it again. On iOS, `window.open` forwards
+only absolute HTTP and HTTPS links to the host. The host opens HTTPS pages and
+local HTTP pages (localhost, 127.0.0.1 or ::1) in the system browser. A link never
+authorizes payment.
 
 From `arkade` and `web+arkade` links the app accepts only `send` and `connect`.
 
@@ -104,10 +107,14 @@ nothing changes while it collects the data. Afterwards, also after a cancel or a
 the wallet opens again without an unlock. A wallet without a password can be exported too.
 
 An empty profile restores through **Restore wallet → Restore encrypted wallet
-backup**. The SQLite part records its own table definitions, so a backup of an older
-app version still restores and the SDK then upgrades it. An interrupted import blocks
-startup until you finish it with the same file or discard it. Discarding erases what the
-import wrote to the device; a key that was in the vault before stays.
+backup**. A backup stores SQLite table definitions and rows. On first use after
+restore, the SDK upgrades the tables and rebuilds the indexes, including the unique
+intent index. The current SDK uses no triggers. Before adding triggers or indexes
+outside repository initialization, update the restore path and its tests.
+
+An interrupted import blocks startup until you finish it with the same file or
+discard it. Discarding removes the imported data and keeps any key that was already
+in the vault.
 Back closes an idle password sheet; submitted imports keep ownership until finished.
 Unsubmitted password fields clear on backgrounding; submitted operations continue
 with their confirmed password. Signer-bearing backups are not software-wallet backups.
@@ -283,9 +290,11 @@ The owners of the project must decide these points:
 ## Mobile privacy and recovery
 
 System sheets hide typed secrets without stopping payments. Leaving the app suspends
-the wallet. On iOS copied wallet secrets expire after a minute. Android asks to clear
-the marked clip after a minute, or when the app regains focus if the system prevented
-clipboard access. This cannot clear copies saved by a keyboard or another app.
+the wallet. iOS keeps wallet copies on the device. Android asks the system to hide
+previews for every wallet copy. Only sensitive copies get a one-minute expiry timer.
+On Android the wallet checks that the original copy is still there before clearing it
+and retries on focus if the system blocked clipboard access. This cannot clear copies
+saved by a keyboard or another app.
 
 Android reads an exported backup back before reporting success. If saving fails,
 choose a new file and keep the last known good backup. Closing the app mid-export can
