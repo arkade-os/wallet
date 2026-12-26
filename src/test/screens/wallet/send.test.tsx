@@ -6,7 +6,7 @@ vi.mock('../../../lib/appIntent', async () => {
   return { ...actual, redirectToCallback: vi.fn() }
 })
 
-const { verifyMock } = vi.hoisted(() => ({ verifyMock: vi.fn() }))
+const { verifyMock, brantaEnvironment } = vi.hoisted(() => ({ verifyMock: vi.fn(), brantaEnvironment: vi.fn() }))
 vi.mock('@branta-ops/branta', async () => {
   const actual = await vi.importActual<typeof import('@branta-ops/branta')>('@branta-ops/branta')
   // every render runs the lookup, so an unconfigured call must still resolve
@@ -14,6 +14,9 @@ vi.mock('@branta-ops/branta', async () => {
   return {
     ...actual,
     BrantaService: class {
+      constructor({ environment }: { environment: string }) {
+        brantaEnvironment(environment)
+      }
       verify = (input: string) => Promise.resolve(verifyMock(input) ?? unknown)
     },
   }
@@ -24,6 +27,7 @@ vi.mock('../../../components/SheetModal', () => ({
     isOpen ? <div data-testid='sheet-modal'>{children}</div> : null,
 }))
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { BrantaEnvironment } from '@branta-ops/branta'
 import userEvent from '@testing-library/user-event'
 import createFetchMock from 'vitest-fetch-mock'
 import { emptySendInfo, FlowContext, type SendInfo } from '../../../providers/flow'
@@ -57,6 +61,7 @@ import { saveContact, sendDestination } from '../../../lib/contacts'
 import { fromSatoshis, prettyNumber } from '@/lib/format'
 
 type TreeOptions = {
+  operatorContext?: typeof mockOperatorContextValue
   configContext?: unknown
   fiatContext?: unknown
   flowContext?: unknown
@@ -73,6 +78,7 @@ type TreeOptions = {
 }
 
 const sendFormTree = ({
+  operatorContext = mockOperatorContextValue,
   configContext = mockConfigContextValue,
   fiatContext = mockFiatContextValue,
   flowContext = mockFlowContextValue,
@@ -83,7 +89,7 @@ const sendFormTree = ({
   cashContext = { setVoucher: vi.fn(), clearVoucher: vi.fn(), pendingToken: {}, voucherId: '' },
 }: TreeOptions = {}) => (
   <NavigationContext.Provider value={navigationContext}>
-    <OperatorContext.Provider value={mockOperatorContextValue}>
+    <OperatorContext.Provider value={operatorContext}>
       <ConfigContext.Provider value={configContext as any}>
         <FiatContext.Provider value={fiatContext as any}>
           <OptionsContext.Provider value={mockOptionsContextValue as any}>
@@ -109,6 +115,22 @@ const sendFormTree = ({
 
 describe('Send screen', () => {
   const renderSendForm = (options: TreeOptions = {}) => render(sendFormTree(options))
+
+  it('uses the wallet network for native verification, including after switching networks', () => {
+    vi.stubGlobal('__ARKADE_NATIVE__', { version: 1 })
+    try {
+      const withNetwork = (network: 'bitcoin' | 'regtest') => ({
+        ...mockOperatorContextValue,
+        operatorInfo: { ...mockOperatorContextValue.operatorInfo, network },
+      })
+      const { rerender } = renderSendForm({ operatorContext: withNetwork('bitcoin') })
+      expect(brantaEnvironment).toHaveBeenLastCalledWith(BrantaEnvironment.Production)
+      rerender(sendFormTree({ operatorContext: withNetwork('regtest') }))
+      expect(brantaEnvironment).toHaveBeenLastCalledWith(BrantaEnvironment.Staging)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('fills the recipient from a saved contact picker', async () => {
     const address = 'alice@pay.example'

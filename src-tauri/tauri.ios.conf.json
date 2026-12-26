@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": "all",
+    "iOS": {
+      "minimumSystemVersion": "15.0",
+      "frameworks": ["AVFoundation"],
+      "infoPlist": "ios/Info.plist"
+    }
+  }
+}

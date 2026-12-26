@@ -1,5 +1,5 @@
 import { HDKey } from '@scure/bip32'
-import { Vtxo } from './types'
+import { Vtxo, Wallet } from './types'
 import { OperatorInfo } from '../providers/operator'
 import { getConfirmedAndNotExpiredUtxos } from './utxo'
 import { IWallet } from '@arkade-os/sdk'
@@ -12,6 +12,10 @@ export const deriveKeyFromSeed = (seed: Uint8Array): Uint8Array => {
   const key = masterNode.derive(DERIVATION_PATH).deriveChild(0).deriveChild(0)
   return key.privateKey!
 }
+
+/** Whether the wallet's key lives in an external signer, which only the build that stored it can use. */
+export const needsExternalSigner = (wallet?: Wallet): boolean =>
+  (wallet as { signer?: unknown } | undefined)?.signer !== undefined
 
 export const calcNextRollover = async (vtxos: Vtxo[], wallet: IWallet, operatorInfo: OperatorInfo): Promise<number> => {
   if (vtxos.length === 0) {

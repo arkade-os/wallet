@@ -1,0 +1,21 @@
+# iOS wallet services
+
+This static Tauri plugin keeps the existing wallet frontend and SDK. It supplies the shared wallet command protocol through Keychain, UIKit clipboard and share sheets, and document pickers.
+
+The two encrypted wallet slots use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` with synchronization disabled. No plaintext fallback exists. `Library` (including WebKit and application databases) and `Documents` are excluded from automatic system backups when the plugin loads and resumes. Users recover through the wallet's explicit encrypted backup flow. Rust accepts only the encrypted envelope and a plain file name, for exports before this plugin runs and for imports before the page sees them. Swift limits an imported file to 32 MiB of UTF-8 text.
+
+Clipboard writes stay on the local device. iOS expires copied wallet secrets after one minute. iOS may request paste access on reads. A privacy cover hides the wallet when the app becomes inactive; iOS cannot prevent screenshots taken while the app is active. Lifecycle events pause and resume the shared wallet. iOS has no background reminders, signing or scheduling.
+
+## Integration
+
+- In the Rust plugin build script, use `.ios_path("ios")`.
+- Declare `tauri::ios_plugin_binding!(init_plugin_wallet)` and register it through `api.register_ios_plugin(init_plugin_wallet)`.
+- Payment links need no Swift. The host passes `tauri::RunEvent::Opened` URLs to the mailbox in `src/intents.rs`, as on desktops.
+- The capability files of the host decide which window and origin may call a command. Swift checks the current WKWebView origin again before commands and before returning asynchronous secrets or file contents.
+- The package imports the Tauri API supplied by the pinned Rust Tauri dependency at `../.tauri/tauri-api`; it adds no remote Swift package dependencies.
+
+## Validation gates
+
+On a Mac with Xcode, initialize the Tauri iOS project and build its simulator target with deployment target iOS 15 or newer. Run the package's tests in the `WalletServiceTests` host on an iOS simulator, as described in the [iOS build guide](../../../ios/README.md). Without a host they cannot use the Keychain. The Keychain tests create and delete only UUID-namespaced test items. Verify a fresh software wallet, relaunch and unlock, denied paste access, iPad sheet presentation, share and picker cancellation, encrypted export/import, app-switcher privacy, warm and cold payment links, and failure while the device is locked. Verify app directories carry `isExcludedFromBackup`; reinstall/restore behavior and real-device Keychain access still require Apple-device evidence. No existing credentials or cards are modified by the source-level checks.
+
+API references: [Tauri mobile plugins](https://v2.tauri.app/develop/plugins/develop-mobile/), [Keychain return types](https://developer.apple.com/documentation/security/secitemcopymatching(_:_:)), [device-only unlocked access](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly), [document export](https://developer.apple.com/documentation/uikit/uidocumentpickerviewcontroller/init(forexporting:ascopy:)), [file protection](https://developer.apple.com/documentation/uikit/encrypting-your-app-s-files), and [pasteboard privacy options](https://developer.apple.com/documentation/uikit/uipasteboard/setitems(_:options:)).

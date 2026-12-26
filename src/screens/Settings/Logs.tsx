@@ -12,6 +12,10 @@ import { EmptyLogsList } from '../../components/Empty'
 import Focusable from '../../components/Focusable'
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard'
 import { useTranslation } from '../../providers/language'
+import { isNativeHost } from '../../lib/nativeBridge'
+import { isNativeMobile } from '../../lib/nativePlatform'
+import { shareData } from '../../lib/share'
+import { useToast } from '../../components/Toast'
 
 function LogsTable({ logs }: { logs: LogLine[] }) {
   const [focused, setFocused] = useState(false)
@@ -81,6 +85,8 @@ function LogsTable({ logs }: { logs: LogLine[] }) {
 }
 
 export default function Logs() {
+  const copyToClipboard = useCopyToClipboard()
+  const { toast } = useToast()
   const [logs, setLogs] = useState<LogLine[]>([])
   const [load, setLoad] = useState(true)
   const { t } = useTranslation()
@@ -96,7 +102,7 @@ export default function Logs() {
     setLoad(true) // to reload page and show empty logs
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
     if (logs?.length === 0) return
     const csvHeader =
       Object.keys(logs[0])
@@ -110,12 +116,25 @@ export default function Logs() {
           .join(','),
       )
       .join('\n')
+    if (isNativeMobile()) {
+      try {
+        await shareData({ title: 'arkade_logs.csv', text: csvHeader + csvBody })
+      } catch {
+        toast(t('native.shareLogsFailed'))
+      }
+      return
+    }
+    if (isNativeHost()) {
+      await copyToClipboard(csvHeader + csvBody)
+      return
+    }
     const hiddenElement = document.createElement('a')
     hiddenElement.href = 'data:text/csv;charset=utf-8,' + encodeURI(csvHeader + csvBody)
     hiddenElement.target = '_blank'
     hiddenElement.download = 'arkade_logs.csv'
     document.body.appendChild(hiddenElement) // required for firefox
     hiddenElement.click()
+    hiddenElement.remove()
   }
 
   return (
@@ -125,7 +144,11 @@ export default function Logs() {
         <LogsTable logs={logs} />
       </Content>
       <ButtonsOnBottom>
-        <Button onClick={handleExport} label={t('settings.exportToCsv')} disabled={logs.length === 0} />
+        <Button
+          onClick={handleExport}
+          label={isNativeMobile() ? t('common.share') : isNativeHost() ? t('common.copy') : t('settings.exportToCsv')}
+          disabled={logs.length === 0}
+        />
       </ButtonsOnBottom>
     </>
   )

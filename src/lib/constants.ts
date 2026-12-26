@@ -1,6 +1,7 @@
 import { hex } from '@scure/base'
 import { NetworkName, type DelegationOptions } from '@arkade-os/sdk'
 import { registryIndexUrl, type Network } from '@arkade-os/solver-discovery'
+import { isNativeHost } from './nativeBridge'
 
 export const arknoteHRP = 'arknote'
 export const defaultFee = 0
@@ -23,6 +24,8 @@ export const envOperatorUrl = (): string | undefined =>
 export const defaultOperatorUrl = () => {
   const operatorUrl = envOperatorUrl()
   if (operatorUrl) return operatorUrl
+  // The app shell is served from a localhost origin too, but has no local operator.
+  if (isNativeHost()) return testOperatorUrl
   for (const domain of testDomains) {
     if (window.location.hostname.includes(domain)) {
       return window.location.hostname.includes('localhost') ? devOperatorUrl : testOperatorUrl

@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { EASE_OUT_QUINT_TUPLE } from '../lib/animations'
+import { useNativeBack } from '../hooks/useNativeBack'
 
 interface ModalProps {
   children: React.ReactNode
@@ -10,6 +11,8 @@ interface ModalProps {
 }
 
 export default function Modal({ children, open = true, onOpenChange, onExitComplete }: ModalProps) {
+  useNativeBack(open, () => onOpenChange?.(false))
+
   useEffect(() => {
     if (!open) return
     const rolesToBlur = ['banner', 'main', 'tablist']

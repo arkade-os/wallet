@@ -15,12 +15,13 @@ import { useReducedMotion } from './hooks/useReducedMotion'
 import { useLoadingStatus } from './hooks/useLoadingStatus'
 import { appSendNeedsDriver } from './lib/sendRouter'
 import { SwapsContext } from './providers/swaps'
-import { appIntentHandoff, nextAppIntentNavigation, redirectToCallback } from './lib/appIntent'
+import { appIntentHandoff, nextAppIntentNavigation, redirectToCallback, type AppIntentState } from './lib/appIntent'
 import { defaultPassword } from './lib/constants'
 import { consoleError } from './lib/logs'
 import DesktopWalletShell from './components/DesktopWalletShell'
 import { OptionsContext } from './providers/options'
 import { SettingsOptions } from './lib/types'
+import { isNativeHost } from './lib/nativeBridge'
 import { canOpenWithCachedOperator } from './lib/operator'
 
 const PASSWORDLESS_AUTO_RELOAD_KEY = 'passwordless-auto-reload-attempted'
@@ -114,7 +115,7 @@ export default function App() {
   const passwordlessBootAttempted = useRef(false)
   const passwordlessReloadTimer = useRef<ReturnType<typeof setTimeout>>()
   const devAutoInitHomeRedirected = useRef(false)
-  const appSendStarted = useRef(false)
+  const appSendStarted = useRef<AppIntentState>()
   const hasDevAutoInit =
     import.meta.env.DEV &&
     Boolean(import.meta.env.VITE_DEV_NSEC || import.meta.env.VITE_DEV_MNEMONIC) &&
@@ -163,7 +164,17 @@ export default function App() {
 
   // A passkey wallet is set up without a password, so it needs its own mark here: the screen must
   // stay on Connect until it finishes, both before its pubkey exists and once that pubkey lands.
-  const isSettingUpWallet = !!(initInfo.password || initInfo.privateKey || initInfo.passkeyPrf)
+  const isSettingUpWallet = !!(initInfo.password || initInfo.privateKey || initInfo.passkeyPrf || initInfo.fromVault)
+
+  useEffect(() => {
+    if (!isNativeHost()) return
+    const finish = () => {
+      resetFlow()
+      navigate(Pages.Wallet)
+    }
+    window.addEventListener('arkade-native-handoff', finish)
+    return () => window.removeEventListener('arkade-native-handoff', finish)
+  }, [resetFlow, navigate])
 
   useEffect(() => {
     if (isIAB) return navigate(Pages.InAppBrowser)
@@ -203,14 +214,13 @@ export default function App() {
   // Hold the loading screen until wallet data is ready, except while the connect
   // page is showing so it can run swap recovery before navigating.
   const isConnectIntent = appIntent?.status === 'connect'
-  const isInInitFlow = !!(initInfo.password || initInfo.privateKey || initInfo.passkeyPrf)
   const showReturningHome =
     hasStoredWallet &&
     isCapable &&
     !dataReady &&
     !loadError &&
     !appIntent &&
-    !isInInitFlow &&
+    !isSettingUpWallet &&
     !isIAB &&
     (authState === 'passwordless' || authState === 'authenticated')
   const shouldHoldOnLoading =
@@ -293,7 +303,8 @@ export default function App() {
 
   const intentReady = Boolean(
     wallet.pubkey &&
-      authState === 'authenticated' &&
+      // A new wallet without a password stays "passwordless" until the next start. Native apps get links before that.
+      (authState === 'authenticated' || (isNativeHost() && authState === 'passwordless')) &&
       initialized &&
       (dataReady || isConnectIntent) &&
       !operatorUnavailable &&
@@ -307,8 +318,8 @@ export default function App() {
   useEffect(() => {
     const step = nextAppIntentNavigation(appIntent, intentReady)
     if (step === 'send') {
-      if (appSendStarted.current || appIntent?.status !== 'send') return
-      appSendStarted.current = true
+      if (appSendStarted.current === appIntent || appIntent?.status !== 'send') return
+      appSendStarted.current = appIntent
       setAppIntent({ ...appIntent, started: true })
       setSendInfo({ ...emptySendInfo, recipient: appIntent.request })
       navigate(Pages.SendForm)
@@ -321,6 +332,7 @@ export default function App() {
   // `screen` starts at `Init` and Init is what bounces an existing wallet on,
   // so onboarding mounted every boot — invisible, but focusable and read aloud.
   const onboardingIsMoot = hasStoredWallet && authState === 'authenticated' && screen === Pages.Init
+  const restoresFromVault = initInfo.fromVault && screen === Pages.Init
   const page = isIAB
     ? Pages.InAppBrowser
     : operatorBlocksBoot || (jsCapabilitiesChecked && !isCapable)
@@ -337,7 +349,9 @@ export default function App() {
                 ? Pages.Unlock
                 : onboardingIsMoot
                   ? Pages.Wallet
-                  : screen
+                  : restoresFromVault
+                    ? Pages.InitRestore
+                    : screen
 
   // Boot animation: persists on Loading, then flies to the LogoIcon position when
   // Wallet is reached. For any other destination (Unlock, Init, etc.), exits with fly-up.

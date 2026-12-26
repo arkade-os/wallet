@@ -1,0 +1,40 @@
+package io.arkade.wallet;
+
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+
+public final class WalletPolicy {
+    public static final int SECRET_LIMIT = 2560;
+
+    public static void requireSecretKey(String key) {
+        if (!"encrypted_mnemonic".equals(key) && !"encrypted_private_key".equals(key)) {
+            throw new IllegalArgumentException("Unsupported wallet secret");
+        }
+    }
+
+    public static void requireSecretValue(String value) {
+        if (value == null || value.isEmpty() || value.getBytes(StandardCharsets.UTF_8).length > SECRET_LIMIT) {
+            throw new IllegalArgumentException("Invalid wallet secret size");
+        }
+    }
+
+    public static boolean allowedIntent(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > 6000 || raw.chars().anyMatch(c -> c <= 32 || c == 127)) return false;
+        try {
+            URI uri = new URI(raw);
+            String scheme = uri.getScheme();
+            if (scheme == null || uri.getRawUserInfo() != null) return false;
+            scheme = scheme.toLowerCase(Locale.ROOT);
+            String content = uri.getSchemeSpecificPart();
+            if (content == null || content.isEmpty() || content.chars().anyMatch(c -> c < 32 || c == 127)) return false;
+            if ("bitcoin".equals(scheme) || "lightning".equals(scheme)) return uri.isOpaque();
+            return ("arkade".equals(scheme) || "web+arkade".equals(scheme))
+                && ("send".equals(uri.getHost()) || "connect".equals(uri.getHost()));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private WalletPolicy() {}
+}

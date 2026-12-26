@@ -1,0 +1,343 @@
+name: Native platforms
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+  # No paths filter: a skipped workflow leaves a required check pending. The changes job decides.
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: '0'
+  # A pull request is built from a temporary merge commit that testers cannot look up.
+  ARKADE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  # Packages here look official, so a fork uploads none. No protection: a pull request can change this file.
+  PUBLISH_PACKAGES: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+  # Forks cannot read repository variables. Test packages then use Mutinynet.
+  VITE_OPERATOR_URL: ${{ vars.VITE_OPERATOR_URL || 'https://mutinynet.arkade.sh' }}
+  VITE_LNURL_SERVER: ${{ vars.VITE_LNURL_SERVER }}
+  VITE_LNURL_DOMAIN: ${{ vars.VITE_LNURL_DOMAIN }}
+  VITE_VERIFIED_ASSETS_URL: ${{ vars.VITE_VERIFIED_ASSETS_URL }}
+  VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN }}
+  VITE_NOSTR_RELAY_URL: ${{ vars.VITE_NOSTR_RELAY_URL }}
+  VITE_EXECUTOR_URL: ${{ vars.VITE_EXECUTOR_URL }}
+  VITE_EXECUTOR_ENABLED: ${{ vars.VITE_EXECUTOR_ENABLED }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.filter.outputs.native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        run: node scripts/native-changes.mjs
+
+  desktop:
+    name: desktop (${{ matrix.artifact }})
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built on the oldest supported system. GitHub removes this image on 2027-04-17.
+          - os: ubuntu-22.04
+            platform: linux
+            arch: x64
+            bundle: deb,appimage
+            artifact: linux-x64
+          - os: macos-15
+            platform: macos
+            arch: arm64
+            bundle: app,dmg
+            artifact: macos-arm64
+          - os: macos-15-intel
+            platform: macos
+            arch: x64
+            bundle: app,dmg
+            artifact: macos-x64
+          - os: windows-2025
+            platform: windows
+            arch: x64
+            bundle: nsis,msi
+            artifact: windows-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+      ARTIFACT_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install --no-self-update
+      - name: Install Linux native prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config curl wget file libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf dbus-x11 gnome-keyring
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:native:platforms
+      - name: Check artifact collection
+        run: python scripts/native-artifacts.check.py
+      - name: Verify native architecture
+        run: node -e "if (process.arch !== process.env.ARTIFACT_ARCH) throw new Error('Runner architecture does not match the artifact')"
+      - name: Check Rust formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
+      - name: Enable Windows MSI build prerequisite
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $feature = Get-WindowsCapability -Online -Name 'VBSCRIPT*' | Select-Object -First 1
+          if ($feature -and $feature.State -ne 'Installed') {
+            Add-WindowsCapability -Online -Name $feature.Name
+          }
+      - name: Build native wallet
+        # PowerShell drops the bare -- before the Cargo arguments.
+        shell: bash
+        run: pnpm native:build --bundles "${{ matrix.bundle }}" --no-sign --ci -- --locked
+      - name: Lint Rust native workspace
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --locked -- -D warnings
+      - name: Test Rust native workspace on macOS and Windows
+        if: runner.os != 'Linux'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
+      - name: Test Rust native workspace with isolated Secret Service on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          keyring_root="$(mktemp -d "$RUNNER_TEMP/arkade-keyring.XXXXXX")"
+          export XDG_DATA_HOME="$keyring_root/data" XDG_CONFIG_HOME="$keyring_root/config"
+          export XDG_CACHE_HOME="$keyring_root/cache" XDG_RUNTIME_DIR="$keyring_root/run"
+          export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$GNOME_KEYRING_CONTROL"
+          chmod 700 "$XDG_RUNTIME_DIR" "$GNOME_KEYRING_CONTROL"
+          dbus-run-session -- bash -euo pipefail -c '
+            printf "%s" "synthetic-ci-only-pass" | gnome-keyring-daemon --unlock --foreground --components=secrets --control-directory="$GNOME_KEYRING_CONTROL" > "$XDG_RUNTIME_DIR/keyring.log" 2>&1 &
+            keyring_pid=$!
+            trap '\''kill "$keyring_pid" 2>/dev/null || true'\'' EXIT
+            # Without a name owner, D-Bus would start a second keyring that nobody unlocked.
+            gdbus wait --session --timeout 15 org.freedesktop.secrets
+            for attempt in {1..20}; do
+              if gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets --method org.freedesktop.Secret.Service.SetAlias default /org/freedesktop/secrets/collection/login >/dev/null 2>&1; then break; fi
+              sleep 0.25
+            done
+            gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets --method org.freedesktop.Secret.Service.SetAlias default /org/freedesktop/secrets/collection/login >/dev/null
+            cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
+          '
+      - name: Collect desktop binaries and checksums
+        run: python scripts/native-artifacts.py ${{ matrix.platform }} --output native-artifacts/${{ matrix.artifact }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH_PACKAGES == 'true'
+        with:
+          name: Arkade-${{ matrix.artifact }}
+          path: native-artifacts/${{ matrix.artifact }}/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Check Rust dependencies for known vulnerabilities
+        if: runner.os == 'Linux'
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories
+          manifest-path: src-tauri/Cargo.toml
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: rustup toolchain install --no-self-update
+      - name: Install Android SDK and Rust targets
+        shell: bash
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$sdkmanager" --licenses > /dev/null
+          set -o pipefail
+          "$sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:native
+      - run: python scripts/native-artifacts.check.py
+      - name: Initialize and prepare Android host
+        run: pnpm native:android:init
+      - name: Build universal debug APK
+        run: pnpm native:android:build --debug --apk --ci --target aarch64 armv7 i686 x86_64 -- --locked
+      - name: Test the Android wallet plugin
+        working-directory: src-tauri/gen/android
+        run: ./gradlew --no-daemon :tauri-plugin-wallet:testDebugUnitTest
+      - name: Verify APK architectures and collect checksums
+        run: python scripts/native-artifacts.py android --output native-artifacts/android-universal-debug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH_PACKAGES == 'true'
+        with:
+          name: Arkade-android-universal-debug
+          path: native-artifacts/android-universal-debug/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Build a release APK, which shrinks the code
+        run: pnpm native:android:build --apk --ci --target aarch64 -- --locked
+      - name: Check that shrinking kept the wallet plugin
+        # The host loads the plugin by its class name.
+        run: unzip -p src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk 'classes*.dex' | grep -ac 'Lio/arkade/wallet/WalletPlugin;'
+
+  ios:
+    name: iOS simulator
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install --no-self-update
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:native:platforms
+      - name: Install Xcode project generator
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Select installed simulator and Rust target
+        shell: bash
+        run: |
+          if [[ "$(uname -m)" == arm64 ]]; then
+            echo 'IOS_TARGET=aarch64-sim' >> "$GITHUB_ENV"
+            rustup target add aarch64-apple-ios-sim
+          else
+            echo 'IOS_TARGET=x86_64' >> "$GITHUB_ENV"
+            rustup target add x86_64-apple-ios
+          fi
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/simulators.json"
+          python3 -c 'import json,os; data=json.load(open(os.environ["RUNNER_TEMP"]+"/simulators.json")); devices=[d for ds in data["devices"].values() for d in ds if "iPhone" in d["name"] and d.get("isAvailable")]; assert devices,"No iPhone simulator is installed"; print("IOS_SIMULATOR="+devices[0]["udid"]); print("IOS_SIMULATOR_BOOTED="+str(devices[0]["state"]=="Booted").lower())' >> "$GITHUB_ENV"
+      - name: Initialize iOS host without replacing an existing project
+        run: pnpm native:ios:init --ci --skip-targets-install
+      - name: Build simulator wallet without signing
+        run: pnpm native:ios:build --debug --target "$IOS_TARGET" --no-sign --ci -- --locked
+      - name: Verify generated iOS metadata
+        run: pnpm native:ios:prepare --check
+      - name: Build wallet Keychain and policy tests before simulator startup
+        run: |
+          xcodegen generate --spec src-tauri/ios/wallet-tests/project.json --project src-tauri/ios/wallet-tests
+          xcodebuild build-for-testing -project src-tauri/ios/wallet-tests/WalletServiceTests.xcodeproj \
+            -scheme WalletServiceTests -sdk iphonesimulator -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" \
+            -derivedDataPath "$RUNNER_TEMP/wallet-service-tests"
+      - name: Boot iPhone simulator
+        run: |
+          if [[ "$IOS_SIMULATOR_BOOTED" != true ]]; then xcrun simctl boot "$IOS_SIMULATOR"; fi
+          xcrun simctl bootstatus "$IOS_SIMULATOR" -b
+      - name: Test wallet Keychain and policy on simulator
+        run: |
+          xcodebuild test-without-building -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" \
+            -xctestrun "$RUNNER_TEMP/wallet-service-tests/Build/Products/"*.xctestrun
+      - name: Verify the privacy manifest and open payment links on simulator
+        run: |
+          app=(src-tauri/gen/apple/build/*/Arkade.app)
+          test -f "${app[0]}/PrivacyInfo.xcprivacy"
+          node scripts/native-ios-links.mjs "$IOS_SIMULATOR" "${app[0]}"
+      - name: Archive simulator app and checksums
+        run: python scripts/native-artifacts.py ios-simulator --output native-artifacts/ios-simulator
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH_PACKAGES == 'true'
+        with:
+          name: Arkade-ios-simulator
+          path: native-artifacts/ios-simulator/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  ios-device:
+    name: iOS unsigned device IPA
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install --no-self-update
+      - run: rustup target add aarch64-apple-ios
+      - run: pnpm install --frozen-lockfile
+      - name: Install Xcode project generator
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: pnpm native:ios:init --ci --skip-targets-install
+      - name: Build unsigned device IPA
+        run: pnpm native:ios:build --target aarch64 --no-sign --ci -- --locked
+      - run: pnpm native:ios:prepare --check
+      - name: Verify unsigned IPA and collect checksums
+        run: python scripts/native-artifacts.py ios-device --output native-artifacts/ios-unsigned
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH_PACKAGES == 'true'
+        with:
+          name: Arkade-ios-unsigned
+          path: native-artifacts/ios-unsigned/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  # The only native check that branch protection may require.
+  native-gate:
+    name: Native gate
+    # A skipped job counts as success, so this one must also run after a failure.
+    if: ${{ always() }}
+    needs: [changes, desktop, android, ios, ios-device]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a needed job failed or was cancelled
+        if: ${{ needs.changes.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1

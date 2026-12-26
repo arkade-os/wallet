@@ -13,9 +13,11 @@ import Wallet from '../../icons/Wallet'
 import CenterScreen from '../../components/CenterScreen'
 import FlexCol from '../../components/FlexCol'
 import { useTranslation } from '../../providers/language'
+import { SwapsContext } from '../../providers/swaps'
 
 export default function Reset() {
   const { resetWallet } = useContext(WalletContext)
+  const { pauseForBackup } = useContext(SwapsContext)
   const { t } = useTranslation()
 
   const [disabled, setDisabled] = useState(true)
@@ -30,7 +32,11 @@ export default function Reset() {
     setError('')
     setLoading(true)
     try {
-      await resetWallet()
+      const resumePayments = await pauseForBackup()
+      await resetWallet().catch((error) => {
+        resumePayments()
+        throw error
+      })
       location.reload()
     } catch (err) {
       consoleError(err, 'error resetting wallet')

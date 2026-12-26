@@ -18,6 +18,7 @@ if (!window.PointerEvent) {
 }
 
 const ReactSwapsDefault = {
+  pauseForBackup: vi.fn(),
   allMarkets: [],
   markets: [],
   swaps: [],

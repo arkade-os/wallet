@@ -26,6 +26,9 @@ import { BackupProvider } from './providers/backup'
 import { LanguageProvider } from './providers/language'
 import { CashProvider } from './providers/cash'
 import { reloadOnWorkerTakeover } from './lib/serviceWorkerTakeover'
+import NativeAppShell from './components/NativeAppShell'
+import NativeBoot from './components/NativeBoot'
+import './native.css'
 
 // On takeover, not on updatefound: a page reloaded while the new worker still installs boots against the
 // old one, which skipWaiting then retires mid-init, leaving "Connecting to service worker" for the 30s timeout.
@@ -45,9 +48,7 @@ if (shouldInitializeSentry(sentryDsn)) {
   })
 }
 
-const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement)
-
-root.render(
+const app = (
   // <React.StrictMode>
   <DevModeProvider>
     <NavigationProvider>
@@ -69,7 +70,9 @@ root.render(
                                     <AnnouncementProvider>
                                       <ToastProvider>
                                         <ErrorBoundary>
-                                          <App />
+                                          <NativeAppShell>
+                                            <App />
+                                          </NativeAppShell>
                                         </ErrorBoundary>
                                       </ToastProvider>
                                     </AnnouncementProvider>
@@ -89,6 +92,8 @@ root.render(
         </LanguageProvider>
       </ConfigProvider>
     </NavigationProvider>
-  </DevModeProvider>,
+  </DevModeProvider>
   // </React.StrictMode>,
 )
+
+ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(<NativeBoot>{app}</NativeBoot>)

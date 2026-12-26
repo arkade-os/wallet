@@ -1,9 +1,9 @@
 import type { ServiceWorkerWalletMode } from '@arkade-os/sdk'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import ButtonsOnBottom from '../../components/ButtonsOnBottom'
-import { useContext, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { defaultPassword } from '../../lib/constants'
-import { FlowContext } from '../../providers/flow'
+import { FlowContext, type InitInfo } from '../../providers/flow'
 import Content from '../../components/Content'
 import FlexCol from '../../components/FlexCol'
 import LoadingLogo from '../../components/LoadingLogo'
@@ -24,6 +24,7 @@ import { useTranslation } from '../../providers/language'
 import { overlaySlideUp, overlayStyle } from '@/lib/animations'
 import { AnimatePresence, motion } from 'framer-motion'
 import Scanner from '@/components/Scanner'
+import NativeStateBackup from '@/components/NativeStateBackup'
 import { useReducedMotion } from '@/hooks/useReducedMotion'
 
 type RotationChoice = 'Inherit' | 'Static' | 'HD'
@@ -39,7 +40,7 @@ const ROTATION_TO_MODE: Record<RotationChoice, ServiceWorkerWalletMode | undefin
 
 export default function InitRestore() {
   const { navigate } = useContext(NavigationContext)
-  const { setInitInfo } = useContext(FlowContext)
+  const { initInfo, setInitInfo } = useContext(FlowContext)
   const { devMode } = useContext(DevModeContext)
   const { restore } = useContext(BackupContext)
   const { operatorInfo } = useContext(OperatorContext)
@@ -86,36 +87,34 @@ export default function InitRestore() {
 
   const handleProceed = () => {
     setSubmitted(true)
-    if ((!mnemonic && !privateKey) || restoring) return
+    if (mnemonic) startRestore({ mnemonic, walletMode: ROTATION_TO_MODE[rotationChoice] })
+    else if (privateKey) startRestore({ privateKey })
+  }
+
+  const startRestore = (secret: InitInfo) => {
+    if (restoring) return
     setRestoring(true)
-    let seckey: Uint8Array
-    if (mnemonic) {
-      setInitInfo({
-        mnemonic,
-        password: defaultPassword,
-        restoring: true,
-        walletMode: ROTATION_TO_MODE[rotationChoice],
-      })
-      const isNet =
-        operatorInfo.network !== 'testnet' &&
-        operatorInfo.network !== 'mutinynet' &&
-        operatorInfo.network !== 'signet' &&
-        operatorInfo.network !== 'regtest'
-      seckey = deriveNostrKeyFromMnemonic(mnemonic, isNet)
-    } else {
-      setInitInfo({ privateKey, password: defaultPassword, restoring: true })
-      seckey = privateKey!
-    }
-    restore(seckey)
+    if (!secret.fromVault) setInitInfo({ password: defaultPassword, ...secret, restoring: true })
+    const isNet =
+      operatorInfo.network !== 'testnet' &&
+      operatorInfo.network !== 'mutinynet' &&
+      operatorInfo.network !== 'signet' &&
+      operatorInfo.network !== 'regtest'
+    restore(secret.mnemonic ? deriveNostrKeyFromMnemonic(secret.mnemonic, isNet) : secret.privateKey!)
       .catch((err) => consoleError(err, 'Error restoring from nostr'))
       .finally(() => setRestoreDone(true))
   }
+
+  // The operator names the network, and with it the key that the settings backup is stored under.
+  useEffect(() => {
+    if (initInfo.fromVault && operatorInfo.signerPubkey) startRestore(initInfo)
+  }, [operatorInfo.signerPubkey])
 
   const handleExitComplete = () => navigate(Pages.InitConnect)
 
   const disabled = !input.value.trim()
 
-  if (restoring)
+  if (restoring || initInfo.fromVault)
     return (
       <LoadingLogo
         text={t('init.restoringWallet')}
@@ -194,6 +193,7 @@ export default function InitRestore() {
       </Content>
       <ButtonsOnBottom>
         <Button onClick={handleProceed} label={buttonLabel} disabled={disabled} />
+        <NativeStateBackup mode='import' />
         <Button onClick={handleCancel} label={t('common.cancel')} secondary />
       </ButtonsOnBottom>
     </>

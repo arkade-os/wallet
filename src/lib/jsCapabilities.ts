@@ -1,3 +1,5 @@
+import { isNativeHost } from './nativeBridge'
+
 /**
  * Detects if JavaScript and required capabilities are available in the current environment.
  * This is particularly important for restricted browsers (like iOS PWAs with JIT disabled)
@@ -28,7 +30,7 @@ export const detectJSCapabilities = async (): Promise<JSCapabilityCheck> => {
     }
 
     // Check for Service Worker support
-    if (!('serviceWorker' in navigator)) {
+    if (!isNativeHost() && !('serviceWorker' in navigator)) {
       return {
         isSupported: false,
         errorMessage: 'Service Workers are required but not supported in this environment',

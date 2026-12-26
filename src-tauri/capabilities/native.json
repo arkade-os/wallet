@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "native-wallet",
+  "description": "Commands that the bundled wallet calls on every platform",
+  "windows": ["main"],
+  "local": true,
+  "permissions": [
+    "wallet:allow-secret-get",
+    "wallet:allow-secret-set",
+    "wallet:allow-secret-remove",
+    "wallet:allow-clipboard-read",
+    "wallet:allow-clipboard-write",
+    "wallet:allow-export-backup",
+    "wallet:allow-import-backup",
+    "wallet:allow-pending-intents",
+    "wallet-sql:allow-run",
+    "wallet-sql:allow-all",
+    "wallet-sql:allow-erase",
+    "wallet-sql:allow-snapshot",
+    "wallet-sql:allow-validate-snapshot",
+    "wallet-sql:allow-restore"
+  ]
+}

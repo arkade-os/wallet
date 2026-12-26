@@ -56,7 +56,7 @@ import { nsecToPrivateKey, getPrivateKey, noUserDefinedPassword } from '../lib/p
 import { hasMnemonic, getMnemonic, deriveNostrKeyFromMnemonic } from '../lib/mnemonic'
 import { passkeyMnemonic } from '../lib/passkey'
 import { resolveWalletMode } from '../lib/walletMode'
-import { calcBatchLifetimeMs, calcNextRollover } from '../lib/wallet'
+import { calcBatchLifetimeMs, calcNextRollover, needsExternalSigner } from '../lib/wallet'
 import { setLoadingStatus } from '../lib/loadingStatus'
 import { hex } from '@scure/base'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
@@ -73,6 +73,11 @@ import { BackupContext } from './backup'
 import { getAssetSwaps } from '@arkade-os/swap/protocol'
 import { useTranslation } from '../providers/language'
 import { isValidUrl } from '@/lib/validators'
+import { isNativeHost } from '../lib/nativeBridge'
+import { isNativeAndroid } from '../lib/nativePlatform'
+import { reminderVtxos } from '../lib/nativeReminder'
+import { ForegroundWallet, watchWalletPayments, type WalletRuntime } from '../lib/walletRuntime'
+import { clearNativeBackground } from '../lib/nativeBackground'
 import {
   activities as cashActivities,
   issue as issueCashToken,
@@ -141,11 +146,13 @@ export interface WalletContextProps {
   unlockWithPasskey: () => Promise<void>
   updateWallet: (w: Wallet | ((prev: Wallet) => Wallet)) => void
   isLocked: () => Promise<boolean>
-  reloadWallet: (svcWallet?: ServiceWorkerWallet) => Promise<void>
+  reloadWallet: (svcWallet?: WalletRuntime) => Promise<void>
   restartWallet: (executorEnabled?: boolean) => Promise<void>
+  /** Native only: closes the wallet for as long as `action` runs, without locking the app. */
+  suspendWallet: <T>(action: () => Promise<T>) => Promise<T>
   wallet: Wallet
   walletLoaded: boolean
-  svcWallet: ServiceWorkerWallet | undefined
+  svcWallet: WalletRuntime | undefined
   vtxoManager: IVtxoManager | undefined
   txs: Tx[]
   /** History rows before grouping, and deliberately not derived from
@@ -177,6 +184,7 @@ export interface WalletContextProps {
   executorSettled: () => Promise<ExecutorSettlement>
   /** Bumped when a registration settles, for consumers that stopped waiting and need to read again. */
   executorSettledCount: number
+  nextNativeReminder?: number
   executorStatus: ExecutorStatus
   /** The worker's first contract sync since setup has not landed: balances and history are stored data. */
   syncing?: boolean
@@ -209,6 +217,7 @@ export const WalletContext = createContext<WalletContextProps>({
   updateWallet: () => {},
   reloadWallet: () => Promise.resolve(),
   restartWallet: () => Promise.resolve(),
+  suspendWallet: (action) => action(),
   wallet: defaultWallet,
   walletLoaded: false,
   svcWallet: undefined,
@@ -296,7 +305,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const [availableBalance, setAvailableBalance] = useState(0)
   const walletLoaded = true
   const [initialized, setInitialized] = useState<boolean>(false)
-  const [svcWallet, setSvcWallet] = useState<ServiceWorkerWallet>()
+  const [svcWallet, setSvcWallet] = useState<WalletRuntime>()
   const [dataReady, setDataReady] = useState(false)
   const [syncing, setSyncing] = useState(() => Boolean(wallet.pubkey))
   const [operatorRevalidation, setOperatorRevalidation] = useState<'ready' | 'checking' | 'failed'>('ready')
@@ -317,7 +326,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const assetMetadataFailures = useRef(readAssetMetadataFailuresFromStorage())
   const assetMetadataFetches = useRef(new Set<string>())
   const assetMetadataPrefetchRunning = useRef<{
-    pending?: { wallet: ServiceWorkerWallet; assetIds: Set<string> }
+    pending?: { wallet: WalletRuntime; assetIds: Set<string> }
   } | null>(null)
   // Every asset the UI can still be asked to name (see `referencedAssetIds`).
   // A ref because it gates persistence in `setCacheEntry`, not rendering.
@@ -359,7 +368,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const statusPingInterval = useRef<ReturnType<typeof setInterval>>()
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const lnurlResyncRef = useRef<ReturnType<typeof lnurlResyncOnPayment>>()
-  const swMessageHandlerRef = useRef<(event: MessageEvent) => void>()
+  const stopWatchingRef = useRef<() => void>()
   const reinitInProgress = useRef(false)
   const restartForSigner = useRef<string>()
   const initAbortRef = useRef<AbortController | null>(null)
@@ -371,6 +380,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   } | null>(null)
   const [executorStatus, setExecutorStatus] = useState<ExecutorStatus>('no-executor')
   const [executorSettledCount, setExecutorSettledCount] = useState(0)
+  const [nextNativeReminder, setNextNativeReminder] = useState<number>()
   // Stable identity: consumers put it in effect dependencies. Reads the live session, so a promise created after
   // the consumer rendered is still the one it gets.
   const executorSettled = useRef(
@@ -433,7 +443,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     return session
   }
 
-  const clearIfLockReset = async (svcWallet: ServiceWorkerWallet, signal: AbortSignal) => {
+  const clearIfLockReset = async (svcWallet: WalletRuntime, signal: AbortSignal) => {
     if (!signal.aborted || signal.reason !== 'lock-reset') return
     try {
       await svcWallet.clear()
@@ -442,11 +452,28 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
   }
 
-  const removeServiceWorkerMessageHandler = (handler = swMessageHandlerRef.current) => {
-    if (!handler) return
-    navigator.serviceWorker.removeEventListener('message', handler)
-    if (swMessageHandlerRef.current === handler) swMessageHandlerRef.current = undefined
+  const removeServiceWorkerMessageHandler = () => {
+    stopWatchingRef.current?.()
+    stopWatchingRef.current = undefined
   }
+
+  const stopWatchingWallet = () => {
+    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
+    statusPingInterval.current = undefined
+    clearTimeout(reloadTimerRef.current)
+    reloadTimerRef.current = undefined
+    lnurlResyncRef.current?.cancel()
+    removeServiceWorkerMessageHandler()
+  }
+
+  useEffect(() => {
+    return () => {
+      if (!isNativeHost() || !initAbortRef.current) return
+      abortInitSession()
+      stopWatchingWallet()
+      void ForegroundWallet.close().catch(consoleError)
+    }
+  }, [])
 
   // Currency identity (flags, fiat rates, fiat-style formatting) must be pinned to
   // asset IDs present in a curated list — never inferred from self-reported tickers,
@@ -478,13 +505,13 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     return entry
   }
 
-  const prefetchAssetMetadata = async (swWallet: ServiceWorkerWallet, assetIds: Set<string>) => {
+  const prefetchAssetMetadata = async (swWallet: WalletRuntime, assetIds: Set<string>) => {
     if (assetMetadataPrefetchRunning.current) {
       // The latest reload is authoritative; coalesce overlapping requests into one follow-up.
       assetMetadataPrefetchRunning.current.pending = { wallet: swWallet, assetIds }
       return
     }
-    const run: { pending?: { wallet: ServiceWorkerWallet; assetIds: Set<string> } } = {}
+    const run: { pending?: { wallet: WalletRuntime; assetIds: Set<string> } } = {}
     assetMetadataPrefetchRunning.current = run
     try {
       const now = Date.now()
@@ -665,7 +692,9 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
     detectPasswordState()
       .then((noPassword) => {
-        if (!cancelled) setAuthState(noPassword ? 'passwordless' : 'locked')
+        // The native boot asks for the password of a wallet that it restores from the vault.
+        const opened = isNativeHost() && openedThisSession.current
+        if (!cancelled) setAuthState(noPassword ? 'passwordless' : opened ? 'authenticated' : 'locked')
       })
       .catch(() => {
         if (!cancelled) setAuthState('locked')
@@ -718,6 +747,28 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     computeThresholds()
   }, [initialized, vtxos, svcWallet, operatorInfo])
 
+  useEffect(() => {
+    if (!isNativeAndroid()) return
+    if (!initialized || !svcWallet || !vtxos.spendable.length) {
+      setNextNativeReminder(undefined)
+      return
+    }
+    let stale = false
+    const refresh = async () => {
+      const coins = await reminderVtxos(vtxos.spendable, svcWallet, operatorInfo)
+      if (stale) return
+      const filtered = coins.length !== vtxos.spendable.length
+      const deadline = filtered ? await calcNextRollover(coins, svcWallet, operatorInfo) : undefined
+      if (!stale) setNextNativeReminder(deadline)
+    }
+    void refresh().catch(() => {
+      if (!stale) setNextNativeReminder(undefined)
+    })
+    return () => {
+      stale = true
+    }
+  }, [initialized, vtxos, svcWallet, operatorInfo, executorSettledCount])
+
   // fetch verified assets list once on startup
   useEffect(() => {
     const verifiedUrl = import.meta.env.VITE_VERIFIED_ASSETS_URL
@@ -750,8 +801,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       try {
         const { value } = ArkNote.fromString(note)
         setNoteInfo({ note, satoshis: value })
-      } catch (err) {
-        consoleError(err, 'error decoding ark note ')
+      } catch {
+        consoleError(new Error('Invalid note'), 'error decoding ark note ')
       }
     }
     pendingCashToken.current = cashTokenInUrl()
@@ -761,10 +812,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     // Precedence is given to NoteInfo, but they are mutually exclusive because depend on window.location.hash
     if (!initialized || !dataReady) return
-    if (pendingCashToken.current && !cashDeepLinkHandled.current) {
+    if (!cashDeepLinkHandled.current) {
       cashDeepLinkHandled.current = true
-      navigate(Pages.CashClaim)
-      return
+      if (pendingCashToken.current) {
+        navigate(Pages.CashClaim)
+        return
+      }
     }
     if (noteInfo.satoshis) {
       // if voucher present, go to redeem page
@@ -779,7 +832,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [initialized, dataReady, noteInfo.satoshis, deepLinkInfo])
 
-  const reloadWallet = async (swWallet = svcWallet) => {
+  const reloadWallet = async (swWallet: WalletRuntime | undefined = svcWallet) => {
     if (!swWallet) return
     const pubkeyAtStart = walletRef.current.pubkey
     const stillThisWallet = () => walletRef.current.pubkey === pubkeyAtStart
@@ -790,14 +843,15 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
     try {
       if (isFirstLoad) setLoadingStatus(t('loading.fetchingCoins'))
-      const vtxos = await getVtxos(swWallet)
+      const reader = swWallet instanceof ForegroundWallet ? await swWallet.reader() : swWallet
+      const vtxos = await getVtxos(reader)
       // Fetched apart from the set above, which must not learn about exits —
       // see `getUnrolledVtxos`. Cheap: the worker answers both from its local
       // repo, so this is a postMessage, not a request.
-      const unrolledVtxos = await getUnrolledVtxos(swWallet)
+      const unrolledVtxos = await getUnrolledVtxos(reader)
       if (isFirstLoad) setLoadingStatus(t('loading.fetchingTransactions'))
-      const regularActivities = await getActivities(swWallet)
-      const vouchers = await cashActivities(swWallet, cashRecordsRef.current).catch((error) => {
+      const regularActivities = await getActivities(reader)
+      const vouchers = await cashActivities(reader, cashRecordsRef.current).catch((error) => {
         consoleError(error, 'Failed to load Arkade Cash activity')
         return []
       })
@@ -812,7 +866,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       // up what the store says.
       const lnSends = await lnSendViews()
       if (isFirstLoad) setLoadingStatus(t('loading.updatingBalance'))
-      const { total, available, assets, availableAssets, unrolled, boarding } = await getBalance(swWallet)
+      const { total, available, assets, availableAssets, unrolled, boarding } = await getBalance(reader)
       if (boarding?.loaded === false) setBalance(-1)
       else setBalance(total - unrolled)
       // An exited coin is no longer Arkade money: it cannot be spent offchain,
@@ -994,56 +1048,71 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     try {
       setLoadingStatus(t('loading.startingWallet'))
       const mode = walletMode ?? config.walletMode ?? 'static'
-      const walletRepository = new IndexedDBWalletRepository()
-      const contractRepository = new IndexedDBContractRepository()
+      const settlementConfig = { vtxoThreshold: wallet.thresholdMs ? Math.floor(wallet.thresholdMs / 1000) : 1 }
 
-      // Zombie SW detection and IndexedDB warmup are independent — run them
-      // concurrently. The zombie ping timeout is 500ms: alive workers respond
-      // in <10ms, so anything slower is dead.
-      const zombieCheck = (async () => {
-        const existingReg = await navigator.serviceWorker.getRegistration()
-        const active = existingReg?.active
-        if (active) {
-          const alive = await new Promise<boolean>((resolve) => {
-            const channel = new MessageChannel()
-            const timer = setTimeout(() => {
-              channel.port1.close()
-              resolve(false)
-            }, 500)
-            channel.port1.onmessage = (event) => {
-              clearTimeout(timer)
-              channel.port1.close()
-              resolve(event.data?.type === 'PONG')
+      const openServiceWorkerWallet = async () => {
+        const walletRepository = new IndexedDBWalletRepository()
+        const contractRepository = new IndexedDBContractRepository()
+
+        // Zombie SW detection and IndexedDB warmup are independent — run them
+        // concurrently. The zombie ping timeout is 500ms: alive workers respond
+        // in <10ms, so anything slower is dead.
+        const zombieCheck = (async () => {
+          const existingReg = await navigator.serviceWorker.getRegistration()
+          const active = existingReg?.active
+          if (active) {
+            const alive = await new Promise<boolean>((resolve) => {
+              const channel = new MessageChannel()
+              const timer = setTimeout(() => {
+                channel.port1.close()
+                resolve(false)
+              }, 500)
+              channel.port1.onmessage = (event) => {
+                clearTimeout(timer)
+                channel.port1.close()
+                resolve(event.data?.type === 'PONG')
+              }
+              active.postMessage({ type: 'PING' }, [channel.port2])
+            })
+            if (!alive) {
+              await existingReg.unregister()
             }
-            active.postMessage({ type: 'PING' }, [channel.port2])
-          })
-          if (!alive) {
-            await existingReg.unregister()
           }
-        }
-      })()
+        })()
 
-      await Promise.all([walletRepository.getWalletState(), zombieCheck])
-      setLoadingStatus(t('loading.connectingToServiceWorker'))
+        await Promise.all([walletRepository.getWalletState(), zombieCheck])
+        setLoadingStatus(t('loading.connectingToServiceWorker'))
 
-      const svcWallet = await ServiceWorkerWallet.setup({
-        serviceWorkerPath: '/wallet-service-worker.mjs',
-        identity,
-        expectedNetwork,
-        operatorUrl,
-        executorUrl,
-        walletMode: mode,
-        lazyInitialization: true,
-        lazyBoarding: true,
-        storage: { walletRepository, contractRepository },
-        serviceWorkerActivationTimeoutMs: SERVICE_WORKER_ACTIVATION_TIMEOUT_MS,
-        messageBusTimeoutMs: MESSAGE_BUS_INIT_TIMEOUT_MS,
-        messageTimeouts: {
-          SETTLE: 60_000,
-          SEND: 60_000,
-        },
-        settlementConfig: { vtxoThreshold: wallet.thresholdMs ? Math.floor(wallet.thresholdMs / 1000) : 1 },
-      })
+        return ServiceWorkerWallet.setup({
+          serviceWorkerPath: '/wallet-service-worker.mjs',
+          identity,
+          expectedNetwork,
+          operatorUrl,
+          executorUrl,
+          walletMode: mode,
+          lazyInitialization: true,
+          lazyBoarding: true,
+          storage: { walletRepository, contractRepository },
+          serviceWorkerActivationTimeoutMs: SERVICE_WORKER_ACTIVATION_TIMEOUT_MS,
+          messageBusTimeoutMs: MESSAGE_BUS_INIT_TIMEOUT_MS,
+          messageTimeouts: {
+            SETTLE: 60_000,
+            SEND: 60_000,
+          },
+          settlementConfig,
+        })
+      }
+
+      const svcWallet: WalletRuntime = isNativeHost()
+        ? await ForegroundWallet.open({
+            identity,
+            network: expectedNetwork ?? (operatorInfo.network as NetworkName),
+            operatorUrl,
+            executorUrl,
+            walletMode: mode,
+            settlementConfig,
+          })
+        : await openServiceWorkerWallet()
 
       // The first data load waits on the swap client (see SwapsProvider), so
       // the worker is no longer what the screen is waiting on.
@@ -1219,7 +1288,9 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         const coinEvent = type === 'CONTRACT_EVENT' && ['vtxo_received', 'vtxo_spent'].includes(payload?.event?.type)
         if (coinEvent || ['VTXO_UPDATE', 'UTXO_UPDATE'].includes(type)) {
           scheduleReload()
-          lnurlResyncRef.current?.onPayment()
+          // On native, only a message that names received coins is a payment; the web keeps every message.
+          if (!isNativeHost() || payload?.newVtxos?.length || payload?.coins?.length)
+            lnurlResyncRef.current?.onPayment()
         }
       }
 
@@ -1238,12 +1309,9 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         }
       }
 
-      if (swMessageHandlerRef.current) {
-        removeServiceWorkerMessageHandler(swMessageHandlerRef.current)
-      }
+      removeServiceWorkerMessageHandler()
       // Late is safe with a lazy boot: the worker persists coins before announcing them, and the first reload runs after this.
-      navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessages)
-      swMessageHandlerRef.current = handleServiceWorkerMessages
+      stopWatchingRef.current = watchWalletPayments(svcWallet, handleServiceWorkerMessages)
 
       // ping the service worker wallet status every 1 second
       if (statusPingInterval.current) clearInterval(statusPingInterval.current)
@@ -1319,13 +1387,25 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
   }
 
-  const initWallet = async (credentials: {
+  const initWallet = async (credentials: Parameters<typeof startWallet>[0]) => {
+    try {
+      await startWallet(credentials)
+    } catch (error) {
+      // A native wallet that is already open must not run on behind the error. The caller sets the state to return to.
+      if (isNativeHost()) await lockWallet('authenticated')
+      throw error
+    }
+  }
+
+  const startWallet = async (credentials: {
     mnemonic?: string
     privateKey?: Uint8Array
     walletMode?: ServiceWorkerWalletMode
     restoring?: boolean
     passkeyUnlock?: InitInfo['passkeyUnlock']
   }) => {
+    if (needsExternalSigner(wallet))
+      throw new Error('This build does not support the stored wallet. Your wallet data is preserved.')
     const operatorUrl = operatorInfo.url
     const network = operatorInfo.network as NetworkName
     if (!network || operatorUrl !== config.operatorUrl) throw new Error('Operator information is unavailable')
@@ -1431,17 +1511,35 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
    * Keeps local tx/balance state; just rebuilds the SW wallet with the current
    * executorUrl flag.
    */
-  const restartWallet = async (executorEnabled = config.executor) => {
+  const restartWallet = async (executorEnabled = config.executor, restoring = false) => {
     if (!svcWallet) return
     const identity = svcWallet.identity as Identity
     const operatorUrl = operatorInfo.url
     const executorUrl = executorEnabled ? getExecutorUrlForNetwork(operatorInfo.network as NetworkName) : undefined
-    await initSvcWorkerWallet({
-      identity,
-      expectedNetwork: wallet.network || undefined,
-      operatorUrl,
-      executorUrl,
-    })
+    try {
+      await initSvcWorkerWallet({
+        identity,
+        expectedNetwork: wallet.network || undefined,
+        operatorUrl,
+        executorUrl,
+        restoring,
+      })
+    } catch (error) {
+      // The old native wallet is closed by now, so without this the app would wait for it on the loading screen.
+      if (isNativeHost()) await lockWallet((await noUserDefinedPassword()) ? 'passwordless' : 'locked')
+      throw error
+    }
+  }
+
+  const suspendWallet = async <T,>(action: () => Promise<T>): Promise<T> => {
+    const session = startInitSession()
+    stopWatchingWallet()
+    try {
+      return await ForegroundWallet.whileClosed(action)
+    } finally {
+      // A lock or a newer start has taken over. A failed start shows the unlock, so it must not hide the result.
+      if (!session.aborted) await restartWallet().catch((error) => consoleError(error, 'Error reopening the wallet'))
+    }
   }
 
   useEffect(() => {
@@ -1511,21 +1609,18 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     reinitSvcWalletRef.current = reinitSvcWallet
   })
 
-  const lockWallet = async () => {
+  const lockWallet = async (nextAuthState: WalletAuthState = 'locked') => {
     abortInitSession()
-    if (!svcWallet) throw new Error('Service worker not initialized')
-    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
-    statusPingInterval.current = undefined
-    clearTimeout(reloadTimerRef.current)
-    reloadTimerRef.current = undefined
-    lnurlResyncRef.current?.cancel()
-    removeServiceWorkerMessageHandler()
-    await svcWallet.clear()
+    if (!svcWallet && !isNativeHost()) throw new Error('Service worker not initialized')
+    stopWatchingWallet()
+    // A native wallet finishes its work in flight before it closes, so the screen locks first.
+    if (isNativeHost()) setSvcWallet(undefined)
+    else await svcWallet?.clear()
     setCashRecords([])
     cashRecordsRef.current = []
     cashStoreRef.current = undefined
     openedThisSession.current = false
-    setAuthState('locked')
+    setAuthState(nextAuthState)
     setInitialized(false)
     setDataReady(false)
     setBooting(true)
@@ -1533,10 +1628,21 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     assetMetadataFailures.current = new Map()
     assetMetadataFetches.current = new Set()
     assetMetadataPrefetchRunning.current = null
+    if (isNativeHost()) await ForegroundWallet.close()
   }
 
   const resetWallet = async () => {
-    setCashRecords([])
+    try {
+      await eraseWallet()
+    } catch (error) {
+      // The wallet record is still there, so let the wallet run on. A wiped database has lost its rotated addresses.
+      if (isNativeHost())
+        await restartWallet(undefined, true).catch((err) => consoleError(err, 'Error reopening the wallet'))
+      throw error
+    }
+  }
+
+  const eraseWallet = async () => {
     // Aborting the session stops the LNURL history sync writing, so the purge below has nothing racing it.
     abortInitSession()
     lnurlResyncRef.current?.cancel()
@@ -1546,16 +1652,19 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // previous one's payment history. Rejecting here leaves the wallet intact,
     // and still showing balance updates, as the listeners stop only after it.
     await clearLnurlPaymentsForReset()
-    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
-    statusPingInterval.current = undefined
-    clearTimeout(reloadTimerRef.current)
-    reloadTimerRef.current = undefined
-    removeServiceWorkerMessageHandler()
+    stopWatchingWallet()
     forgetLnurlSends()
+    await clearNativeBackground()
+    if (svcWallet instanceof ForegroundWallet) {
+      // Before the wallet record: a database that is left without one would block every later restore.
+      await svcWallet.clearStorage()
+      await assetSwapRepository.clear()
+    }
     // clearStorage() wipes every key, so contacts and recents go with it.
     await clearStorage()
     await cashStoreRef.current?.clear()
     cashStoreRef.current = undefined
+    setCashRecords([])
     cashRecordsRef.current = []
     // swap records outlive localStorage now: without this a reset leaves the
     // previous wallet's swaps in the activity list. Never fatal — a reset that
@@ -1564,8 +1673,10 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     await assetSwapRepository.clear().catch((err) => consoleError(err, 'failed to clear swap records'))
     setAssetSwaps([])
     await svcWallet.clear()
-    await svcWallet.walletRepository.clear()
-    await svcWallet.contractRepository.clear()
+    if (!(svcWallet instanceof ForegroundWallet)) {
+      await svcWallet.walletRepository.clear()
+      await svcWallet.contractRepository.clear()
+    }
     openedThisSession.current = false
     setDataReady(false)
     setBooting(false)
@@ -1621,6 +1732,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         vtxoManager,
         lockWallet,
         restartWallet,
+        suspendWallet,
         txs,
         ungroupedTxs,
         setAssetSwaps,
@@ -1635,6 +1747,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         dataReady,
         executorSettled,
         executorSettledCount,
+        nextNativeReminder,
         executorStatus,
         satsPreview,
         booting,

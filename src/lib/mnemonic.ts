@@ -1,26 +1,29 @@
 import { HDKey } from '@scure/bip32'
 import { mnemonicToSeedSync, validateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english'
-import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
+import { isNativeHost } from './nativeBridge'
+import { MNEMONIC_STORAGE_KEY } from './storageKeys'
+import { clearSecrets, getSecretStore, hasSecret, hasStoredSecret, saveSecret } from './secretStore'
 
 export const hasMnemonic = (): boolean => {
-  return localStorage.getItem(MNEMONIC_STORAGE_KEY) !== null
+  return hasSecret(MNEMONIC_STORAGE_KEY)
 }
 
-export const setMnemonic = async (mnemonic: string, password: string): Promise<void> => {
+/** `oldPassword` opens the stored words, which the native vault replaces only with themselves. */
+export const setMnemonic = async (mnemonic: string, password: string, oldPassword = password): Promise<void> => {
   const encrypted = await encryptMnemonic(mnemonic, password)
-  localStorage.setItem(MNEMONIC_STORAGE_KEY, encrypted)
-  localStorage.removeItem(NSEC_STORAGE_KEY)
+  const isSame = async () => (await getMnemonic(oldPassword).catch(() => undefined)) === mnemonic
+  await saveSecret(MNEMONIC_STORAGE_KEY, encrypted, isSame)
 }
 
 /** Drops whatever secret an abandoned attempt left behind, so it cannot be read back as another wallet's. */
-export const forgetStoredSecret = (): void => {
-  localStorage.removeItem(MNEMONIC_STORAGE_KEY)
-  localStorage.removeItem(NSEC_STORAGE_KEY)
+export const forgetStoredSecret = async (): Promise<void> => {
+  if (isNativeHost() && hasStoredSecret()) throw new Error('The vault holds another key')
+  await clearSecrets()
 }
 
 export const getMnemonic = async (password: string): Promise<string> => {
-  const encrypted = localStorage.getItem(MNEMONIC_STORAGE_KEY)
+  const encrypted = await getSecretStore().getItem(MNEMONIC_STORAGE_KEY)
   if (!encrypted) throw new Error('No encrypted mnemonic found')
   return decryptMnemonic(encrypted, password)
 }

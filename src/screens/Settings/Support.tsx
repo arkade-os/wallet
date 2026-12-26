@@ -14,12 +14,53 @@ import { buildVersion, sdkVersion, NetworkName } from '@arkade-os/sdk'
 import ChatwootWidget from '../../components/ChatWoot'
 import ButtonsOnBottom from '../../components/ButtonsOnBottom'
 import ErrorMessage from '../../components/Error'
-import { hasChatwootVars, setChatwootLocale, getChatwootLocale } from '../../lib/chatwoot'
+import { getChatwootVars, hasChatwootVars, setChatwootLocale, getChatwootLocale } from '../../lib/chatwoot'
+import { isNativeHost } from '../../lib/nativeBridge'
 import { getDefaultAddress } from '../../lib/address'
 import { gitCommit } from '../../_gitCommit'
 import { useTranslation } from '../../providers/language'
 
 export default function Support() {
+  return isNativeHost() ? <NativeSupport /> : <WebSupport />
+}
+
+function supportLink() {
+  const { baseUrl, websiteToken } = getChatwootVars()
+  if (!baseUrl || !websiteToken) return
+  try {
+    const url = new URL('/widget', baseUrl)
+    if (url.protocol !== 'https:' || url.username || url.password) return
+    url.searchParams.set('website_token', websiteToken)
+    return url.href
+  } catch {
+    return
+  }
+}
+
+function NativeSupport() {
+  const { t } = useTranslation()
+  const link = supportLink()
+  return (
+    <>
+      <Header text={t('settings.support')} back />
+      <Content>
+        <Padded>
+          <Text>{link ? t('settings.customerSupportText') : t('settings.supportChatNotConfigured')}</Text>
+        </Padded>
+      </Content>
+      {link ? (
+        <ButtonsOnBottom>
+          <Button
+            label={t('settings.openSupportChat')}
+            onClick={() => window.open(link, '_blank', 'noopener,noreferrer')}
+          />
+        </ButtonsOnBottom>
+      ) : null}
+    </>
+  )
+}
+
+function WebSupport() {
   const { operatorInfo } = useContext(OperatorContext)
   const { config } = useContext(ConfigContext)
   const { wallet, svcWallet, executorSettled, executorSettledCount } = useContext(WalletContext)

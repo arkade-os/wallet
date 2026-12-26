@@ -77,6 +77,7 @@ import Scanner from '../../../components/Scanner'
 import { CashContext } from '../../../providers/cash'
 import ButtonsOnBottom from '@/components/ButtonsOnBottom'
 import { Share } from 'lucide-react'
+import { watchWalletPayments } from '../../../lib/walletRuntime'
 
 const railLogo = (rail: LnurlTokenRail, ring: string) => (
   <TokenOnChainLogo ticker={rail.unit.code} chainId={rail.asset?.chainId ?? ''} ring={ring} />
@@ -410,8 +411,7 @@ export default function ReceiveQRCode() {
       }
     }
 
-    navigator.serviceWorker.addEventListener('message', listenForPayments)
-    return () => navigator.serviceWorker.removeEventListener('message', listenForPayments)
+    return watchWalletPayments(svcWallet, listenForPayments)
     // The asset pill switches what this screen receives without remounting it.
   }, [svcWallet, isAssetReceive])
 

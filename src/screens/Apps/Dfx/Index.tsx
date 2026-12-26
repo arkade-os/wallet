@@ -11,6 +11,8 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { useTranslation } from '../../../providers/language'
+import { isNativeHost } from '../../../lib/nativeBridge'
+import Button from '../../../components/Button'
 
 export default function AppDfx() {
   const { svcWallet } = useContext(WalletContext)
@@ -55,6 +57,14 @@ export default function AppDfx() {
               <Text color='neutral-800' small thin wrap centered>
                 {t('apps.dfxConnectionFailed')}
               </Text>
+            ) : isNativeHost() ? (
+              <>
+                <Text wrap>{t('native.dfxContinue')}</Text>
+                <Button
+                  label={t('native.dfxOpen')}
+                  onClick={() => window.open(dfxUrl!, '_blank', 'noopener,noreferrer')}
+                />
+              </>
             ) : (
               <iframe
                 src={dfxUrl!}
