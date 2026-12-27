@@ -85,6 +85,21 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps the newly opened wallet authenticated and closes the contact inbox at lock', async () => {
+  await renderWallet()
+  expect(wallet.authState).toBe('authenticated')
+  expect(wallet.contactSession).toBeUndefined()
+  act(() => wallet.dismissLoadError())
+  expect(wallet.contactSession).toBeDefined()
+  const session = wallet.contactSession!
+  expect(session.signal.aborted).toBe(false)
+  await act(async () => {
+    await wallet.lockWallet()
+  })
+  expect(session.signal.aborted).toBe(true)
+  expect(wallet.contactSession).toBeUndefined()
+})
+
 describe('wallet LNURL destination refresh', () => {
   it('binds what getAddress() answers, the Executor twin once renewal is registered', async () => {
     mocks.service.getAddress.mockResolvedValue('ark1twin')

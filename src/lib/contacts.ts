@@ -9,13 +9,14 @@ import type { Tx } from './types'
 
 export interface Contact {
   address: string
+  requestKey?: string
   name?: string
   sendCount: number
   lastSentAt: number
 }
 
 /** A payee seen in history, never a contact until the user saves it. */
-export type Recent = Omit<Contact, 'name'>
+export type Recent = Omit<Contact, 'name' | 'requestKey'>
 
 const CONTACTS_KEY = 'contacts'
 const RECENTS_KEY = 'recents'
@@ -143,11 +144,17 @@ export function readRecents(): Recent[] {
   return readList(RECENTS_KEY)
 }
 
-export function saveContact(address: string, name: string, previousAddress?: string): boolean {
+export function saveContact(
+  address: string,
+  name: string,
+  previousAddress?: string,
+  requestKey?: string | null,
+): boolean {
   const target = address.trim()
   if (!isReusableContact(target)) return false
   const contacts = readContacts()
   const previous = contacts.find((contact) => contact.address === previousAddress)
+  if (requestKey && contacts.some((c) => c.requestKey === requestKey && c.address !== target)) return false
   const seen = [...readRecents(), ...contacts].find((item) => item.address === target)
   const remaining = contacts.filter((contact) => ![target, previousAddress].includes(contact.address))
   const next = [
@@ -155,6 +162,10 @@ export function saveContact(address: string, name: string, previousAddress?: str
     {
       ...previous,
       address: target,
+      requestKey:
+        requestKey === null
+          ? undefined
+          : (requestKey ?? (previous?.address === target ? previous.requestKey : undefined)),
       // An unnamed contact still falls back to its address on screen.
       name: name.trim() || undefined,
       sendCount: previous?.sendCount ?? seen?.sendCount ?? 0,

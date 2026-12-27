@@ -1,3 +1,4 @@
+import { decideRequest } from '../../../lib/contactRequests'
 import { useContext, useEffect, useState } from 'react'
 import Button from '../../../components/Button'
 import { NavigationContext, Pages } from '../../../providers/navigation'
@@ -54,6 +55,7 @@ export default function SendDetails() {
   const {
     assetMetadataCache,
     availableBalance,
+    contactSession,
     balance,
     reloadWallet,
     svcWallet,
@@ -400,6 +402,33 @@ export default function SendDetails() {
     setNotice('')
     setSending(true)
 
+    const request = sendInfo.contactRequest
+    if (request) {
+      try {
+        if (
+          !contactSession ||
+          appIntent ||
+          isAssetSend ||
+          lnurlRoute ||
+          pendingLnSend ||
+          address ||
+          invoice ||
+          request.from.address !== arkAddress ||
+          request.from.address !== details.destination ||
+          request.amount !== details.total ||
+          request.amount !== satoshis ||
+          request.to.address !== (await svcWallet.getAddress())
+        )
+          throw new Error()
+        await decideRequest(request, 'submitted', contactSession)
+        contactSession.signal.throwIfAborted()
+      } catch {
+        setError(t('requests.unavailable'))
+        setSending(false)
+        return
+      }
+    }
+
     if (isAssetSend && arkAddress) {
       if (!sendInfo.assets || sendInfo.assets.length === 0) return handleError('Missing assets list')
       payAssets(arkAddress, sendInfo.assets).catch(handleError)
@@ -410,7 +439,10 @@ export default function SendDetails() {
     } else if (arkAddress) {
       if (!details.total) return handleError(t('send.missingTotalAmount'))
       sendOffChain(svcWallet, details.total, arkAddress)
-        .then((txId: string) => handleTxid(txId))
+        .then((txId: string) => {
+          if (request && contactSession && txId) void decideRequest(request, 'paid', contactSession).catch(() => {})
+          handleTxid(txId)
+        })
         .catch(handleError)
     } else if (invoice && pendingLnSend) {
       // RFQ Lightning send. The address the rail funds is the wallet's OWN

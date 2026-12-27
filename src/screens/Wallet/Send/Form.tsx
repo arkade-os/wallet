@@ -211,7 +211,7 @@ export default function SendForm() {
 
   const [amount, setAmount] = useState<number>()
   const [amountTextValue, setAmountTextValue] = useState('')
-  const [amountIsReadOnly, setAmountIsReadOnly] = useState(false)
+  const [amountIsReadOnly, setAmountIsReadOnly] = useState(Boolean(sendInfo.contactRequest))
   const [assetOptions, setAssetOptions] = useState<AssetOption[]>([])
   const [deductFromAmount, setDeductFromAmount] = useState(false)
   const [error, setError] = useState('')
@@ -306,7 +306,9 @@ export default function SendForm() {
   // Prefer display-currency entry when conversion is available; otherwise
   // fall back to the wallet's bitcoin unit without reinterpreting the text.
   const currencyConversionUseful = canConvertCurrency(config.currency, toFiat, fromFiat)
-  const [entryMode, setEntryMode] = useState<InputAmountMode>(useFiat && currencyConversionUseful ? 'fiat' : 'unit')
+  const [entryMode, setEntryMode] = useState<InputAmountMode>(
+    !sendInfo.contactRequest && useFiat && currencyConversionUseful ? 'fiat' : 'unit',
+  )
   const fiatEntry = entryMode === 'fiat' && useFiat && currencyConversionUseful
 
   useEffect(() => {
@@ -980,6 +982,9 @@ export default function SendForm() {
   )
 
   const handleContinue = async () => {
+    const request = sendInfo.contactRequest
+    if (request && (request.amount !== sendInfo.satoshis || request.from.address !== sendInfo.arkAddress))
+      return setError(t('requests.unavailable'))
     setProcessing(true)
     const satoshis = sendInfo.satoshis ?? 0
     // The recipient and amount stay editable during the awaits below; a result for either's old value is dropped.
@@ -1247,24 +1252,42 @@ export default function SendForm() {
             <FlexCol gap='1.25rem' className='send-form-stack'>
               <ErrorMessage error={Boolean(error || carrierError)} text={error || carrierError} />
               <OpenInApp />
-              <InputAddress
-                disabled={processing}
-                error={recipientError}
-                focus={focus === 'recipient'}
-                label={t('send.recipientAddress')}
-                name='send-address'
-                onChange={handleRecipientChange}
-                onEnter={handleEnter}
-                openScan={() => {
-                  setKeys(false)
-                  setScan(true)
-                }}
-                value={recipient}
-              />
-              <Text smaller color='neutral-500'>
-                {isCash ? t('send.voucherDestination') : t('send.recipientOrVoucher')}
-              </Text>
-              <ContactPicker disabled={processing} onSelect={handleSelectContact} />
+              {sendInfo.contactRequest ? (
+                <FlexCol gap='0.5rem'>
+                  <InputContainer label={t('send.recipientAddress')} error={recipientError}>
+                    <input
+                      className='input'
+                      name='send-address'
+                      readOnly
+                      aria-label={t('send.recipientAddress')}
+                      value={recipient}
+                    />
+                  </InputContainer>
+                  <bdi className='wrap-anywhere'>{contactForAddress(recipient)?.name}</bdi>
+                  <bdi className='wrap-anywhere'>{sendInfo.contactRequest.note}</bdi>
+                </FlexCol>
+              ) : (
+                <>
+                  <InputAddress
+                    disabled={processing}
+                    error={recipientError}
+                    focus={focus === 'recipient'}
+                    label={t('send.recipientAddress')}
+                    name='send-address'
+                    onChange={handleRecipientChange}
+                    onEnter={handleEnter}
+                    openScan={() => {
+                      setKeys(false)
+                      setScan(true)
+                    }}
+                    value={recipient}
+                  />
+                  <Text smaller color='neutral-500'>
+                    {isCash ? t('send.voucherDestination') : t('send.recipientOrVoucher')}
+                  </Text>
+                  <ContactPicker disabled={processing} onSelect={handleSelectContact} />
+                </>
+              )}
               {canSaveRecipient ? (
                 <Checkbox checked={savingAsContact} onChange={toggleSaveAsContact} text={t('contacts.saveAsContact')} />
               ) : null}
@@ -1317,7 +1340,7 @@ export default function SendForm() {
                     )
                   })()
                 : null}
-              {verifiedAssetOptions.length > 0 || selectedAsset ? (
+              {!sendInfo.contactRequest && (verifiedAssetOptions.length > 0 || selectedAsset) ? (
                 <FlexCol gap='0.5rem' className='send-asset-field'>
                   <Text smaller color='neutral-500'>
                     {t('send.asset')}
@@ -1395,12 +1418,14 @@ export default function SendForm() {
                 <InputAmount
                   label={t('common.amount')}
                   name='send-amount'
-                  valueSats={valueSats}
+                  valueSats={sendInfo.contactRequest?.amount ?? valueSats}
                   right={<Available />}
                   onEnter={handleEnter}
                   onFocus={handleFocus}
                   onMax={handleSendAll}
-                  value={amountTextValue}
+                  value={
+                    sendInfo.contactRequest ? getTextValue(sendInfo.contactRequest.amount, false) : amountTextValue
+                  }
                   readOnly={amountIsReadOnly}
                   onChange={handleAmountChange}
                   onModeChange={handleEntryModeChange}

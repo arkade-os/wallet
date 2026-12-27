@@ -1,0 +1,83 @@
+import type { Page } from '@playwright/test'
+import {
+  createWallet,
+  dismissPaymentSuccess,
+  expect,
+  fundWallet,
+  navigateToSettings,
+  prepareWalletPage,
+  test,
+} from './utils'
+import { translations } from '../../lib/i18n'
+
+const tr = translations.en
+async function openContacts(page: Page) {
+  await navigateToSettings(page)
+  await page.getByRole('main').getByRole('button', { name: tr.contacts.title }).click()
+}
+async function myCode(page: Page) {
+  await openContacts(page)
+  await page.getByRole('button', { name: tr.requests.myCode }).click()
+  const code = await page.getByTestId('request-code').innerText()
+  await page.getByRole('button', { name: tr.requests.done, exact: true }).click()
+  return code
+}
+async function save(page: Page, name: string, code: string) {
+  await page.getByRole('button', { name: tr.contacts.addNew }).click()
+  await page.getByTestId('contact-name').fill(name)
+  await page.getByTestId('contact-address').fill(code)
+  await page.getByRole('button', { name: tr.contacts.save, exact: true }).click()
+  await expect(page.getByRole('heading', { name })).toBeVisible()
+}
+
+test('encrypted contact requests can be declined or reviewed and signed individually', async ({ page, browser }) => {
+  test.setTimeout(180000)
+  const sender = await browser.newPage()
+  try {
+    await prepareWalletPage(sender)
+    await createWallet(page)
+    await fundWallet(page, 5000)
+    await createWallet(sender)
+    const payerCode = await myCode(page)
+    const senderCode = await myCode(sender)
+    await save(page, 'Alex', senderCode)
+    await page.locator('.contact-detail-back').click()
+    await save(sender, 'Sam', payerCode)
+    async function ask(note: string) {
+      await sender.getByRole('button', { name: tr.requests.ask }).click()
+      await sender.getByLabel(tr.requests.amount).fill('600')
+      await sender.getByLabel(tr.requests.note).fill(note)
+      await sender.getByRole('button', { name: tr.requests.send }).click()
+      await expect(sender.getByText(tr.requests.sent)).toBeVisible()
+      await sender.getByRole('button', { name: tr.requests.done, exact: true }).click()
+      await expect(page.getByText(note, { exact: true })).toBeVisible()
+    }
+    await ask('Coffee')
+    await page.getByRole('button', { name: tr.requests.decline }).click()
+    await expect(page.getByText('Coffee', { exact: true })).toHaveCount(0)
+    await ask('Train ticket')
+    await page.getByRole('button', { name: tr.requests.review, exact: true }).click()
+    await expect(page.locator('input[name="send-address"]')).toHaveValue(senderCode.split(':')[3])
+    await expect(page.locator('input[name="send-address"]')).not.toBeEditable()
+    await expect(page.locator('input[name="send-amount"]')).not.toBeEditable()
+    await expect(page.locator('input[name="send-amount"]')).toHaveValue('600')
+    await expect(page.getByText('Train ticket', { exact: true })).toBeVisible()
+    await page.getByText(tr.common.continue, { exact: true }).click()
+    await expect(page.getByTestId('primary-amount')).toContainText('600 sats')
+    await page.getByText(tr.send.tapToSign).click()
+    await dismissPaymentSuccess(page)
+    await openContacts(page)
+    await expect(page.getByRole('article').filter({ hasText: 'Train ticket' })).toContainText(tr.requests.paid)
+    await expect(page.getByText('Coffee', { exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: tr.requests.review, exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Alex', exact: true }).click()
+    await page.getByRole('button', { name: tr.contacts.edit, exact: true }).click()
+    await page.getByText(tr.requests.allow).click()
+    await page.getByRole('button', { name: tr.contacts.save, exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Alex' })).toBeVisible()
+    await expect(page.getByRole('button', { name: tr.requests.ask })).toHaveCount(0)
+    await expect(page.getByText(senderCode.split(':')[3], { exact: true }).first()).toBeVisible()
+  } finally {
+    await sender.context().close()
+  }
+})

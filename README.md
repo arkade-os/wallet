@@ -192,6 +192,19 @@ On CI the suite runs as four parallel jobs: two browser projects (`Mobile Chrome
 The groups list files explicitly, so **a new test file must be added to one of them**,
 otherwise it will never run on CI.
 
+## Payment requests in Contacts
+
+1. In **Contacts**, open **My code**. Exchange codes with someone you trust and verify the full codes with each other. Each code includes the network, Arkade receiving address and a dedicated public inbox key.
+2. Both people paste the other's code into the address field in **New contact**, or edit a saved contact with the same Arkade address. Regular addresses and recent payees do not enable requests. If the address or key changes, verify the new code before replacing the contact.
+3. Open the saved contact, choose **Request payment** and enter whole sats and an optional note. A relay acknowledgement confirms publication. It does not confirm delivery or payment.
+4. Open **Contacts** to check incoming requests. Review the saved contact, address, amount and note. **Decline** hides a request locally. **Review** opens the normal Send flow with a fixed amount and destination. Payment still requires the final signing action.
+
+To stop exchanging requests, edit the contact, turn off **Allow payment requests with this contact** and save. This keeps their address. To reconnect, exchange codes again.
+
+The wallet reads requests while Contacts is open and the wallet is unlocked. It uses its configured Nostr relays and [NIP-59 gift wrapping](https://github.com/nostr-protocol/nips/blob/master/59.md). Relays see a recipient inbox key and connection metadata. Signed requests expire after seven days and delivery depends on relay availability. The wallet verifies the sender against the saved key and address, and checks its own receiving address again when signing.
+
+Declines and submissions are recorded on this device only. Web Locks coordinate payment attempts across tabs. If a submission has an uncertain outcome, check Activity before sending again. Always check payment history after restoring the wallet or switching devices, since the decision history is local.
+
 ## App links
 
 Another site can open the wallet with a query string. The wallet asks before it shares an address or sends funds, then returns to `callback` by navigating there. Build the link with `URLSearchParams` — a BIP21 and a callback are both URLs, and raw `&` / `?` will be parsed as the wallet's own query.

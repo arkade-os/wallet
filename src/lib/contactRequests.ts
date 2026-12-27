@@ -1,0 +1,260 @@
+import { ArkAddress, networks, type NetworkName } from '@arkade-os/sdk'
+import { secp256k1 } from '@noble/curves/secp256k1.js'
+import { hmac } from '@noble/hashes/hmac.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { hex } from '@scure/base'
+import { getEventHash, getPublicKey, verifyEvent, type Event, type UnsignedEvent } from 'nostr-tools/pure'
+import { wrapEvent } from 'nostr-tools/nip59'
+import { v2 as nip44 } from 'nostr-tools/nip44'
+import { readContacts, type Contact } from './contacts'
+import { nostrRelayUrls, sharedNostrPool } from './nostr'
+
+const day = 86_400
+const lifetime = 7 * day
+const now = () => Math.floor(Date.now() / 1000)
+const requestKind = 7854
+export const codePrefix = 'arkade-contact:1:'
+export type Peer = { address: string; key: string }
+export type PaymentRequest = {
+  id: string
+  from: Peer
+  to: Peer
+  amount: number
+  note: string
+  created: number
+}
+
+export function validRequest(amount: number, note: string): boolean {
+  return (
+    Number.isSafeInteger(amount) &&
+    amount > 0 &&
+    amount <= 2_100_000_000_000_000 &&
+    typeof note === 'string' &&
+    note.length <= 120 &&
+    !/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(note)
+  )
+}
+
+export function contactForRequest(contacts: Contact[], peer: Peer) {
+  return contacts.find((c) => c.address === peer.address && c.requestKey === peer.key)
+}
+
+export function peerFor(
+  contact: Pick<Contact, 'address' | 'requestKey'>,
+  own: Peer,
+  network: string,
+): Peer | undefined {
+  try {
+    const { address, requestKey: key } = contact
+    if (!key || !/^[a-f0-9]{64}$/.test(key) || key === own.key || address === own.address) return
+    secp256k1.Point.fromHex('02' + key)
+    const mine = ArkAddress.decode(own.address)
+    const other = ArkAddress.decode(address)
+    if (
+      other.encode() !== address ||
+      other.version !== 0 ||
+      other.hrp !== mine.hrp ||
+      other.hrp !== networks[network as NetworkName].hrp ||
+      hex.encode(other.serverPubKey) !== hex.encode(mine.serverPubKey)
+    )
+      return
+    return { address, key }
+  } catch {
+    return
+  }
+}
+
+export function parseContactCode(input: string, own: Peer, network: string) {
+  if (!input.startsWith(codePrefix) || input.length > 256) return
+  const parts = input.slice(codePrefix.length).split(':')
+  if (parts.length !== 3 || parts[0] !== network) return
+  return peerFor({ address: parts[1], requestKey: parts[2] }, own, network)
+}
+
+export function requestCode(own: Peer, network: string) {
+  return [codePrefix + network, own.address, own.key].join(':')
+}
+
+function decrypt(event: Event, key: Uint8Array) {
+  return JSON.parse(nip44.decrypt(event.content, nip44.utils.getConversationKey(key, event.pubkey)))
+}
+
+function addressed(tags: string[][], key: string) {
+  return tags.length === 1 && tags[0].length === 2 && tags[0][0] === 'p' && tags[0][1] === key
+}
+
+export function liveRequest(request: PaymentRequest) {
+  return Number.isSafeInteger(request.created) && request.created > now() - lifetime && request.created <= now() + 120
+}
+
+export function createContactSession(secret: Uint8Array, network: string) {
+  const key = hmac(sha256, secret, new TextEncoder().encode('arkade-wallet/contact-requests/v1/' + network))
+  const pubkey = getPublicKey(key)
+  const controller = new AbortController()
+  const { signal } = controller
+
+  function encode(own: string, to: Peer, amount: number, note: string) {
+    signal.throwIfAborted()
+    const from = { address: own, key: pubkey }
+    if (!validRequest(amount, note) || !peerFor({ address: to.address, requestKey: to.key }, from, network))
+      throw new Error('Invalid request')
+    return wrapEvent(
+      {
+        kind: requestKind,
+        created_at: now(),
+        tags: [['p', to.key]],
+        content: JSON.stringify({
+          type: 'arkade-payment-request',
+          version: 1,
+          network,
+          address: own,
+          to: to.address,
+          amount,
+          note,
+          nonce: crypto.randomUUID(),
+        }),
+      },
+      key,
+      to.key,
+    )
+  }
+
+  function decode(event: Event, own: string, contacts: Contact[]): PaymentRequest | undefined {
+    try {
+      if (
+        signal.aborted ||
+        event.kind !== 1059 ||
+        event.content.length > 8192 ||
+        !addressed(event.tags, pubkey) ||
+        !verifyEvent(structuredClone(event))
+      )
+        return
+      const seal: Event = decrypt(event, key)
+      if (
+        seal.kind !== 13 ||
+        seal.tags.length ||
+        !contacts.some((c) => c.requestKey === seal.pubkey) ||
+        !verifyEvent(seal)
+      )
+        return
+      const rumor: UnsignedEvent & { id: string } = decrypt(seal, key)
+      if (
+        rumor.kind !== requestKind ||
+        rumor.pubkey !== seal.pubkey ||
+        !addressed(rumor.tags, pubkey) ||
+        getEventHash(rumor) !== rumor.id
+      )
+        return
+      const data = JSON.parse(rumor.content)
+      if (
+        data.type !== 'arkade-payment-request' ||
+        data.version !== 1 ||
+        data.network !== network ||
+        data.to !== own ||
+        !validRequest(data.amount, data.note)
+      )
+        return
+      const from = { key: seal.pubkey, address: data.address }
+      const to = { key: pubkey, address: own }
+      const contact = contactForRequest(contacts, from)
+      if (!contact || !peerFor(contact, to, network)) return
+      const request = { id: rumor.id, from, to, amount: data.amount, note: data.note, created: rumor.created_at }
+      if (liveRequest(request)) return request
+    } catch {
+      /* Ignore malformed or unrelated envelopes. */
+    }
+  }
+
+  return {
+    pubkey,
+    network,
+    signal,
+    encode,
+    decode,
+    close() {
+      controller.abort()
+      key.fill(0)
+    },
+  }
+}
+
+export type ContactSession = ReturnType<typeof createContactSession>
+
+export function listenForRequests(
+  session: ContactSession,
+  address: string,
+  contacts: Contact[],
+  receive: (request: PaymentRequest) => void,
+  unavailable: () => void,
+) {
+  const sub = sharedNostrPool().subscribe(
+    [...nostrRelayUrls],
+    { kinds: [1059], '#p': [session.pubkey], since: now() - lifetime - 2 * day, limit: 200 },
+    {
+      onevent(event) {
+        const request = session.decode(event, address, contacts)
+        if (request) receive(request)
+      },
+      onclose: unavailable,
+    },
+  )
+  const close = () => sub.close()
+  session.signal.addEventListener('abort', close, { once: true })
+  return () => {
+    session.signal.removeEventListener('abort', close)
+    close()
+  }
+}
+
+export async function publishRequest(event: Event, signal: AbortSignal) {
+  const pool = sharedNostrPool()
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.any(
+        nostrRelayUrls.map(async (url) => {
+          if (pool.allowConnectingToRelay?.(url, ['write', event]) === false) throw new Error('Relay disabled')
+          const relay = await pool.ensureRelay(url, { connectionTimeout: 8000 })
+          signal.throwIfAborted()
+          return relay.publish(event)
+        }),
+      ),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Publish timeout')), 10000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+type Decision = 'declined' | 'submitted' | 'paid'
+const journal = (r: PaymentRequest) => 'contacts.requests.v1.' + r.to.key
+function decisions(r: PaymentRequest): Record<string, { state: Decision; expires: number }> {
+  return JSON.parse(localStorage.getItem(journal(r)) ?? '{}')
+}
+
+export function decision(r: PaymentRequest): Decision | undefined {
+  try {
+    return decisions(r)[r.id]?.state
+  } catch {
+    return 'submitted'
+  }
+}
+
+export async function decideRequest(r: PaymentRequest, state: Decision, session: ContactSession) {
+  return navigator.locks.request(journal(r), () => {
+    session.signal.throwIfAborted()
+    const records = decisions(r)
+    if (
+      session.pubkey !== r.to.key ||
+      !liveRequest(r) ||
+      !contactForRequest(readContacts(), r.from) ||
+      records[r.id]?.state !== (state === 'paid' ? 'submitted' : undefined)
+    )
+      throw new Error('Request unavailable')
+    for (const id of Object.keys(records)) if (records[id].expires < now()) delete records[id]
+    records[r.id] = { state, expires: r.created + lifetime }
+    localStorage.setItem(journal(r), JSON.stringify(records))
+  })
+}

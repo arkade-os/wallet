@@ -3,6 +3,7 @@ import { ReactNode, SetStateAction, createContext, useState } from 'react'
 import type { Asset, AssetDetails, RouteQuote, ServiceWorkerWalletMode } from '@arkade-os/sdk'
 import { Tx, Wallet } from '../lib/types'
 import type { FiatAccountSend } from '../lib/accountAssets'
+import type { PaymentRequest } from '../lib/contactRequests'
 
 export interface InitInfo {
   password?: string
@@ -63,6 +64,7 @@ export interface RecvInfo {
 }
 
 export type SendInfo = {
+  contactRequest?: PaymentRequest
   account?: FiatAccountSend
   address?: string
   assets?: Asset[]
