@@ -1,4 +1,4 @@
-import { decideRequest } from '../../../lib/contactRequests'
+import { decision, payRequest, RequestUnavailableError } from '../../../lib/contactRequests'
 import { useContext, useEffect, useState } from 'react'
 import Button from '../../../components/Button'
 import { NavigationContext, Pages } from '../../../providers/navigation'
@@ -416,16 +416,15 @@ export default function SendDetails() {
           request.from.address !== arkAddress ||
           request.from.address !== details.destination ||
           request.amount !== details.total ||
-          request.amount !== satoshis ||
-          request.to.address !== (await svcWallet.getAddress())
+          request.amount !== satoshis
         )
-          throw new Error()
-        await decideRequest(request, 'submitted', contactSession)
-        contactSession.signal.throwIfAborted()
-      } catch {
-        setError(t('requests.unavailable'))
-        setSending(false)
-        return
+          throw new RequestUnavailableError()
+        const txid = await payRequest(request, contactSession, svcWallet, Number(operatorInfo.dust))
+        if (!txid) return handleError(t('requests.submitted'))
+        return handleTxid(txid)
+      } catch (error) {
+        if (error instanceof RequestUnavailableError) return handleError(t('requests.unavailable'))
+        return handleError(decision(request) === 'submitted' ? t('requests.submitted') : error)
       }
     }
 
@@ -438,12 +437,7 @@ export default function SendDetails() {
       return handleError(t('send.sendingOffchainNotAllowed'))
     } else if (arkAddress) {
       if (!details.total) return handleError(t('send.missingTotalAmount'))
-      sendOffChain(svcWallet, details.total, arkAddress)
-        .then((txId: string) => {
-          if (request && contactSession && txId) void decideRequest(request, 'paid', contactSession).catch(() => {})
-          handleTxid(txId)
-        })
-        .catch(handleError)
+      sendOffChain(svcWallet, details.total, arkAddress).then(handleTxid).catch(handleError)
     } else if (invoice && pendingLnSend) {
       // RFQ Lightning send. The address the rail funds is the wallet's OWN
       // derivation of the lockup covenant (the client refuses a mismatched

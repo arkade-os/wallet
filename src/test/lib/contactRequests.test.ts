@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ArkAddress, networks } from '@arkade-os/sdk'
+import { ArkAddress, networks, SendDeadlineExceededError } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { forgetContact, readContacts, saveContact } from '../../lib/contacts'
 import {
   createContactSession,
-  decideRequest,
+  declineRequest,
   decision,
+  payRequest,
   parseContactCode,
   requestCode,
   validRequest,
@@ -20,6 +21,22 @@ function person() {
   const peer = { address: address(), key: session.pubkey }
   const contact = { address: peer.address, requestKey: peer.key, name: 'Pat', sendCount: 0, lastSentAt: 0 }
   return { session, peer, contact }
+}
+
+function payment() {
+  vi.stubGlobal('navigator', { locks: { request: async (_: string, fn: () => void) => fn() } })
+  const sender = person()
+  const { session, peer } = person()
+  saveContact(sender.peer.address, 'Alex', undefined, sender.peer.key)
+  const event = sender.session.encode(sender.peer.address, peer, 600, 'Coffee')
+  const request = session.decode(event, peer.address, readContacts())!
+  const wallet = {
+    getAddress: vi.fn().mockResolvedValue(peer.address),
+    getSpendableVtxos: vi.fn().mockResolvedValue([{ value: 1000 }]),
+    send: vi.fn().mockResolvedValue('txid'),
+  }
+  const pay = () => payRequest(request, session, wallet, 333)
+  return { request, wallet, session, pay }
 }
 
 afterEach(() => {
@@ -87,26 +104,134 @@ describe('contact requests', () => {
     vi.setSystemTime(Date.now() + 7 * 86400000)
     expect(b.session.decode(event, b.peer.address, [a.contact])).toBeUndefined()
   })
-  it('reserves an intent once, persists decline and rechecks contact membership and session at signing', async () => {
-    vi.stubGlobal('navigator', { locks: { request: async (_: string, fn: () => void) => fn() } })
-    const a = person(),
-      b = person()
-    saveContact(a.peer.address, 'Alex', undefined, a.peer.key)
-    const receive = () =>
-      b.session.decode(a.session.encode(a.peer.address, b.peer, 150, 'Coffee'), b.peer.address, readContacts())!
-    const first = receive(),
-      second = receive(),
-      third = receive()
-    await decideRequest(first, 'declined', b.session)
-    await expect(decideRequest(first, 'submitted', b.session)).rejects.toThrow()
-    expect(decision(first)).toBe('declined')
-    await expect(decideRequest(second, 'submitted', a.session)).rejects.toThrow()
-    await decideRequest(second, 'submitted', b.session)
-    await expect(decideRequest(second, 'submitted', b.session)).rejects.toThrow()
-    await decideRequest(second, 'paid', b.session)
-    expect(decision(second)).toBe('paid')
+  it('persists declines and refuses a different session or removed sender at signing', async () => {
+    const { request, session, wallet, pay } = payment()
+    await expect(payRequest(request, person().session, wallet, 333)).rejects.toThrow()
+    await declineRequest(request, session)
+    await expect(pay()).rejects.toThrow()
+    expect(decision(request)).toBe('declined')
     expect(JSON.stringify(localStorage)).not.toContain('Coffee')
-    forgetContact(a.peer.address)
-    await expect(decideRequest(third, 'submitted', b.session)).rejects.toThrow()
+    const next = payment()
+    forgetContact(next.request.from.address)
+    await expect(next.pay()).rejects.toThrow()
+    expect(next.wallet.send).not.toHaveBeenCalled()
+    expect(wallet.send).not.toHaveBeenCalled()
   })
+
+  it('leaves a request reviewable if another tab spent the funds before signing', async () => {
+    const { request, wallet, pay } = payment()
+    wallet.getSpendableVtxos.mockResolvedValueOnce([{ value: 500 }])
+    await expect(pay()).rejects.toThrow()
+    expect(wallet.getSpendableVtxos).toHaveBeenCalledWith({
+      withRecoverable: false,
+      genericallySpendableOnly: true,
+      requireSynced: true,
+    })
+    expect(wallet.send).not.toHaveBeenCalled()
+    expect(decision(request)).toBeUndefined()
+    await expect(pay()).resolves.toBe('txid')
+    expect(decision(request)).toBe('paid')
+    expect(wallet.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('rechecks the session and address after asynchronous checks, before reserving', async () => {
+    const { request, wallet, session, pay } = payment()
+    wallet.getAddress.mockResolvedValueOnce(address())
+    await expect(pay()).rejects.toThrow()
+    wallet.getAddress.mockImplementationOnce(async () => {
+      session.close()
+      return request.to.address
+    })
+    await expect(pay()).rejects.toThrow()
+    expect(wallet.send).not.toHaveBeenCalled()
+    expect(decision(request)).toBeUndefined()
+  })
+
+  it('records a confirmed send even if another tab unlinks the contact during submission', async () => {
+    const { request, wallet, pay } = payment()
+    wallet.send.mockImplementationOnce(async () => {
+      expect(decision(request)).toBe('submitted')
+      saveContact(request.from.address, 'Alex', request.from.address, null)
+      return 'paid-tx'
+    })
+    await expect(pay()).resolves.toBe('paid-tx')
+    expect(decision(request)).toBe('paid')
+    saveContact(request.from.address, 'Alex', request.from.address, request.from.key)
+    await expect(pay()).rejects.toThrow()
+    expect(wallet.send).toHaveBeenCalledExactlyOnceWith({
+      recipients: [{ address: request.from.address, amount: 600 }],
+      validUntil: request.created + 7 * 86400,
+    })
+  })
+
+  it('releases only definite SDK refusals before submission', async () => {
+    const { request, wallet, pay } = payment()
+    for (const error of [
+      new SendDeadlineExceededError(request.created + 7 * 86400),
+      Object.assign(new Error(), { name: 'VtxoReservedError' }),
+    ]) {
+      wallet.send.mockRejectedValueOnce(error)
+      await expect(pay()).rejects.toBe(error)
+      expect(decision(request)).toBeUndefined()
+    }
+    await expect(pay()).resolves.toBe('txid')
+  })
+
+  it('does not recreate a cleared journal on a late success after reset', async () => {
+    const { request, wallet, session, pay } = payment()
+    wallet.send.mockImplementationOnce(async () => {
+      session.close()
+      localStorage.clear()
+      return 'paid-tx'
+    })
+    await expect(pay()).resolves.toBe('paid-tx')
+    expect(decision(request)).toBeUndefined()
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('keeps the transaction ID and blocks resubmission when recording the receipt fails', async () => {
+    const { request, wallet, pay } = payment()
+    wallet.send.mockImplementationOnce(async () => {
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+        throw new Error('Storage unavailable')
+      })
+      return 'paid-tx'
+    })
+    await expect(pay()).resolves.toBe('paid-tx')
+    expect(decision(request)).toBe('submitted')
+    await expect(pay()).rejects.toThrow()
+    expect(wallet.send).toHaveBeenCalledOnce()
+  })
+
+  it('does not dispatch if the request changes while the worker is preparing to send', async () => {
+    const { request, wallet, pay } = payment()
+    wallet.getAddress.mockImplementationOnce(async () => {
+      saveContact(request.from.address, 'Alex', request.from.address, null)
+      return request.to.address
+    })
+    await expect(pay()).rejects.toThrow()
+    expect(decision(request)).toBeUndefined()
+    expect(wallet.send).not.toHaveBeenCalled()
+  })
+
+  it('does not release an attempt without a transaction ID', async () => {
+    const { request, wallet, pay } = payment()
+    wallet.send.mockResolvedValueOnce('')
+    await expect(pay()).resolves.toBe('')
+    expect(decision(request)).toBe('submitted')
+    await expect(pay()).rejects.toThrow()
+    expect(wallet.send).toHaveBeenCalledOnce()
+  })
+
+  it.each(['Insufficient funds', 'Timed out'])(
+    'keeps an ambiguous failure blocked even if the message is "%s"',
+    async (message) => {
+      const { request, wallet, pay } = payment()
+      wallet.send.mockRejectedValueOnce(new Error(message))
+      await expect(pay()).rejects.toThrow(message)
+      expect(decision(request)).toBe('submitted')
+      await expect(pay()).rejects.toThrow()
+      expect(wallet.send).toHaveBeenCalledOnce()
+    },
+  )
 })

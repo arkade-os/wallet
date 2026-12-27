@@ -207,7 +207,9 @@ The inbox reads up to five pages of 200 envelopes per relay and displays up to 2
 
 Request permissions stay on this device. Backups preserve the address book and omit request keys. After a restore, exchange and verify codes again, even if an old backup included a key. Turning requests off in one tab updates the other tabs.
 
-Declines and submissions are recorded on this device only. Web Locks coordinate payment attempts across tabs. If a submission has an uncertain outcome, check Activity before sending again. Always check payment history after restoring the wallet or switching devices, since the decision history is local.
+Web Locks coordinate payment attempts across tabs. The wallet checks spendable funds again at signing. You can reopen a request after a failed check or an explicit refusal before submission. If the wallet cannot tell whether the payment went through, the request stays blocked. Check Activity before paying again. A confirmed payment stays paid even if you disable requests during the send.
+
+Declines and payment status are recorded on this device only. Always check payment history after restoring the wallet or switching devices.
 
 ## App links
 

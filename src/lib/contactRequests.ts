@@ -1,4 +1,11 @@
-import { ArkAddress, networks, type NetworkName } from '@arkade-os/sdk'
+import {
+  ArkAddress,
+  networks,
+  selectVirtualCoins,
+  SendDeadlineExceededError,
+  type IWallet,
+  type NetworkName,
+} from '@arkade-os/sdk'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { hmac } from '@noble/hashes/hmac.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -294,19 +301,72 @@ export function decision(r: PaymentRequest): Decision | undefined {
   }
 }
 
-export async function decideRequest(r: PaymentRequest, state: Decision, session: ContactSession) {
-  return navigator.locks.request(journal(r), () => {
-    session.signal.throwIfAborted()
-    const records = decisions(r)
-    if (
-      session.pubkey !== r.to.key ||
-      !liveRequest(r) ||
-      !contactForRequest(readContacts(), r.from) ||
-      records[r.id]?.state !== (state === 'paid' ? 'submitted' : undefined)
-    )
-      throw new Error('Request unavailable')
-    for (const id of Object.keys(records)) if (records[id].expires < now()) delete records[id]
-    records[r.id] = { state, expires: r.created + lifetime }
-    localStorage.setItem(journal(r), JSON.stringify(records))
+export class RequestUnavailableError extends Error {}
+
+function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', session: ContactSession) {
+  const records = decisions(r)
+  if (
+    session.signal.aborted ||
+    session.pubkey !== r.to.key ||
+    !liveRequest(r) ||
+    !contactForRequest(readContacts(), r.from) ||
+    records[r.id]
+  )
+    throw new RequestUnavailableError()
+  for (const id of Object.keys(records)) if (records[id].expires < now()) delete records[id]
+  records[r.id] = { state, expires: r.created + lifetime }
+  localStorage.setItem(journal(r), JSON.stringify(records))
+}
+
+export async function declineRequest(r: PaymentRequest, session: ContactSession) {
+  return navigator.locks.request(journal(r), () => recordDecision(r, 'declined', session))
+}
+
+function finishSubmission(r: PaymentRequest, paid: boolean) {
+  // Reset can clear the journal mid-send. Never recreate it or require renewed consent to record a receipt.
+  const records = decisions(r)
+  if (records[r.id]?.state !== 'submitted') return
+  if (paid) records[r.id].state = 'paid'
+  else delete records[r.id]
+  localStorage.setItem(journal(r), JSON.stringify(records))
+}
+
+export async function payRequest(
+  r: PaymentRequest,
+  session: ContactSession,
+  wallet: Pick<IWallet, 'getAddress' | 'getSpendableVtxos' | 'send'>,
+  dust: number,
+): Promise<string> {
+  return navigator.locks.request(journal(r), async () => {
+    if (session.signal.aborted || session.pubkey !== r.to.key || decision(r)) throw new RequestUnavailableError()
+    // Run the SDK's selector before reserving. The worker must still apply its own spendability checks.
+    const coins = await wallet.getSpendableVtxos({
+      withRecoverable: false,
+      genericallySpendableOnly: true,
+      requireSynced: true,
+    })
+    selectVirtualCoins(coins, Math.max(r.amount, dust))
+    if (r.to.address !== (await wallet.getAddress())) throw new RequestUnavailableError()
+    recordDecision(r, 'submitted', session)
+    let txid: string
+    try {
+      txid = await wallet.send({
+        recipients: [{ address: r.from.address, amount: r.amount }],
+        validUntil: r.created + lifetime,
+      })
+    } catch (error) {
+      // Generic worker errors can follow a successful submission. Only these refusals precede it.
+      if (error instanceof SendDeadlineExceededError || (error instanceof Error && error.name === 'VtxoReservedError'))
+        finishSubmission(r, false)
+      throw error
+    }
+    if (txid) {
+      try {
+        finishSubmission(r, true)
+      } catch {
+        console.error('Payment succeeded but its contact request status could not be saved')
+      }
+    }
+    return txid
   })
 }

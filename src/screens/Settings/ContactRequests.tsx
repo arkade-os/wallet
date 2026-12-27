@@ -10,7 +10,7 @@ import { useCopyToClipboard } from '../../hooks/useCopyToClipboard'
 import { contactDisplayName, readContacts, type Contact } from '../../lib/contacts'
 import {
   contactForRequest,
-  decideRequest,
+  declineRequest,
   decision,
   listenForRequests,
   liveRequest,
@@ -207,7 +207,7 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
 
   async function decline(r: PaymentRequest) {
     try {
-      await decideRequest(r, 'declined', session)
+      await declineRequest(r, session)
       setRequests((list) => list.filter((it) => it.id !== r.id))
     } catch {
       setError(true)
