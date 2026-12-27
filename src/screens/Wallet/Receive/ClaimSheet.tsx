@@ -7,6 +7,7 @@ import Text from '../../../components/Text'
 import { accountAssetLabel, rawAssetPresentation, verifiedDesignatedCurrency } from '../../../lib/accountAssets'
 import { prettyCurrencyAssetAmount, prettyNumber } from '../../../lib/format'
 import { truncatedAssetId } from '../../../lib/assets'
+import { getLocale } from '../../../lib/language'
 import { consoleError } from '../../../lib/logs'
 import { deliveredAssetId, receiverFareOf, type ClaimPlan, type ReceiverClaim } from '../../../lib/receiverClaims'
 import { OperatorContext } from '../../../providers/operator'
@@ -54,7 +55,7 @@ const planLine = (
 
 /** What claiming a Taxi delivery costs the receiver, shown before he signs anything. */
 export default function ClaimSheet({ claim, plan, claiming, spent, error, onClaim, onDismiss }: ClaimSheetProps) {
-  const { t } = useTranslation()
+  const { language, t } = useTranslation()
   const { assetMetadataCache, svcWallet, setCacheEntry, isVerifiedAsset } = useContext(WalletContext)
   const { operatorInfo } = useContext(OperatorContext)
   const assetId = deliveredAssetId(claim)
@@ -94,7 +95,9 @@ export default function ClaimSheet({ claim, plan, claiming, spent, error, onClai
   const units = (value: bigint) => `${prettyCurrencyAssetAmount(value, decimals, trustedTicker)} ${ticker}`
   const { kind, value } = descriptor.recoveryLocktime
   const locktime =
-    kind === 'height' ? t('receive.claimBlock', { height: value }) : new Date(Number(value) * 1000).toLocaleString()
+    kind === 'height'
+      ? t('receive.claimBlock', { height: value })
+      : new Date(Number(value) * 1000).toLocaleString(getLocale(language))
   const delivery = assetId
     ? units(BigInt(descriptor.assetUnits ?? 0))
     : sats(

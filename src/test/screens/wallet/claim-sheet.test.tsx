@@ -3,9 +3,11 @@ import { render, screen } from '@testing-library/react'
 import ClaimSheet from '../../../screens/Wallet/Receive/ClaimSheet'
 import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
+import { LanguageContext, translate } from '../../../providers/language'
 import { WalletContext } from '../../../providers/wallet'
 import { deliveredAssetId, type ClaimPlan, type ReceiverClaim } from '../../../lib/receiverClaims'
 import { truncatedAssetId } from '../../../lib/assets'
+import { Language } from '../../../lib/types'
 import { mockOperatorContextValue, mockConfigContextValue, mockWalletContextValue } from '../mocks'
 
 const claim: ReceiverClaim = {
@@ -50,10 +52,16 @@ const assetId = deliveredAssetId(claim)!
 const renderClaim = (
   shown: ReceiverClaim,
   {
+    language = Language.English,
     showBalance = true,
     verified = false,
     metadata,
-  }: { showBalance?: boolean; verified?: boolean; metadata?: { ticker?: string; decimals?: number } } = {},
+  }: {
+    language?: Language
+    showBalance?: boolean
+    verified?: boolean
+    metadata?: { ticker?: string; decimals?: number }
+  } = {},
 ) =>
   render(
     <OperatorContext.Provider value={mockOperatorContextValue}>
@@ -67,7 +75,9 @@ const renderClaim = (
             assetMetadataCache: new Map([[assetId, { assetId, cachedAt: 0, supply: 10000n, metadata }]]),
           }}
         >
-          <ClaimSheet claim={shown} plan={plan} />
+          <LanguageContext.Provider value={{ language, t: (key, params) => translate(language, key, params) }}>
+            <ClaimSheet claim={shown} plan={plan} />
+          </LanguageContext.Provider>
         </WalletContext.Provider>
       </ConfigContext.Provider>
     </OperatorContext.Provider>,
@@ -128,6 +138,18 @@ describe('Taxi claim asset amounts', () => {
 })
 
 describe('Taxi claim unclaimed note', () => {
+  it.each([
+    [Language.Spanish, 'Reclamar', 'Ahora no'],
+    [Language.Portuguese, 'Resgatar', 'Agora não'],
+  ] as const)('shows the recovery deadline and actions in %s', (language, accept, dismiss) => {
+    const deadline = new Date(2027, 9, 12, 16, 17, 58)
+    const recoveryLocktime = { kind: 'time', value: String(deadline.getTime() / 1000) } as const
+    renderClaim({ ...claim, claim: { ...claim.claim!, recoveryLocktime } }, { language })
+    expect(screen.getByTestId('unclaimed-note')).toHaveTextContent(deadline.toLocaleString(language))
+    expect(screen.getByRole('button', { name: accept })).toBeEnabled()
+    expect(screen.getByRole('button', { name: dismiss })).toBeEnabled()
+  })
+
   it.each([
     ['receiver', "If you don't claim by block 100, the Taxi holds it for you."],
     ['sender', "If you don't claim by block 100, the Taxi holds it for the sender."],
