@@ -15,12 +15,13 @@ import { SwapsContext, SwapsProvider } from '../../providers/swaps'
 import { mockOperatorContextValue, mockWalletContextValue } from '../screens/mocks'
 import * as lnSwap from '../../lib/lnSwap'
 import * as constants from '../../lib/constants'
-import { readAssetPayment, storeAssetPayment } from '../../lib/pendingAssetPayment'
+import { taxiWallet } from '../../lib/taxi'
 import { saveSolverCards } from '../../lib/solverCards'
 import { saveSolverRouting } from '../../lib/solverRouting'
 import { solverDirectionKey, solverId, type DiscoveredMarket } from '@arkade-os/solver-discovery'
 import { btcUsdt } from '../lib/swapFixtures'
 
+const { readAssetPayment, storeAssetPayment } = taxiWallet.journal
 const mocks = vi.hoisted(() => ({
   created: vi.fn(),
   discoverMarkets: vi.fn(),
@@ -39,11 +40,15 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
 }))
 
-vi.mock('../../lib/directTaxiSend', () => ({
-  getPendingDirectTaxi: async () => undefined,
-  withTaxiPaymentLock: async (_wallet: unknown, network: string, run: (sender: string) => Promise<unknown>) =>
-    run(`test-sender-${network}`),
-}))
+vi.mock('../../lib/taxi', async () => {
+  const { createTaxiWallet } = await import('@arkade-taxi/client/wallet')
+  return {
+    taxiWallet: createTaxiWallet({
+      storage: localStorage,
+      locks: { request: async (_key, run) => run() },
+    }),
+  }
+})
 
 vi.mock('../../lib/swapMarkets', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/swapMarkets')>()),
@@ -341,7 +346,7 @@ const ambiguousRecord = () => unsentRecord({ status: 'pending', fundingNotSubmit
 const paymentQuote = (id: string, over: Record<string, unknown> = {}) =>
   ({ id, give: { amount: 1000n }, ...over }) as Quote
 const storePendingPayment = () =>
-  storeAssetPayment('test-sender-regtest', 'regtest', {
+  storeAssetPayment('00'.repeat(32), 'regtest', {
     quoteId: 'original',
     arkAddress: 'recipient',
     assetId: ASSET_ID,
@@ -931,7 +936,7 @@ describe('SwapsProvider', () => {
     expect(mocks.swaps).not.toHaveBeenCalled()
     expect(mocks.accept).not.toHaveBeenCalled()
     expect(mocks.quote).not.toHaveBeenCalled()
-    expect(readAssetPayment('test-sender-regtest', 'regtest')?.quoteId).toBe('original')
+    expect(readAssetPayment('00'.repeat(32), 'regtest')?.quoteId).toBe('original')
   })
 
   it('releases only the original proven-unsent payment after remount, allowing a new payment', async () => {
@@ -953,6 +958,17 @@ describe('SwapsProvider', () => {
     await waitFor(() => expect(mocks.accept).toHaveBeenCalledTimes(2))
     expect(mocks.quote).toHaveBeenCalledTimes(2)
     expect(localStorage.length).toBe(0)
+  })
+
+  it('clears a proven-unsent payment on the first failure without a manual check', async () => {
+    mocks.quote.mockResolvedValue(paymentQuote('original'))
+    mocks.accept.mockRejectedValueOnce(new Error('missed the funding deadline'))
+    mocks.getSwapRecord.mockResolvedValue(unsentRecord())
+    await renderReady({}, <Payer />)
+    fireEvent.click(screen.getByText('pay asset'))
+    await screen.findByText('missed the funding deadline')
+    expect(localStorage.length).toBe(0)
+    expect(mocks.accept).toHaveBeenCalledOnce()
   })
 
   it('releases a journal whose swap record was never written', async () => {
@@ -1043,7 +1059,7 @@ describe('SwapsProvider', () => {
     await waitFor(() => expect(mocks.getSwapRecord).toHaveBeenCalledWith('expired'))
     await waitFor(() => expect(screen.getByRole('button')).not.toHaveTextContent('pay asset'))
     expect(screen.getByRole('button')).not.toHaveTextContent('storage unavailable')
-    expect(readAssetPayment('test-sender-regtest', 'regtest')?.quoteId).toBe('expired')
+    expect(readAssetPayment('00'.repeat(32), 'regtest')?.quoteId).toBe('expired')
   })
 
   it('retains a named impostor refusal and blocks corruption before a new quote', async () => {

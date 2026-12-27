@@ -227,9 +227,9 @@ export default function WalletSwap() {
     lost?: boolean
   }>()
   // Smart routing's firm quote per input, apart from a chosen offer so a late one never replaces it.
-  const [firmQuotes, setFirmQuotes] = useState<Record<string, { quote: Quote; plan: OfferPlan } | { error: string }>>(
-    {},
-  )
+  const [firmQuotes, setFirmQuotes] = useState<
+    Record<string, { quote: Quote; plan: OfferPlan; error?: string } | { error: string }>
+  >({})
   const [rememberSolver, setRememberSolver] = useState(false)
   // Inputs with a firm quote in flight; the solver refuses the same terms again while one lives.
   const [firmQuoting, setFirmQuoting] = useState<ReadonlySet<string>>(() => new Set())
@@ -343,9 +343,11 @@ export default function WalletSwap() {
   const selected: { quote: Quote; offer?: OpenRfqOffer; plan?: OfferPlan; destination?: string } | undefined =
     chosen ?? (firmHere && 'quote' in firmHere ? firmHere : undefined)
   const quoteNow = Math.max(quoteClock, Math.floor(Date.now() / 1000))
-  const selectedExpired = Boolean(selected && selected.quote.expiresAt <= quoteNow)
+  const selectedExpired = Boolean(
+    selected && (selected.quote.expiresAt <= quoteNow || (!chosen && firmHere?.error !== undefined)),
+  )
   const awaitingFirm = firmQuoting.has(inputKey) && !chosen
-  const firmError = !chosen && !awaitingFirm && firmHere && 'error' in firmHere ? firmHere.error : ''
+  const firmError = !chosen && !awaitingFirm ? (firmHere?.error ?? '') : ''
   const fundingUnsettled = unsettled.has(inputKey)
 
   useEffect(() => {
@@ -688,7 +690,9 @@ export default function WalletSwap() {
     const message = expired ? t('swap.offerExpired') : extractError(error)
     if (offer && (expired || unavailable))
       setSelectedOffer((current) => (current?.offer === offer ? { ...current, lost: true } : current))
-    if (!offer && unavailable) setFirmQuotes((current) => ({ ...current, [inputKey]: { error: message } }))
+    // Keep the last reviewed terms as the floor when smart routing replaces an unusable quote.
+    if (!offer && (unavailable || expired))
+      setFirmQuotes((current) => ({ ...current, [inputKey]: { ...current[inputKey], error: message } }))
     if (expired) setQuoteClock(Math.floor(Date.now() / 1000))
     setConfirmError(message)
   }
@@ -918,7 +922,12 @@ export default function WalletSwap() {
           onSmartRouting={() => {
             setSelectedOffer(undefined)
             openDrawer('review')
-            if (!firmHere || !('quote' in firmHere) || firmHere.quote.expiresAt <= Math.floor(Date.now() / 1000))
+            if (
+              !firmHere ||
+              firmHere.error !== undefined ||
+              !('quote' in firmHere) ||
+              firmHere.quote.expiresAt <= Math.floor(Date.now() / 1000)
+            )
               void requestFirmQuote()
           }}
           onChoose={(verifiedQuote, offer) => {

@@ -90,10 +90,7 @@ export const decodeBip21 = (uri: string): Bip21Decoded => {
       }
     }
 
-    const taxi = decodeTaxiParams(params)
-    const url = taxi?.url?.trim()
-    // URLSearchParams reads '+' as a space: padded, a URL names a known Taxi again; a claim key ends its URL at a space.
-    result.taxi = taxi && url !== undefined ? (/\s/.test(url) ? undefined : { ...taxi, url }) : taxi
+    result.taxi = decodeTaxiParams(params)
   }
 
   return result

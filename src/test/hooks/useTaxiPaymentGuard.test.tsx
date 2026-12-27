@@ -2,8 +2,9 @@ import { act, renderHook } from '@testing-library/react'
 import type { IWallet } from '@arkade-os/sdk'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useTaxiPaymentGuard } from '../../hooks/useTaxiPaymentGuard'
-import { storeAssetPayment } from '../../lib/pendingAssetPayment'
+import { taxiWallet } from '../../lib/taxi'
 
+const { storeAssetPayment } = taxiWallet.journal
 const sender = '01'.repeat(32)
 const identity = vi.fn(async () => new Uint8Array(32).fill(1))
 const wallet = { identity: { xOnlyPublicKey: identity } } as unknown as IWallet

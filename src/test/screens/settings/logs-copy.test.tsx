@@ -14,6 +14,7 @@ vi.mock('../../../lib/haptics', () => ({
   hapticError: vi.fn(),
 }))
 vi.mock('../../../lib/logs', () => ({
+  consoleError: vi.fn(),
   getLogs: () => [{ time: '2024-01-01T00:00:00.000Z', msg: message, level: 'error' }],
   clearLogs: vi.fn(),
 }))

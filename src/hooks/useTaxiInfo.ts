@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { consoleError } from '../lib/logs'
-import { boundedFetch, taxiClient, type TaxiInfo } from '../lib/receiverTaxi'
+import { boundedFetch, taxiClient, type TaxiInfo } from '@arkade-taxi/client/wallet'
 
 /** A Taxi's terms, read once per URL and shared for 30 s with every other reader, then read again behind them;
  * `refresh` reads them afresh. */
@@ -9,29 +9,14 @@ export const useTaxiInfo = (url: string | undefined): { checking: boolean; info?
   const [generation, setGeneration] = useState(0)
   const refresh = () => setGeneration((current) => current + 1)
   useEffect(() => {
-    if (!url) return
-    let active = true
-    const opened = Date.now()
-    const client = taxiClient(url, boundedFetch)
-    const readInfo = async (maxAgeMs: number) => {
-      try {
-        return await client.info({ maxAgeMs })
-      } catch (error) {
-        consoleError(error, 'cannot read the Taxi')
-        return undefined
-      }
+    if (!url) {
+      setRead(undefined)
+      return
     }
-    readInfo(generation ? 0 : 30_000).then(async (info) => {
-      if (!active) return
-      setRead({ url, generation, info })
-      if (generation) return
-      // Reuses only a read started since this one opened.
-      const fresh = await readInfo(Date.now() - opened + 1)
-      if (active && fresh && JSON.stringify(fresh) !== JSON.stringify(info)) setRead({ url, generation, info: fresh })
+    return taxiClient(url, boundedFetch).observeInfo((info) => setRead({ url, generation, info }), {
+      fresh: generation > 0,
+      onError: (error) => consoleError(error, 'cannot read the Taxi'),
     })
-    return () => {
-      active = false
-    }
   }, [url, generation])
   if (!url) return { checking: false, refresh }
   return read?.url === url && read.generation === generation

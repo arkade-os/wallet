@@ -227,9 +227,12 @@ describe('Wallet swap flow', () => {
     expect(acceptSwapQuote.mock.calls[0][0]).toBe(firm)
   })
 
-  it('requires a second review when a replacement asset-to-BTC quote raises the carrier and lowers net BTC', async () => {
+  it.each(['expired', 'lost'])('requires review if replacing a %s quote lowers net BTC', async (reason) => {
     quoteExchange
-      .mockImplementationOnce(async (plan: OfferPlan) => ({ ...(await walletPayout(330n)(plan)), expiresAt: 0 }))
+      .mockImplementationOnce(async (plan: OfferPlan) => {
+        const first = await walletPayout(330n)(plan)
+        return reason === 'expired' ? { ...first, expiresAt: 0 } : first
+      })
       .mockImplementationOnce(walletPayout(546n))
     composeAssetToBitcoin()
     await openSmartRoutingReview()
@@ -238,11 +241,17 @@ describe('Wallet swap flow', () => {
     const firstNet = first.take.amount - 330n
     expect(screen.getByText(`${firstNet > 0n ? '+' : ''}${firstNet.toLocaleString('en')} sats`)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm swap' }))
+    if (reason === 'lost') {
+      acceptSwapQuote.mockRejectedValueOnce(lostQuote())
+      confirm()
+      await screen.findByText(/no longer available/)
+    }
+    confirm()
     await waitFor(() =>
       expect(screen.getByText('The receive amount changed. Review it and confirm again.')).toBeInTheDocument(),
     )
-    expect(acceptSwapQuote).not.toHaveBeenCalled()
+    const attempts = reason === 'lost' ? 1 : 0
+    expect(acceptSwapQuote).toHaveBeenCalledTimes(attempts)
 
     const replacement = await quoteExchange.mock.results[1].value
     const replacementNet = replacement.take.amount - 546n
@@ -252,9 +261,9 @@ describe('Wallet swap flow', () => {
       screen.getByText(`${replacementNet > 0n ? '+' : ''}${replacementNet.toLocaleString('en')} sats`),
     ).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm swap' }))
-    await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledOnce())
-    expect(acceptSwapQuote.mock.calls[0][0]).toBe(replacement)
+    confirm()
+    await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledTimes(attempts + 1))
+    expect(acceptSwapQuote.mock.calls[attempts][0]).toBe(replacement)
   })
 
   it.each([undefined, 0n, -1n])(

@@ -77,9 +77,8 @@ import { discoverMarkets, marketAssetDisplay, marketLegId, watchSwapMarkets } fr
 import { getSolverCardsVersion, subscribeSolverCards } from '../lib/solverCards'
 import { createSendRouter, isLightningMarket } from '../lib/sendRouter'
 import type { AssetPayment, AssetPaymentRequest } from '@arkade-taxi/client/wallet'
-import { withTaxiPaymentLock, getPendingDirectTaxi } from '../lib/directTaxiSend'
+import { taxiWallet } from '../lib/taxi'
 import { hex } from '@scure/base'
-import { readAssetPayment, storeAssetPayment, clearAssetPayment } from '../lib/pendingAssetPayment'
 import { claimFeeRate } from '../lib/claimFee'
 import { onchainClaimEndpoint } from '../lib/onchainPayout'
 import { toInvoiceFacts } from '../lib/lnSwap'
@@ -849,11 +848,11 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       case 'acceptPay':
         return acceptPayHere(args[0] as string)
       case 'quoteAssetPayment':
-        return quoteAssetPaymentHere(args[0] as AssetPaymentRequest, args[1] as AssetPayment)
+        return assetPayments.quote(args[0] as AssetPaymentRequest, args[1] as AssetPayment)
       case 'acceptAssetPayment':
-        return acceptAssetPaymentHere(args[0] as string)
+        return assetPayments.accept(args[0] as string).then(reloadAfterPayment)
       case 'checkAssetPayment':
-        return checkAssetPaymentHere(args[0] as string)
+        return assetPayments.check(args[0] as string).then(reloadAfterPayment)
       case 'receiveLightning':
         return receiveLightningHere(args[0] as number)
       default:
@@ -1154,16 +1153,13 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     return swap.fundingTxid
   }
 
-  const assetPaymentRequests = useRef(new Map<string, AssetPaymentRequest>())
-  const quoteAssetPayment = (request: AssetPaymentRequest, payment: AssetPayment): Promise<Quote> =>
-    runOnDriver('quoteAssetPayment', [request, payment])
-
-  const quoteAssetPaymentHere = async (request: AssetPaymentRequest, payment: AssetPayment): Promise<Quote> =>
-    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) => {
-      if (readAssetPayment(sender, operatorInfo.network)) throw new Error('Check asset payment before starting another')
-      if (await getPendingDirectTaxi(svcWallet!, operatorInfo.network, operatorInfo.url))
-        throw new Error('Check Taxi payment before starting another')
-      const client = await driving()
+  const assetPayments = taxiWallet.swapPayments<Quote, Swap, SwapClient>({
+    wallet: svcWallet!,
+    operatorInfo,
+    client: driving,
+    lookup: (id) => issued.current.get(id),
+    swapId: (id) => assetSwapIdOf('offer', id),
+    quote: async (client, request, payment) => {
       const network = operatorInfo.network as NetworkName
       const quote = await client.quote({
         give: assetIdFor(network, BTC_ASSET_ID),
@@ -1172,7 +1168,6 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
         amountOn: 'take',
         assetPayment: payment,
       })
-      assetPaymentRequests.current.set(quote.id, { ...request })
       remember(quote)
       try {
         saveQuoteSnapshot(quote.id, { ...quoteSnapshotOf(quote.id), payee: request.arkAddress })
@@ -1180,89 +1175,28 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
         consoleError(err, 'failed to store the asset payment payee')
       }
       return quote
-    })
+    },
+    fundingNotSubmitted: async (id) => {
+      const record = await assetSwapRepository.getSwapRecord(id)
+      return record === undefined || (record.id === id && record.family === 'offer' && fundingWasNotSubmitted(record))
+    },
+    refusedBeforeFunding: (error, quote) =>
+      error instanceof InsufficientFunds && error.asset === quote.give.asset && error.required === quote.give.amount,
+    funded: async (swap) => {
+      announceHere(swap)
+      await refreshSwaps()
+    },
+  })
 
-  const acceptAssetPayment = (quote: Quote): Promise<Swap> =>
-    runOnDriver('acceptAssetPayment', [quote.id], () => acceptAssetPaymentHere(quote))
-
-  const fundedAssetPayment = async (client: SwapClient, sender: string, quoteId: string): Promise<Swap> => {
-    const pending = readAssetPayment(sender, operatorInfo.network)
-    if (!pending) throw new Error('No asset payment to check')
-    if (pending.quoteId !== quoteId) throw new Error('Check asset payment before starting another')
-    const swap = (await client.swaps()).find((swap) => swap.id === assetSwapIdOf('offer', pending.quoteId))
-    if (!swap?.fundingTxid) {
-      const record = await assetSwapRepository.getSwapRecord(pending.quoteId)
-      // None means a crash before accept wrote it, so nothing was sent (see refusedBeforeRecord).
-      if (
-        record === undefined ||
-        (record.id === pending.quoteId && record.family === 'offer' && fundingWasNotSubmitted(record))
-      ) {
-        clearAssetPayment(sender, operatorInfo.network, pending.quoteId)
-        throw new Error('The payment was not sent. Please try again.')
-      }
-      throw new Error('Check asset payment: its funding is still unresolved')
-    }
-    announceHere(swap)
-    await refreshSwaps()
-    clearAssetPayment(sender, operatorInfo.network, pending.quoteId)
+  const reloadAfterPayment = (swap: Swap) => {
     reloadRef.current().catch(consoleError)
     return swap
   }
 
+  const quoteAssetPayment = (request: AssetPaymentRequest, payment: AssetPayment): Promise<Quote> =>
+    runOnDriver('quoteAssetPayment', [request, payment])
+  const acceptAssetPayment = (quote: Quote): Promise<Swap> => runOnDriver('acceptAssetPayment', [quote.id])
   const checkAssetPayment = (quoteId: string): Promise<Swap> => runOnDriver('checkAssetPayment', [quoteId])
-  const checkAssetPaymentHere = async (quoteId: string): Promise<Swap> =>
-    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) =>
-      fundedAssetPayment(await driving(), sender, quoteId),
-    )
-
-  // Swap writes a quote's record before it funds, so a refusal that left none sent nothing. A failed read proves nothing.
-  const refusedBeforeRecord = async (error: unknown, quote: Quote): Promise<boolean> => {
-    if (error instanceof InsufficientFunds && error.asset === quote.give.asset && error.required === quote.give.amount)
-      return true
-    try {
-      return (await assetSwapRepository.getSwapRecord(quote.id)) === undefined
-    } catch (readError) {
-      consoleError(readError, `could not read swap record ${quote.id} after its acceptance failed`)
-      return false
-    }
-  }
-
-  const acceptAssetPaymentHere = async (ref: Quote | string): Promise<Swap> =>
-    withTaxiPaymentLock(svcWallet!, operatorInfo.network, async (sender) => {
-      const client = await driving()
-      const pending = readAssetPayment(sender, operatorInfo.network)
-      const id = typeof ref === 'string' ? ref : ref.id
-      if (pending) {
-        if (pending.quoteId !== id) throw new Error('Check asset payment before starting another')
-        return fundedAssetPayment(client, sender, id)
-      }
-      const quote = typeof ref === 'string' ? issued.current.get(ref) : ref
-      const request = assetPaymentRequests.current.get(id)
-      if (!quote || !request) throw new Error('This quote is no longer available — go back and try again')
-      if (await getPendingDirectTaxi(svcWallet!, operatorInfo.network, operatorInfo.url))
-        throw new Error('Check Taxi payment before starting another')
-      storeAssetPayment(sender, operatorInfo.network, {
-        quoteId: quote.id,
-        arkAddress: request.arkAddress,
-        assetId: request.assetId,
-        amount: request.amount.toString(),
-        payAmountSats: quote.give.amount.toString(),
-      })
-      let swap: Swap
-      try {
-        swap = await client.accept(quote)
-      } catch (error) {
-        if (await refusedBeforeRecord(error, quote)) clearAssetPayment(sender, operatorInfo.network, quote.id)
-        throw error
-      }
-      if (!swap.fundingTxid || swap.id !== assetSwapIdOf('offer', quote.id))
-        throw new Error('Check asset payment: its funding is still unresolved')
-      announceHere(swap)
-      await refreshSwaps()
-      clearAssetPayment(sender, operatorInfo.network, quote.id)
-      reloadRef.current().catch(consoleError)
-      return swap
-    })
 
   const receiveLightning = (amountSats: number): Promise<AcceptedLnReceive> => {
     assertWithinBounds(amountSats, 'arkade')

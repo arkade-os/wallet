@@ -1611,6 +1611,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     reloadTimerRef.current = undefined
     unsubscribeWalletUpdates()
     forgetLnurlSends()
+    forgetTaxiActivity()
     // clearStorage() wipes every key, so contacts and recents go with it.
     await clearStorage()
     await cashStoreRef.current?.clear()
@@ -1620,7 +1621,6 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // previous wallet's swaps in the activity list. Never fatal — a reset that
     // aborted here would leave the wallet itself half-cleared, which is worse
     // than stale swap rows.
-    forgetTaxiActivity()
     await assetSwapRepository.clear().catch((err) => consoleError(err, 'failed to clear swap records'))
     setAssetSwaps([])
     await svcWallet.clear()

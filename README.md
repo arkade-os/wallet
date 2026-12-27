@@ -122,9 +122,16 @@ pnpm install
 
 ### Taxi packages
 
-[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/28cfd0d0847689877752111fd82c82e8cc9d9e12/packages/client/WALLET.md)
-handles payment planning, reservation recovery, claim streams and held collection.
-This wallet supplies its browser storage, SDK wallet, cross-tab locks and swap callbacks.
+[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/b2c83560ca887eeead6cb56747bbdabae6b99db9/packages/client/WALLET.md)
+handles payment planning, reservation recovery, claim streams and returns.
+`src/lib/taxi.ts` binds it to browser storage, the network's configured service
+and chain height. The wallet supplies the SDK wallet, Web Locks and swap callbacks.
+
+Payment links use `taxi=receiver` or `taxi=sender` to say who repays the carrier.
+`taxiurl` is optional. When the link names a different service, the sender sees
+its full URL and must approve it for that payment before the wallet contacts it.
+Changing the payment, wallet or operator clears that approval. A free delivery
+uses the normal send flow. A charge requires a separate confirmation.
 
 To review payment recovery, open `packages/client/src/wallet/paymentJournal.ts`
 at the linked revision. Before discarding an unreadable payment, the client

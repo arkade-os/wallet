@@ -1,12 +1,10 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import { TaxiActivityStore, type HeldEntry, releaseTxidOf, type TaxiActivity } from '@arkade-taxi/client/wallet'
+import { type HeldEntry, releaseTxidOf, type TaxiActivity } from '@arkade-taxi/client/wallet'
 import { atomicToUnits } from './assets'
 import { pluralSats } from './carrierActivity'
 import { prettyHide } from './format'
 import { translate } from './i18n'
-import { consoleError } from './logs'
-import { boundedFetch, taxiClient } from './receiverTaxi'
-import { browserStorage } from './storage'
+import { taxiWallet } from './taxi'
 import type { CarrierReceiptRows } from './swapDisplay'
 import { Language, type Tx } from './types'
 
@@ -21,52 +19,13 @@ export interface TaxiActivityView {
   action: 'claim' | 'check' | 'none'
 }
 
-const activityStore = new TaxiActivityStore({
-  storage: browserStorage,
-  client: (url) => taxiClient(url, boundedFetch),
-  onError: (error, message) => consoleError(error, message),
-})
-
-const TAXI_ACTIVITY_STORAGE_KEY = 'taxiActivity'
-let externalVersion = 0
-const storageListeners = new Set<() => void>()
-const onStorage = (event: StorageEvent) => {
-  if (event.key !== TAXI_ACTIVITY_STORAGE_KEY && event.key !== null) return
-  externalVersion += 1
-  storageListeners.forEach((listener) => listener())
-}
-
-export const readTaxiActivity: (network: string) => TaxiActivity[] = activityStore.read
-export const recordTaxiActivity = activityStore.record
-export const recordTaxiStatus = activityStore.recordStatus
-export const forgetTaxiActivity = activityStore.forget
-export const getTaxiActivityVersion = (): number => activityStore.getVersion() + externalVersion
-export const subscribeTaxiActivity = (listener: () => void): (() => void) => {
-  const unsubscribe = activityStore.subscribe(listener)
-  if (storageListeners.size === 0) window.addEventListener('storage', onStorage)
-  storageListeners.add(listener)
-  return () => {
-    unsubscribe()
-    if (storageListeners.delete(listener) && storageListeners.size === 0) {
-      window.removeEventListener('storage', onStorage)
-    }
-  }
-}
-export const refreshTaxiActivity = activityStore.refresh
-export const pollTaxiActivity = (network: string, pageProtocol = window.location.protocol): Promise<void> =>
-  activityStore.poll(network, pageProtocol)
-export const watchTaxiActivity = (network: string, pageProtocol = window.location.protocol): (() => void) =>
-  activityStore.watch(network, { pageProtocol })
+const { activity } = taxiWallet
+export const forgetTaxiActivity = activity.forget
 
 export const useTaxiActivity = (network: string): TaxiActivity[] => {
-  const version = useSyncExternalStore(subscribeTaxiActivity, getTaxiActivityVersion, getTaxiActivityVersion)
-  return useMemo(() => readTaxiActivity(network), [version, network])
+  const version = useSyncExternalStore(activity.subscribe, activity.getVersion, activity.getVersion)
+  return useMemo(() => activity.read(network), [version, network])
 }
-
-export const expectSenderRelease = activityStore.expectSenderRelease
-export const confirmSenderReleases = activityStore.confirmSenderReleases
-export const recordTaxiRelease = activityStore.recordRelease
-export const isTaxiReleased = activityStore.isReleased
 
 /** What collecting `held` costs, in the receipt's units. */
 export const heldFareText = (

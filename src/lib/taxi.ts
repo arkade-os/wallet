@@ -1,8 +1,16 @@
-import { type OperatorInfo, type NetworkName } from '@arkade-os/sdk'
+import type { NetworkName } from '@arkade-os/sdk'
+import { createTaxiWallet, type ProbeRefusal } from '@arkade-taxi/client/wallet'
+import { getReceiverTaxiUrlForNetwork } from './constants'
 import { electrumProvider } from './electrum'
-import { arkadeContextOf, type ArkadeContext, type ProbeRefusal } from '@arkade-taxi/client/wallet'
+import { consoleError } from './logs'
+import { browserStorage } from './storage'
 
-export { boundedFetch, taxiClient, vetAssetTaxi, type TaxiInfo } from '@arkade-taxi/client/wallet'
+export const taxiWallet = createTaxiWallet({
+  storage: browserStorage,
+  urlForNetwork: (network) => getReceiverTaxiUrlForNetwork(network as NetworkName),
+  tipHeight: async (network) => (await electrumProvider(network as NetworkName).getChainTip()).height,
+  onError: (error, message) => consoleError(error, message),
+})
 
 export const TAXI_REFUSAL_TEXT: Record<ProbeRefusal | 'no-receiver-fare' | 'unverifiable', string> = {
   unreachable: "it can't be reached",
@@ -22,10 +30,4 @@ export const TAXI_REFUSAL_TEXT: Record<ProbeRefusal | 'no-receiver-fare' | 'unve
   'amount-outside-carrier': "it can't carry this amount",
   'loan-cap-below-shortfall': 'this amount needs a bigger top-up than it lends',
   'no-sats-fare': 'it offers no fare this payment can use',
-}
-
-export const walletArkadeContext = (
-  info: Pick<OperatorInfo, 'network' | 'signerPubkey' | 'dust' | 'vtxoMinAmount' | 'vtxoTreeExpiry'>,
-): ArkadeContext => {
-  return arkadeContextOf(info, async () => (await electrumProvider(info.network as NetworkName).getChainTip()).height)
 }
