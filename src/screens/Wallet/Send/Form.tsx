@@ -330,15 +330,24 @@ export default function SendForm() {
     }
     if (found.payment && !pendingDirectTaxi.current) {
       if (appIntent?.status === 'send') return leaveAppSend()
-      restoreDiscoveredTaxi(found.payment)
+      restoreDirectTaxi(found.payment)
       setError(found.payment.message)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taxiGuard.found])
 
   const timeoutRef = useRef<NodeJS.Timeout>()
-  const sendInfoRef = useRef(sendInfo)
-  sendInfoRef.current = sendInfo
+  const draft = useMemo(
+    () => ({ sendInfo, recipient, linkTaxi, approvedTaxi, svcWallet, taxiScope, appIntent }),
+    [sendInfo, recipient, linkTaxi, approvedTaxi, svcWallet, taxiScope, appIntent],
+  )
+  const latest = useRef(draft)
+  latest.current = draft
+  const ownerChanged = () =>
+    !approvalMounted.current ||
+    latest.current.svcWallet !== svcWallet ||
+    latest.current.taxiScope !== taxiScope ||
+    latest.current.appIntent !== appIntent
   useEffect(() => {
     if (!editingLocked) return
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
@@ -955,7 +964,7 @@ export default function SendForm() {
       if (!svcWallet || !sendInfo.satoshis) return setProcessing(false)
       // A destination typed mid-issue, or a changed amount, invalidates the result.
       const stale = () =>
-        Boolean(sendInfoRef.current.recipient?.trim()) || sendInfoRef.current.satoshis !== sendInfo.satoshis
+        Boolean(latest.current.sendInfo.recipient?.trim()) || latest.current.sendInfo.satoshis !== sendInfo.satoshis
       ;(async () => {
         try {
           const record = await issueCash!(sendInfo.satoshis!)
@@ -1227,6 +1236,7 @@ export default function SendForm() {
 
   const checkPendingAssetPayment = async (payment: PendingAssetPayment) => {
     const swap = await checkAssetPayment(payment.quoteId)
+    if (ownerChanged()) return setProcessing(false)
     setPendingAssetPayment(undefined)
     setSendInfo({ ...assetPaymentSend(payment), txid: swap.fundingTxid, swapId: swap.id })
     navigate(Pages.SendSuccess)
@@ -1249,6 +1259,7 @@ export default function SendForm() {
         acceptAssetPayment,
       }),
     )
+    if (ownerChanged()) return setProcessing(false)
     setSendInfo({ ...sendInfo, txid: swap.fundingTxid, swapId: swap.id })
     navigate(Pages.SendSuccess)
   }
@@ -1281,14 +1292,12 @@ export default function SendForm() {
     }
   }
 
-  const holdDirectTaxi = (payment: PendingDirectTaxi) => {
+  const restoreDirectTaxi = (payment: PendingDirectTaxi) => {
     const send = pendingSendInfo(payment)
     rememberPaymentOwner()
     pendingDirectTaxi.current = { payment, send }
-    return send
+    restoreTaxiSend(send)
   }
-
-  const restoreDiscoveredTaxi = (payment: PendingDirectTaxi) => restoreTaxiSend(holdDirectTaxi(payment))
 
   const payWithDirectTaxi = async () => {
     const originalSend = pendingDirectTaxi.current?.send ?? sendInfo
@@ -1316,11 +1325,13 @@ export default function SendForm() {
           confirmPayment,
         })
       }
+      if (ownerChanged()) return setProcessing(false)
       pendingDirectTaxi.current = undefined
       reloadWallet().catch(consoleError)
       setSendInfo({ ...originalSend, txid })
       navigate(Pages.SendSuccess)
     } catch (error) {
+      if (ownerChanged()) return setProcessing(false)
       if (error instanceof ReturnedDirectTaxi) {
         pendingDirectTaxi.current = undefined
         restoreTaxiSend(pendingSendInfo(error))
@@ -1330,7 +1341,10 @@ export default function SendForm() {
         reloadWallet().catch(consoleError)
         return
       }
-      if (error instanceof PendingDirectTaxi) holdDirectTaxi(error)
+      if (error instanceof PendingDirectTaxi) {
+        restoreDirectTaxi(error)
+        return handleError(error)
+      }
       throw error
     }
   }
@@ -1341,10 +1355,10 @@ export default function SendForm() {
     setReturnedTaxiNotice('')
     const satoshis = sendInfo.satoshis ?? 0
     // The recipient and amount stay editable during the awaits below; a result for either's old value is dropped.
-    const target = sendInfo.lnUrl
-    const stale = () => sendInfoRef.current.lnUrl !== target || (sendInfoRef.current.satoshis ?? 0) !== satoshis
+    const stale = () => !approvalMounted.current || latest.current !== draft
     try {
       const assetPayment = await getPendingAssetPayment(svcWallet, operatorInfo.network)
+      if (ownerChanged()) return setProcessing(false)
       if (assetPayment) {
         if (
           appIntent?.status === 'send' &&
@@ -1360,11 +1374,13 @@ export default function SendForm() {
         taxiGuard.retry()
         throw error
       })
+      if (ownerChanged()) return setProcessing(false)
       if (recorded && !pendingDirectTaxi.current) {
         if (appIntent?.status === 'send') return leaveAppSend()
-        restoreDiscoveredTaxi(recorded)
+        restoreDirectTaxi(recorded)
       }
       if (pendingDirectTaxi.current) return await payWithDirectTaxi()
+      if (stale()) return setProcessing(false)
       if (route.swap) return await payWithReceiverTaxi()
       if (payViaDirectTaxi) return await payWithDirectTaxi()
       if (sendInfo.lnUrl && lnUrlResponse) {
@@ -1416,10 +1432,10 @@ export default function SendForm() {
       if (error instanceof UnreadableTaxiPayment || error instanceof UnreadableAssetPayment) taxiGuard.retry()
       // The send read the Taxi afresh and may have found it paused or repriced: plan the retry from that.
       if (payViaDirectTaxi) taxiRead.refresh()
-      if (stale()) return setProcessing(false)
-      if (error instanceof PaymentDeclined) return setProcessing(false)
+      if (ownerChanged() || error instanceof PaymentDeclined) return setProcessing(false)
       try {
         const pending = await getPendingAssetPayment(svcWallet, operatorInfo.network)
+        if (ownerChanged()) return setProcessing(false)
         if (pending) {
           if (
             appIntent?.status === 'send' &&
@@ -1428,7 +1444,10 @@ export default function SendForm() {
           )
             return leaveAppSend()
           restorePendingAssetPayment(pending)
-        } else setPendingAssetPayment(undefined)
+        } else {
+          setPendingAssetPayment(undefined)
+          if (stale()) return setProcessing(false)
+        }
       } catch (storageError) {
         taxiGuard.retry()
         return handleError(storageError)
