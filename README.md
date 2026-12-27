@@ -41,6 +41,7 @@ Recovery records are stored in this browser, not in the Nostr backup; use the sa
 | `VITE_CHATWOOT_WEBSITE_TOKEN` | ChatWoot website token for customer support integration             | `VITE_CHATWOOT_WEBSITE_TOKEN=your-token`                                             |
 | `VITE_CHATWOOT_BASE_URL`      | ChatWoot server base URL for customer support integration           | `VITE_CHATWOOT_BASE_URL=https://app.chatwoot.com`                                    |
 | `VITE_EXECUTOR_ENABLED`       | Set to `false` to turn the Executor off (no in-app setting)         | `VITE_EXECUTOR_ENABLED=false`                                                        |
+| `VITE_CONNECT_ENABLED`        | Enable experimental [Connected apps](docs/arkade-connect.md)       | `VITE_CONNECT_ENABLED=true`                                                          |
 | `VITE_EXECUTOR_URL`           | Override the network's Executor, which boards and renews offline    | `VITE_EXECUTOR_URL=http://localhost:7280`                                            |
 | `VITE_EXECUTOR_RENEWAL_WINDOW`| Regtest only: the Executor's renewal window in seconds              | `VITE_EXECUTOR_RENEWAL_WINDOW=85800`                                                 |
 | `VITE_MAX_PERCENTAGE`         | Override the max fee percentage (default 10)                        | `VITE_MAX_PERCENTAGE=5`                                                              |
@@ -194,6 +195,9 @@ otherwise it will never run on CI.
 
 ## App links
 
+For ongoing access with per-request approval, see [Connected apps](docs/arkade-connect.md).
+The one-time callbacks below do not create an Arkade Connect session.
+
 Another site can open the wallet with a query string. The wallet asks before it shares an address or sends funds, then returns to `callback` by navigating there. Build the link with `URLSearchParams` — a BIP21 and a callback are both URLs, and raw `&` / `?` will be parsed as the wallet's own query.
 
 Connect (the address a user would copy from Receive, plus the x-only public key):
@@ -214,7 +218,11 @@ Success opens `callback?status=sent&txid=<txid>` when there is a txid. `sent` re
 
 Error codes in `callback?error=<code>`: `denied` (the user declined or backed out) and `invalid` (the request was malformed, such as a bad action, address, or BIP21; sent only when the request still carried a valid `callback`).
 
-`callback` must be `https`, or `http` on `localhost`, `127.0.0.1`, or `[::1]`. The whole query must stay under 6000 characters. The wallet appends its params; it does not fill a template, and it will not leave a pre-set `address` in place on decline.
+Both callback types require `https`, or `http` on `localhost`, `127.0.0.1`, or `[::1]`. The whole query must stay under 6000 characters. The wallet removes any pre-filled address on decline.
+
+For static apps, use **`callback_fragment`** in place of `callback` on either action. The wallet appends its result to a form-encoded URL fragment. For example, a destination of `https://app.example/?network=bitcoin#state=abc` returns to `https://app.example/?network=bitcoin#state=abc&status=sent&txid=…` after payment. The HTTP request contains only the path and the original network query. Read the fields with `new URLSearchParams(location.hash.slice(1))`, verify single-use state, then clear the fragment. Scripts running on the app origin can still read it.
+
+Use one callback type per link. Older wallets ignore `callback_fragment` and cannot return automatically. They may still complete a send. Check wallet history before retrying and never silently switch a private request to a query callback.
 
 An installed wallet on Chrome or Edge also handles the `web+arkade` protocol (`public/manifest.json` sends it to the hash). The actions are the same:
 

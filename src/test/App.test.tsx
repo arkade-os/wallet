@@ -4,6 +4,7 @@ import App, { appReloader } from '../App'
 import { OperatorContext } from '../providers/operator'
 import { ConfigContext } from '../providers/config'
 import { FlowContext } from '../providers/flow'
+import { ConnectContext, type ConnectContextProps } from '../providers/connect'
 import { NavigationContext, Pages } from '../providers/navigation'
 import { OptionsContext } from '../providers/options'
 import { WalletContext, type WalletAuthState } from '../providers/wallet'
@@ -15,6 +16,7 @@ import {
   mockOptionsContextValue,
   mockWalletContextValue,
 } from './screens/mocks'
+import { mockConnectContextValue, mockPayment } from './screens/connect-mocks'
 import { SwapsContext } from '../providers/swaps'
 import type { Outcome } from '@arkade-os/swap'
 import { redirectToCallback } from '../lib/appIntent'
@@ -43,6 +45,7 @@ function renderApp({
   outcomeOf = () => undefined,
   dataReady,
   wallet = { nextRollover: 0, pubkey: 'stored-pubkey' },
+  connect = {},
 }: {
   authState: WalletAuthState
   initialized: boolean
@@ -53,6 +56,7 @@ function renderApp({
   outcomeOf?: (id: string) => Outcome | undefined
   dataReady?: boolean
   wallet?: { nextRollover: number; pubkey?: string }
+  connect?: Partial<ConnectContextProps>
 }) {
   const navigate = vi.fn()
 
@@ -76,7 +80,9 @@ function renderApp({
                 }}
               >
                 <SwapsContext.Provider value={{ outcomeOf } as never}>
-                  <App />
+                  <ConnectContext.Provider value={{ ...mockConnectContextValue, ...connect }}>
+                    <App />
+                  </ConnectContext.Provider>
                 </SwapsContext.Provider>
               </WalletContext.Provider>
             </OptionsContext.Provider>
@@ -314,6 +320,41 @@ describe('App intents', () => {
     await screen.findByTestId('app')
     expect(navigate).toHaveBeenCalledWith(Pages.Wallet)
     expect(navigate).not.toHaveBeenCalledWith(Pages.SendForm)
+  })
+})
+
+describe('Requests of connected apps', () => {
+  beforeEach(() => {
+    setupTestEnvironment()
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each([
+    ['locked', { authState: 'locked', initialized: true }],
+    ['starting', { authState: 'authenticated', initialized: false }],
+    ['being set up', { authState: 'authenticated', initialized: true, wallet: { nextRollover: 0 } }],
+  ] as const)('stay out of sight while the wallet is %s', async (_, state) => {
+    renderApp({ ...state, connect: { requests: [mockPayment()] } })
+    await screen.findByTestId('app')
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
+  })
+
+  it('take Escape for themselves while one is open', async () => {
+    const answer = vi.fn()
+    const resetFlow = vi.fn()
+    const { navigate } = renderApp({
+      authState: 'authenticated',
+      initialized: true,
+      flow: { resetFlow },
+      connect: { answer, requests: [mockPayment()] },
+    })
+    await screen.findByTestId('app')
+    navigate.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(answer.mock.calls).toEqual([['payment-1', false]])
+    expect(resetFlow).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
   })
 })
 

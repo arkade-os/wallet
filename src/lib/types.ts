@@ -68,6 +68,7 @@ export enum SettingsOptions {
   Backup = 'backup',
   Cash = 'vouchers',
   BitcoinUnit = 'bitcoin unit',
+  ConnectedApps = 'connected apps',
   Contracts = 'contracts',
   Currency = 'Currency',
   Display = 'display',

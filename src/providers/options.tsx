@@ -1,4 +1,5 @@
 import { ReactElement, ReactNode, createContext, useCallback, useEffect, useRef, useState } from 'react'
+import { Plug } from 'lucide-react'
 import BackupIcon from '../icons/Backup'
 import CurrencyIcon from '../icons/CurrencyIcon'
 import InfoIcon from '../icons/Info'
@@ -31,6 +32,11 @@ export const options: Option[] = [
   {
     icon: <UsersRound />,
     option: SettingsOptions.Contacts,
+    section: SettingsSections.General,
+  },
+  {
+    icon: <Plug strokeWidth={1.8} />,
+    option: SettingsOptions.ConnectedApps,
     section: SettingsSections.General,
   },
   {

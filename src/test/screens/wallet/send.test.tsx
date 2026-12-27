@@ -23,6 +23,13 @@ vi.mock('../../../components/SheetModal', () => ({
   default: ({ isOpen, children }: { isOpen: boolean; children?: React.ReactNode }) =>
     isOpen ? <div data-testid='sheet-modal'>{children}</div> : null,
 }))
+vi.mock('../../../components/Scanner', () => ({
+  default: ({ onData }: { onData: (text: string) => void }) => (
+    <button type='button' onClick={() => onData('arkade+walletauth://scanned')}>
+      a code
+    </button>
+  ),
+}))
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import createFetchMock from 'vitest-fetch-mock'
@@ -39,6 +46,8 @@ import {
   mockSvcWallet,
   mockWalletContextValue,
 } from '../mocks'
+import { mockConnectContextValue } from '../connect-mocks'
+import { ConnectContext } from '../../../providers/connect'
 import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { NavigationContext, Pages } from '../../../providers/navigation'
@@ -119,6 +128,35 @@ describe('Send screen', () => {
     await waitFor(() =>
       expect(document.querySelector<HTMLInputElement>('input[name="send-address"]')?.value).toBe(address),
     )
+  })
+  it('takes a connect link to the connect page and keeps nothing of it', () => {
+    const openLink = vi.fn((text: string) => text.startsWith('arkade+walletauth://'))
+    const navigate = vi.fn()
+    const setSendInfo = vi.fn()
+    render(
+      <ConnectContext.Provider value={{ ...mockConnectContextValue, openLink }}>
+        {sendFormTree({
+          flowContext: { ...mockFlowContextValue, setSendInfo },
+          navigationContext: { ...mockNavigationContextValue, navigate },
+        })}
+      </ConnectContext.Provider>,
+    )
+    const input = document.querySelector<HTMLInputElement>('input[name="send-address"]')!
+    setSendInfo.mockClear()
+    fireEvent.change(input, { target: { value: 'arkade+walletauth://pasted' } })
+    expect(navigate.mock.calls).toEqual([[Pages.Connect]])
+    expect(input.value).toBe('')
+    expect(setSendInfo).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scan QR' }))
+    fireEvent.click(screen.getByText('a code'))
+    expect(openLink).toHaveBeenLastCalledWith('arkade+walletauth://scanned')
+    expect(navigate).toHaveBeenCalledTimes(2)
+
+    const again = document.querySelector<HTMLInputElement>('input[name="send-address"]')!
+    fireEvent.change(again, { target: { value: 'bcrt1qexample' } })
+    expect(again.value).toBe('bcrt1qexample')
+    expect(navigate).toHaveBeenCalledTimes(2)
   })
   it('fills the amount field when an LNURL resolves to a fixed amount', async () => {
     // regression: a fixed-amount LNURL (minSendable === maxSendable) must

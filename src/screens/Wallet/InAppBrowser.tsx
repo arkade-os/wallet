@@ -13,6 +13,7 @@ import OnboardingLogo from '../../components/OnboardingLogo'
 import PixelSunrise from '../../components/PixelSunrise'
 import SmallLogo from '../../components/SmallLogo'
 import { copyToClipboard } from '../../lib/clipboard'
+import { browserLink } from '../../lib/connect/links'
 import CopyIcon from '../../icons/Copy'
 import CheckMarkIcon from '../../icons/CheckMark'
 import { hapticTap } from '../../lib/haptics'
@@ -108,7 +109,7 @@ export default function InAppBrowser() {
   }, [])
 
   const handleCopy = async () => {
-    const copied = await copyToClipboard(window.location.href)
+    const copied = await copyToClipboard(browserLink())
     if (!copied) return
     if (copyTimeout.current) clearTimeout(copyTimeout.current)
     setCopied(true)
@@ -259,7 +260,7 @@ export default function InAppBrowser() {
                 WebkitUserSelect: 'text',
               }}
             >
-              {window.location.href}
+              {browserLink()}
             </span>
             <button
               onClick={() => {

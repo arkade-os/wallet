@@ -35,6 +35,7 @@ import AppDfx from '../screens/Apps/Dfx/Index'
 import InAppBrowser from '../screens/Wallet/InAppBrowser'
 import Unavailable from '../screens/Wallet/Unavailable'
 import AppIntentScreen from '../screens/AppIntent/Index'
+import ConnectScreen from '../screens/Connect/Index'
 import WalletScan from '@/screens/Wallet/Scan'
 import Cash from '../screens/Wallet/Cash/Index'
 import CashIssue from '../screens/Wallet/Cash/Issue'
@@ -61,6 +62,7 @@ export enum Pages {
   AppAssetsSettings,
   AppDfx,
   AppIntent,
+  Connect,
   Init,
   InitRestore,
   InitPassword,
@@ -108,6 +110,28 @@ export const subNavHandler = {
   reset: () => {},
 }
 
+// Coordination point for an overlay that is not a page (e.g., the sheet for app requests).
+// It owns one history entry, so Back closes it and the page below stays.
+export const overlayHandler = {
+  onBack: undefined as (() => void) | undefined,
+  // true until the popstate of our own history.back() has arrived
+  leaving: false,
+  open: (onBack: () => void) => {
+    if (!overlayHandler.onBack && !overlayHandler.leaving) history.pushState({}, '', '')
+    overlayHandler.onBack = onBack
+  },
+  close: () => {
+    if (!overlayHandler.onBack) return
+    overlayHandler.onBack = undefined
+    overlayHandler.leaving = true
+    history.back()
+  },
+  // For a close together with a page change: going back and forward at once would mix up the history
+  forget: () => {
+    overlayHandler.onBack = undefined
+  },
+}
+
 export const pageComponent = (page: Pages): JSX.Element => {
   switch (page) {
     case Pages.Activity:
@@ -144,6 +168,8 @@ export const pageComponent = (page: Pages): JSX.Element => {
       return <AppDfx />
     case Pages.AppIntent:
       return <AppIntentScreen />
+    case Pages.Connect:
+      return <ConnectScreen />
     case Pages.Init:
       return <Init />
     case Pages.InitConnect:
@@ -230,6 +256,20 @@ export const NavigationProvider = ({ children }: { children: ReactNode }) => {
 
     if (skipNextPopstate.current) {
       skipNextPopstate.current = false
+      return
+    }
+
+    if (overlayHandler.leaving) {
+      overlayHandler.leaving = false
+      // another overlay opened in the meantime and still needs its entry
+      if (overlayHandler.onBack) history.pushState({}, '', '')
+      return
+    }
+
+    const { onBack } = overlayHandler
+    if (onBack) {
+      overlayHandler.onBack = undefined
+      onBack()
       return
     }
 

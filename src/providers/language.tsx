@@ -54,6 +54,7 @@ export const SETTINGS_OPTION_KEY: Record<SettingsOptions, string> = {
   [SettingsOptions.Backup]: 'settings.backup',
   [SettingsOptions.Cash]: 'settings.cash',
   [SettingsOptions.BitcoinUnit]: 'settings.bitcoinUnit',
+  [SettingsOptions.ConnectedApps]: 'connect.apps',
   [SettingsOptions.Contracts]: 'settings.contracts',
   [SettingsOptions.Currency]: 'settings.currency',
   [SettingsOptions.Display]: 'settings.display',

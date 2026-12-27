@@ -8,6 +8,7 @@ import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { forgetLnurlSends, lnurlSends, recordLnurlSend } from '../../lib/lnurlSends'
 import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
+import { disk, openFakeDatabase } from '../lib/connect/fakeDatabase'
 
 const mocks = vi.hoisted(() => ({
   purge: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => ({
     }
   },
   IndexedDBContractRepository: class {},
+  openDatabase: () => openFakeDatabase(),
 }))
 vi.mock('../../lib/lnurlPaymentRepository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/lnurlPaymentRepository')>()),
@@ -84,6 +86,20 @@ beforeEach(() => {
   })
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps a newly opened wallet authenticated and stops connected apps as soon as it locks', async () => {
+  await renderWallet()
+  expect(wallet.authState).toBe('authenticated')
+  const access = wallet.connectAccess
+  expect(access?.signal.aborted).toBe(false)
+  await act(async () => {
+    const locked = wallet.lockWallet()
+    expect(access?.signal.aborted).toBe(true)
+    await locked
+  })
+  expect(wallet.connectAccess).toBeUndefined()
+  expect(wallet.authState).toBe('locked')
+})
 
 describe('wallet LNURL destination refresh', () => {
   it('binds what getAddress() answers, the Executor twin once renewal is registered', async () => {
@@ -135,6 +151,15 @@ describe('wallet LNURL destination refresh', () => {
     expect(mocks.service.getBoardingAddress).not.toHaveBeenCalled()
     expect(mocks.syncLnurl).not.toHaveBeenCalled()
   })
+})
+
+it('forgets the payments to apps that are in IndexedDB when the wallet is reset', async () => {
+  await renderWallet()
+  disk.set(0, 'payments')
+
+  await act(() => wallet.resetWallet())
+
+  expect(disk.size).toBe(0)
 })
 
 describe('wallet reset LNURL boundary', () => {

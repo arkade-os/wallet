@@ -9,6 +9,7 @@ import { useReducedMotion } from '@/hooks/useReducedMotion'
 import { emptySendInfo, FlowContext } from '@/providers/flow'
 import { CashContext } from '@/providers/cash'
 import { overlaySlideUp, overlayStyle } from '@/lib/animations'
+import { ConnectContext } from '@/providers/connect'
 import { NavigationContext, Pages } from '@/providers/navigation'
 import { decodeCashInput } from '@/lib/arkadeCash'
 
@@ -16,11 +17,13 @@ export default function WalletScan() {
   const { setNoteInfo, setSendInfo } = useContext(FlowContext)
   const { replace, goBack } = useContext(NavigationContext)
   const { pendingToken } = useContext(CashContext)
+  const { openLink } = useContext(ConnectContext)
 
   const prefersReducedMotion = useReducedMotion()
   const { t } = useTranslation()
 
   const handleData = (recipient: string) => {
+    if (openLink(recipient)) return replace(Pages.Connect)
     let token: string
     try {
       token = decodeCashInput(recipient).toString()

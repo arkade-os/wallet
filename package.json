@@ -4,6 +4,7 @@
   "private": true,
   "homepage": ".",
   "dependencies": {
+    "@arkade-os/connect": "file:vendor/arkade-os-connect-0.0.0.tgz",
     "@arkade-os/lnurl-client": "0.9.4",
     "@arkade-os/sdk": "0.5.24",
     "@arkade-os/solver-discovery": "0.5.0",
