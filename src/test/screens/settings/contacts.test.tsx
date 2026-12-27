@@ -2,6 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Contacts from '../../../screens/Settings/Contacts'
+import * as inbox from '../../../screens/Settings/ContactRequests'
+import * as requests from '../../../lib/contactRequests'
+import { generateSecretKey } from 'nostr-tools/pure'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { FlowContext, emptySendInfo } from '../../../providers/flow'
@@ -60,6 +63,30 @@ const renderPage = ({
 
 describe('Contacts', () => {
   beforeEach(() => localStorage.clear())
+
+  it('removes requests and stops listening when another tab disables the last linked contact', ({ onTestFinished }) => {
+    const session = requests.createContactSession(generateSecretKey(), 'regtest')
+    const own = { key: session.pubkey, address: 'mine' }
+    const from = { key: 'sender', address: alice }
+    const stop = vi.fn()
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+    vi.spyOn(inbox, 'useRequestIdentity').mockReturnValue({ session, own })
+    vi.spyOn(requests, 'peerFor').mockImplementation((c) => (c.requestKey === from.key ? from : undefined))
+    vi.spyOn(requests, 'listenForRequests').mockImplementation((_, __, ___, receive) => {
+      receive({ id: 'one', from, to: own, amount: 150, note: 'Coffee', created: Math.floor(Date.now() / 1000) })
+      return stop
+    })
+    saveContact(alice, 'Alice', undefined, from.key)
+    renderPage()
+    expect(screen.getByText('Coffee')).toBeInTheDocument()
+    saveContact(alice, 'Alice', alice, null)
+    fireEvent(window, new StorageEvent('storage', { key: 'contacts' }))
+    expect(screen.queryByText('Coffee')).not.toBeInTheDocument()
+    expect(stop).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Alice' })).toBeInTheDocument()
+  })
 
   it('adds a contact in a modal, opens its details, then sends to it', () => {
     const setSendInfo = vi.fn()

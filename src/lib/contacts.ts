@@ -18,7 +18,7 @@ export interface Contact {
 /** A payee seen in history, never a contact until the user saves it. */
 export type Recent = Omit<Contact, 'name' | 'requestKey'>
 
-const CONTACTS_KEY = 'contacts'
+export const CONTACTS_KEY = 'contacts'
 const RECENTS_KEY = 'recents'
 const SPLIT_KEY = 'contacts.split.v1'
 
@@ -94,10 +94,15 @@ export function saveContacts(contacts: Contact[]): boolean {
   return writeList(CONTACTS_KEY, contacts)
 }
 
+// Backups can outlive a revocation. Only a locally verified code enables requests.
+export function contactsForBackup(contacts: Contact[]) {
+  return contacts.map((contact) => ({ ...contact, requestKey: undefined }))
+}
+
 export function restoreContacts(contacts: Contact[], split: boolean): boolean {
   // Finish migrating local legacy entries before installing a restored snapshot.
   readContacts()
-  if (!splitMigrated() || !saveContacts(contacts)) return false
+  if (!splitMigrated() || !saveContacts(contactsForBackup(contacts))) return false
   const unnamed = split ? [] : contacts.filter((contact) => !contact.name?.trim())
   return !unnamed.length || migrateUnnamed(unnamed)
 }
@@ -153,7 +158,7 @@ export function saveContact(
   const target = address.trim()
   if (!isReusableContact(target)) return false
   const contacts = readContacts()
-  const previous = contacts.find((contact) => contact.address === previousAddress)
+  const previous = contacts.find((contact) => contact.address === (previousAddress ?? target))
   if (requestKey && contacts.some((c) => c.requestKey === requestKey && c.address !== target)) return false
   const seen = [...readRecents(), ...contacts].find((item) => item.address === target)
   const remaining = contacts.filter((contact) => ![target, previousAddress].includes(contact.address))

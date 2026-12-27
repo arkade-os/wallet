@@ -168,15 +168,23 @@ describe('wallet reset LNURL boundary', () => {
 
   it('keeps the wallet listening for balance updates when the preimage purge fails', async () => {
     await renderWallet()
+    act(() => wallet.dismissLoadError())
+    const session = wallet.contactSession!
     mocks.purge.mockRejectedValueOnce(new Error('preimage purge failed'))
 
-    await expect(wallet.resetWallet()).rejects.toThrow('preimage purge failed')
+    await act(async () => {
+      await expect(wallet.resetWallet()).rejects.toThrow('preimage purge failed')
+    })
 
+    expect(session.signal.aborted).toBe(false)
+    expect(wallet.contactSession).toBe(session)
     expect(navigator.serviceWorker.removeEventListener).not.toHaveBeenCalled()
   })
 
   it('invalidates old send subscriptions after purge and before localStorage is cleared', async () => {
     await renderWallet()
+    act(() => wallet.dismissLoadError())
+    const session = wallet.contactSession!
     const order: string[] = []
     mocks.purge.mockImplementationOnce(async () => {
       order.push('purge')
@@ -200,6 +208,7 @@ describe('wallet reset LNURL boundary', () => {
     emit({ status: 'sent', result: { railId: LNURL_LIGHTNING_RAIL, txid: 'old-send' } })
     const clear = localStorage.clear.bind(localStorage)
     vi.spyOn(Storage.prototype, 'clear').mockImplementation(() => {
+      expect(session.signal.aborted).toBe(true)
       order.push('storage clear')
       clear()
       emit({ status: 'settled', result: { railId: LNURL_LIGHTNING_RAIL, txid: 'old-send', preimage: 'ab'.repeat(32) } })

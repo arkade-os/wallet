@@ -416,9 +416,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     return initAbortRef.current.signal
   }
 
-  const abortInitSession = () => {
+  const closeInbox = () => {
     inbox.current?.close()
     inbox.current = undefined
+  }
+
+  const abortInitSession = () => {
     initAbortRef.current?.abort('lock-reset')
     initAbortRef.current = null
     endExecutorSession()
@@ -1377,8 +1380,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       restoring: credentials.restoring,
     })
     if (!didInit) return
-    inbox.current?.close()
-    inbox.current = undefined
+    closeInbox()
     const active = initAbortRef.current
     cashStoreRef.current = undefined
     const secret = credentials.mnemonic
@@ -1524,6 +1526,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   })
 
   const lockWallet = async () => {
+    closeInbox()
     abortInitSession()
     if (!svcWallet) throw new Error('Service worker not initialized')
     if (statusPingInterval.current) clearInterval(statusPingInterval.current)
@@ -1558,6 +1561,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // previous one's payment history. Rejecting here leaves the wallet intact,
     // and still showing balance updates, as the listeners stop only after it.
     await clearLnurlPaymentsForReset()
+    closeInbox()
     if (statusPingInterval.current) clearInterval(statusPingInterval.current)
     statusPingInterval.current = undefined
     clearTimeout(reloadTimerRef.current)

@@ -7,6 +7,7 @@ import {
   navigateToSettings,
   prepareWalletPage,
   test,
+  waitForWalletPage,
 } from './utils'
 import { translations } from '../../lib/i18n'
 
@@ -70,13 +71,25 @@ test('encrypted contact requests can be declined or reviewed and signed individu
     await expect(page.getByRole('article').filter({ hasText: 'Train ticket' })).toContainText(tr.requests.paid)
     await expect(page.getByText('Coffee', { exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: tr.requests.review, exact: true })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Alex', exact: true }).click()
-    await page.getByRole('button', { name: tr.contacts.edit, exact: true }).click()
-    await page.getByText(tr.requests.allow).click()
-    await page.getByRole('button', { name: tr.contacts.save, exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Alex' })).toBeVisible()
-    await expect(page.getByRole('button', { name: tr.requests.ask })).toHaveCount(0)
-    await expect(page.getByText(senderCode.split(':')[3], { exact: true }).first()).toBeVisible()
+    const other = await page.context().newPage()
+    try {
+      await prepareWalletPage(other)
+      await other.goto('/')
+      await waitForWalletPage(other)
+      await openContacts(other)
+      await other.getByRole('button', { name: 'Alex', exact: true }).click()
+      await other.getByRole('button', { name: tr.contacts.edit, exact: true }).click()
+      await other.getByText(tr.requests.allow).click()
+      await other.getByRole('button', { name: tr.contacts.save, exact: true }).click()
+      await expect(other.getByRole('heading', { name: 'Alex' })).toBeVisible()
+      await expect(other.getByRole('button', { name: tr.requests.ask })).toHaveCount(0)
+      await expect(other.getByText(senderCode.split(':')[3], { exact: true }).first()).toBeVisible()
+      await expect(page.getByText(tr.requests.setup)).toBeVisible()
+      await expect(page.getByText('Train ticket', { exact: true })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Alex', exact: true })).toBeVisible()
+    } finally {
+      await other.close()
+    }
   } finally {
     await sender.context().close()
   }

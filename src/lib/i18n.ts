@@ -259,7 +259,8 @@ export const translations = {
       title: 'Payment requests',
       myCode: 'My code',
       paste: 'You can also paste a request code from a trusted contact here.',
-      verify: 'Verify the entire code with your contact. Saving it enables encrypted payment requests between you.',
+      verify:
+        'Verify the entire code with your contact. Saving it enables requests on this device. After restoring, exchange codes again.',
       invalidCode: 'Check the code, network and saved address. A different code needs a new contact.',
       ask: 'Request payment',
       allow: 'Allow payment requests with this contact',
@@ -275,6 +276,7 @@ export const translations = {
       copy: 'Copy code',
       setup: 'Exchange codes and paste theirs in the contact’s address field to receive encrypted requests over Nostr.',
       offline: 'Inbox offline · Retry',
+      partial: 'History incomplete · Retry',
       empty: 'No recent requests',
       unavailable: 'Request unavailable or changed. Check your payment history.',
       paid: 'Paid',
@@ -1361,7 +1363,7 @@ export const translations = {
       myCode: 'Mi código',
       paste: 'También puedes pegar aquí el código de solicitud de un contacto de confianza.',
       verify:
-        'Verifica el código completo con tu contacto. Al guardarlo podrás intercambiar solicitudes de pago cifradas.',
+        'Verifica el código completo con tu contacto. Al guardarlo habilitas las solicitudes en este dispositivo. Tras restaurar la wallet, intercambiad los códigos de nuevo.',
       invalidCode:
         'Comprueba el código, la red y la dirección guardada. Un código diferente requiere un nuevo contacto.',
       ask: 'Solicitar pago',
@@ -1380,6 +1382,7 @@ export const translations = {
       setup:
         'Intercambien códigos y pega el suyo en la dirección del contacto para recibir solicitudes cifradas por Nostr.',
       offline: 'Buzón sin conexión · Reintentar',
+      partial: 'Historial incompleto · Reintentar',
       empty: 'No hay solicitudes recientes',
       unavailable: 'Solicitud no disponible o modificada. Revisa tu historial de pagos.',
       paid: 'Pagado',
@@ -2477,7 +2480,7 @@ export const translations = {
       myCode: 'Meu código',
       paste: 'Também podes colar aqui o código de pedido de um contacto de confiança.',
       verify:
-        'Confirma o código completo com o teu contacto. Ao guardá-lo poderás trocar pedidos de pagamento encriptados.',
+        'Confirma o código completo com o teu contacto. Ao guardá-lo ativas os pedidos neste dispositivo. Após restaurar a carteira, troquem os códigos de novo.',
       invalidCode: 'Verifica o código, a rede e o endereço guardado. Um código diferente requer um novo contacto.',
       ask: 'Pedir pagamento',
       allow: 'Permitir pedidos de pagamento com este contacto',
@@ -2494,6 +2497,7 @@ export const translations = {
       copy: 'Copiar código',
       setup: 'Troquem códigos e cola o do contacto no campo do endereço para receber pedidos encriptados via Nostr.',
       offline: 'Caixa de entrada offline · Tentar de novo',
+      partial: 'Histórico incompleto · Tentar de novo',
       empty: 'Sem pedidos recentes',
       unavailable: 'Pedido indisponível ou alterado. Verifica o teu histórico de pagamentos.',
       paid: 'Pago',

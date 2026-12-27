@@ -185,21 +185,73 @@ export function listenForRequests(
   address: string,
   contacts: Contact[],
   receive: (request: PaymentRequest) => void,
-  unavailable: () => void,
+  unavailable: (reason: 'offline' | 'partial') => void,
 ) {
-  const sub = sharedNostrPool().subscribe(
-    [...nostrRelayUrls],
-    { kinds: [1059], '#p': [session.pubkey], since: now() - lifetime - 2 * day, limit: 200 },
-    {
-      onevent(event) {
-        const request = session.decode(event, address, contacts)
-        if (request) receive(request)
+  const pool = sharedNostrPool()
+  const since = now() - lifetime - 2 * day
+  const limit = 200
+  const maxPages = 5
+  const maxWait = 12_000
+  const seen = new Set<string>()
+  const subscriptions = new Set<() => void>()
+  let liveRelays = nostrRelayUrls.length
+
+  function readPage(url: string, page: number, until?: number) {
+    let oldest = Infinity
+    let count = 0
+    let ended = false
+    const deadline = Date.now() + maxWait
+    const stop = () => {
+      if (subscriptions.delete(stop)) sub.close()
+    }
+    subscriptions.add(stop)
+    const sub = pool.subscribe(
+      [url],
+      { kinds: [1059], '#p': [session.pubkey], since, until, limit },
+      {
+        maxWait,
+        onevent(event) {
+          if (!subscriptions.has(stop) || (ended && page > 0)) return
+          if (!ended) {
+            if (++count > limit) return
+            oldest = Math.min(oldest, event.created_at)
+            if (seen.has(event.id)) return
+            seen.add(event.id)
+          }
+          const request = session.decode(event, address, contacts)
+          if (request) receive(request)
+        },
+        oneose() {
+          ended = true
+          // The pool also emits EOSE immediately before reporting a closed relay.
+          queueMicrotask(() => {
+            if (!subscriptions.has(stop)) return
+            if (page > 0) stop()
+            if (Date.now() >= deadline || count > limit) unavailable('partial')
+            if (!count) return
+            // Nostr timestamps have second precision. Overlap a full page, but don't loop on a saturated second.
+            const saturated = count >= limit && oldest === until
+            if (saturated) unavailable('partial')
+            const next = count >= limit && !saturated ? oldest : oldest - 1
+            if (next < since) return
+            if (page + 1 >= maxPages) return unavailable('partial')
+            readPage(url, page + 1, next)
+          })
+        },
+        onclose() {
+          if (!subscriptions.delete(stop)) return
+          unavailable(page === 0 && --liveRelays === 0 ? 'offline' : 'partial')
+        },
       },
-      onclose: unavailable,
-    },
-  )
-  const close = () => sub.close()
+    )
+  }
+
+  const close = () => {
+    for (const stop of subscriptions) stop()
+  }
+  if (session.signal.aborted) return close
   session.signal.addEventListener('abort', close, { once: true })
+  for (const url of nostrRelayUrls) readPage(url, 0)
   return () => {
     session.signal.removeEventListener('abort', close)
     close()

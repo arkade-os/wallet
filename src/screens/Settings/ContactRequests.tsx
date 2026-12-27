@@ -29,6 +29,7 @@ import { OperatorContext } from '../../providers/operator'
 import { WalletContext } from '../../providers/wallet'
 
 type Identity = { session: ContactSession; own: Peer }
+const inboxLimit = 200
 
 export function useRequestIdentity() {
   const {
@@ -166,29 +167,32 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
   const { navigate } = useContext(NavigationContext)
   const [showCode, setShowCode] = useState(false)
   const [error, setError] = useState(false)
-  const [offline, setOffline] = useState(false)
+  const [issue, setIssue] = useState<'offline' | 'partial'>()
   const [attempt, setAttempt] = useState(0)
   const [requests, setRequests] = useState<PaymentRequest[]>([])
   const code = requestCode(own, session.network)
   const linked = contacts.some((c) => peerFor(c, own, session.network))
 
   useEffect(() => {
-    setOffline(false)
+    setIssue(undefined)
+    setRequests((list) => list.filter((r) => contactForRequest(contacts, r.from) && liveRequest(r)))
     if (!linked) return
     let active = true
-    const refresh = () => setRequests((list) => list.filter(liveRequest))
+    const refresh = () => setRequests((list) => list.filter((r) => liveRequest(r) && decision(r) !== 'declined'))
     const stop = listenForRequests(
       session,
       own.address,
       contacts,
       (r) => {
-        if (active)
-          setRequests((list) =>
-            list.some((it) => it.id === r.id) ? list : [...list, r].sort((a, b) => b.created - a.created).slice(0, 200),
-          )
+        if (!active || decision(r) === 'declined') return
+        setRequests((list) =>
+          list.some((it) => it.id === r.id)
+            ? list
+            : [...list, r].sort((a, b) => b.created - a.created).slice(0, inboxLimit + 1),
+        )
       },
-      () => {
-        if (active) setOffline(true)
+      (reason) => {
+        if (active) setIssue((previous) => (previous === 'offline' ? previous : reason))
       },
     )
     const timer = setInterval(refresh, 30_000)
@@ -247,10 +251,16 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
         <p className='contact-request-help'>{t('requests.setup')}</p>
       ) : (
         <>
-          {offline ? <Button secondary label={t('requests.offline')} onClick={() => setAttempt((n) => n + 1)} /> : null}
-          {visible.length === 0 && !offline && <p className='contact-request-help'>{t('requests.empty')}</p>}
+          {issue || visible.length > inboxLimit ? (
+            <Button
+              secondary
+              label={t(issue === 'offline' ? 'requests.offline' : 'requests.partial')}
+              onClick={() => setAttempt((n) => n + 1)}
+            />
+          ) : null}
+          {visible.length === 0 && !issue && <p className='contact-request-help'>{t('requests.empty')}</p>}
           <ErrorMessage error={error} text={t('requests.unavailable')} />
-          {visible.map((r) => {
+          {visible.slice(0, inboxLimit).map((r) => {
             const state = decision(r)
             const contact = contactForRequest(contacts, r.from)!
             return (

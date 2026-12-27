@@ -46,6 +46,8 @@ describe('contact requests', () => {
   it('retains the request key on rename but drops it on address change', () => {
     const { peer } = person()
     expect(saveContact(peer.address, 'Pat', undefined, peer.key)).toBe(true)
+    expect(saveContact(peer.address, 'Sam')).toBe(true)
+    expect(readContacts()[0]).toMatchObject({ name: 'Sam', requestKey: peer.key })
     expect(saveContact(peer.address, 'Alex', peer.address)).toBe(true)
     expect(readContacts()[0].requestKey).toBe(peer.key)
     expect(saveContact(address(), 'Sam', undefined, peer.key)).toBe(false)

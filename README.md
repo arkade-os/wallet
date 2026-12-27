@@ -203,6 +203,10 @@ To stop exchanging requests, edit the contact, turn off **Allow payment requests
 
 The wallet reads requests while Contacts is open and the wallet is unlocked. It uses its configured Nostr relays and [NIP-59 gift wrapping](https://github.com/nostr-protocol/nips/blob/master/59.md). Relays see a recipient inbox key and connection metadata. Signed requests expire after seven days and delivery depends on relay availability. The wallet verifies the sender against the saved key and address, and checks its own receiving address again when signing.
 
+The inbox reads up to five pages of 200 envelopes per relay and displays up to 200 recent requests. If history is incomplete, the inbox offers a retry. Live delivery continues on connected relays.
+
+Request permissions stay on this device. Backups preserve the address book and omit request keys. After a restore, exchange and verify codes again, even if an old backup included a key. Turning requests off in one tab updates the other tabs.
+
 Declines and submissions are recorded on this device only. Web Locks coordinate payment attempts across tabs. If a submission has an uncertain outcome, check Activity before sending again. Always check payment history after restoring the wallet or switching devices, since the decision history is local.
 
 ## App links

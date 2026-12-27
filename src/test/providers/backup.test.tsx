@@ -137,6 +137,26 @@ describe('BackupProvider restore', () => {
     expect(mocks.save).toHaveBeenNthCalledWith(4, JSON.stringify({ solverCards: [] }))
   })
 
+  it('keeps request permissions on this device when backing up the address book', async () => {
+    const contact = { address: 'alice@pay.example', name: 'Alice', sendCount: 2, lastSentAt: 50 }
+    const linked = { ...contact, requestKey: 'aa'.repeat(32) }
+    saveContacts([linked])
+    renderProvider(() => undefined)
+    initialiseNostrBackup(new Uint8Array(32))
+    await fullBackup({ ...localConfig, nostrBackup: true })
+    expect(JSON.parse(mocks.save.mock.calls[1][0]).contacts).toEqual([contact])
+    expect(readContacts()).toEqual([linked])
+  })
+
+  it('restores a saved address without reinstating a historical request permission', async () => {
+    const contact = { address: 'alice@pay.example', name: 'Alice', sendCount: 2, lastSentAt: 50 }
+    const linked = { ...contact, requestKey: 'aa'.repeat(32) }
+    mocks.events = [makeEvent({ contacts: [linked], contactsSplitVersion: 1 }, 100, 100)]
+    renderProvider(() => undefined)
+    await restore(new Uint8Array(32))
+    expect(readContacts()).toEqual([contact])
+  })
+
   it('keeps the local operator and applies the rest of the restored config', async () => {
     const updateConfig = vi.fn()
     mocks.events = [

@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { BackupContext } from '../../providers/backup'
 import './Contacts.css'
 import ArrowIcon from '../../icons/Arrow'
@@ -14,6 +14,7 @@ import SheetModal from '../../components/SheetModal'
 import TransactionsList from '../../components/TransactionsList'
 import UsersRound from '../../icons/UsersRound'
 import {
+  CONTACTS_KEY,
   contactAddressForActivity,
   contactDisplayName,
   forgetContact,
@@ -60,6 +61,14 @@ export default function Contacts() {
     setContacts(readContacts())
     setRecents(readRecents())
   }
+
+  useEffect(() => {
+    const onStorage = ({ key }: StorageEvent) => {
+      if (key === CONTACTS_KEY || key === null) refresh()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
 
   const closeEditor = () => {
     setEditing(false)
