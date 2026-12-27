@@ -304,7 +304,11 @@ async function publishRequest(event: Event, signal: AbortSignal) {
 
 type Decision = 'declined' | 'submitted' | 'paid'
 type RequestHistory = Record<string, { state: Decision; expires: number }>
-export class RequestUnavailableError extends Error {}
+export class RequestUnavailableError extends Error {
+  constructor(readonly reason = 'requests.unavailable') {
+    super(reason)
+  }
+}
 export class RequestHistoryError extends Error {}
 export class RequestChangeError extends Error {}
 
@@ -369,11 +373,18 @@ function finishSubmission(r: PaymentRequest, paid: boolean) {
   localStorage.setItem(journal(r), JSON.stringify(records))
 }
 
-type ChangeLimits = Pick<OperatorInfo, 'dust' | 'vtxoMinAmount'>
+type RequestLimits = Pick<OperatorInfo, 'dust' | 'vtxoMinAmount' | 'vtxoMaxAmount'>
+
+// Bitcoin-only outputs can be below dust. The operator sets their allowed range separately.
+export function requestAmountError(amount: number, limits: RequestLimits) {
+  if (limits.vtxoMaxAmount === 0n) return 'send.sendingOffchainNotAllowed'
+  if (amount < limits.vtxoMinAmount) return 'send.amountBelowMin'
+  if (limits.vtxoMaxAmount >= 0n && amount > limits.vtxoMaxAmount) return 'send.amountAboveMax'
+}
 
 // The worker reports an impossible change output as a generic send error. Check before reserving,
 // without pinning inputs or bypassing the worker's own selection and spendability checks.
-function checkRequestFunds(coins: ExtendedVirtualCoin[], amount: number, limits: ChangeLimits) {
+function checkRequestFunds(coins: ExtendedVirtualCoin[], amount: number, limits: RequestLimits) {
   const dust = Number(limits.dust)
   const minimum = Number(limits.vtxoMinAmount ?? 0n)
   const plain = (coin: ExtendedVirtualCoin) => !coin.assets?.length
@@ -400,10 +411,12 @@ export async function payRequest(
   r: PaymentRequest,
   session: ContactSession,
   wallet: Pick<IWallet, 'getAddress' | 'getSpendableVtxos' | 'send'>,
-  limits: ChangeLimits,
+  limits: RequestLimits,
 ): Promise<string> {
   return navigator.locks.request(journal(r), async () => {
     if (session.signal.aborted || session.pubkey !== r.to.key || decision(r)) throw new RequestUnavailableError()
+    const amountError = requestAmountError(r.amount, limits)
+    if (amountError) throw new RequestUnavailableError(amountError)
     const coins = await wallet.getSpendableVtxos({
       withRecoverable: false,
       genericallySpendableOnly: true,

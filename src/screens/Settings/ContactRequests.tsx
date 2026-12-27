@@ -15,6 +15,7 @@ import {
   listenForRequests,
   liveRequest,
   peerFor,
+  requestAmountError,
   RequestHistoryError,
   requestCode,
   validRequest,
@@ -22,6 +23,8 @@ import {
   type PaymentRequest,
   type Peer,
 } from '../../lib/contactRequests'
+import { prettyBitcoinAmount } from '../../lib/format'
+import { Unit } from '../../lib/types'
 import { emptySendInfo, FlowContext } from '../../providers/flow'
 import { useTranslation } from '../../providers/language'
 import { NavigationContext, Pages } from '../../providers/navigation'
@@ -74,6 +77,7 @@ export function useRequestIdentity() {
 export function RequestMoney({ identity, contact }: { identity: Identity; contact: Contact }) {
   const { t } = useTranslation()
   const { svcWallet } = useContext(WalletContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
@@ -91,7 +95,8 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
     return () => clearTimeout(timer)
   }, [open, key, session, status])
   if (!to) return null
-  const amount = Number(text)
+  const amount = /^\d+$/.test(text) ? Number(text) : NaN
+  const amountError = Number.isSafeInteger(amount) ? requestAmountError(amount, operatorInfo) : undefined
   const sending = status === 'sending'
   function close() {
     if (!sending) setOpen(false)
@@ -152,12 +157,13 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
                 />
               </InputContainer>
               <p className='contact-request-help'>{t('requests.expires')}</p>
+              {amountError ? <ErrorMessage error text={t(amountError)} /> : null}
               <ErrorMessage error={status === 'failed'} text={t('requests.failed')} />
               {cooldown ? <p role='status'>{t('requests.cooldown')}</p> : null}
               <Button
                 label={t('requests.send')}
                 loading={sending}
-                disabled={sending || cooldown || !/^\d+$/.test(text) || !validRequest(amount, note)}
+                disabled={sending || cooldown || Boolean(amountError) || !validRequest(amount, note)}
                 onClick={() => void send(to)}
               />
               <Button secondary label={t('common.cancel')} disabled={sending} onClick={close} />
@@ -304,7 +310,7 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
               <article className='contact-request-card' key={r.id}>
                 <div className='contact-section-head'>
                   <bdi>{contactDisplayName(contact)}</bdi>
-                  <strong>{r.amount.toLocaleString()} sats</strong>
+                  <strong>{prettyBitcoinAmount(r.amount, Unit.SATS)}</strong>
                 </div>
                 {r.note ? (
                   <p>

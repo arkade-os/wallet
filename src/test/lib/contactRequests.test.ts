@@ -13,11 +13,12 @@ import {
   requestCode,
   RequestChangeError,
   RequestHistoryError,
+  RequestUnavailableError,
   validRequest,
 } from '../../lib/contactRequests'
 
 const operator = hex.decode(getPublicKey(generateSecretKey()))
-const limits = { dust: 333n, vtxoMinAmount: 1n }
+const limits = { dust: 333n, vtxoMinAmount: 1n, vtxoMaxAmount: -1n }
 const address = (signer = operator) =>
   new ArkAddress(signer, hex.decode(getPublicKey(generateSecretKey())), networks.regtest.hrp).encode()
 function person() {
@@ -27,12 +28,12 @@ function person() {
   return { session, peer, contact }
 }
 
-function payment() {
+function payment(amount = 600) {
   vi.stubGlobal('navigator', { locks: { request: async (_: string, fn: () => void) => fn() } })
   const sender = person()
   const { session, peer } = person()
   saveContact(sender.peer.address, 'Alex', undefined, sender.peer.key)
-  const event = sender.session.encode(sender.peer.address, peer, 600, 'Coffee')
+  const event = sender.session.encode(sender.peer.address, peer, amount, 'Coffee')
   const request = session.decode(event, peer.address, readContacts())!
   const wallet = {
     getAddress: vi.fn().mockResolvedValue(peer.address),
@@ -193,6 +194,33 @@ describe('contact requests', () => {
       expect(localStorage.getItem(key)).toBe(invalid)
     }
     expect(wallet.send).not.toHaveBeenCalled()
+  })
+
+  it('uses the operator output limits before reserving and allows a supported sub-dust payment', async () => {
+    const { request, wallet, session } = payment(1)
+    const pay = (min: bigint, max: bigint) =>
+      payRequest(request, session, wallet, { ...limits, vtxoMinAmount: min, vtxoMaxAmount: max })
+    await expect(pay(2n, -1n)).rejects.toBeInstanceOf(RequestUnavailableError)
+    await expect(pay(1n, 0n)).rejects.toBeInstanceOf(RequestUnavailableError)
+    expect(wallet.getSpendableVtxos).not.toHaveBeenCalled()
+    expect(wallet.send).not.toHaveBeenCalled()
+    expect(decision(request)).toBeUndefined()
+    await expect(pay(1n, -1n)).resolves.toBe('txid')
+    expect(wallet.send).toHaveBeenCalledExactlyOnceWith({
+      recipients: [{ address: request.from.address, amount: 1 }],
+      validUntil: request.created + 7 * 86400,
+      maxChangeFee: 0,
+    })
+  })
+
+  it('refuses amounts above the current operator maximum before reserving a request', async () => {
+    const { request, wallet, session } = payment()
+    await expect(payRequest(request, session, wallet, { ...limits, vtxoMaxAmount: 599n })).rejects.toMatchObject({
+      reason: 'send.amountAboveMax',
+    })
+    expect(decision(request)).toBeUndefined()
+    expect(wallet.send).not.toHaveBeenCalled()
+    await expect(payRequest(request, session, wallet, { ...limits, vtxoMaxAmount: 600n })).resolves.toBe('txid')
   })
 
   it('leaves a request reviewable if another tab spent the funds before signing', async () => {

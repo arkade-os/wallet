@@ -207,7 +207,9 @@ The inbox reads up to five pages of 200 envelopes per relay and displays up to 2
 
 Request permissions stay on this device, separate from the address book. Turning requests off in one tab updates the other tabs. Saving an older copy of the contact list cannot turn requests back on. Backups preserve the address book and omit request keys. After a restore, exchange and verify codes again, even if an old backup included a key.
 
-Web Locks coordinate payment attempts across tabs. At signing the wallet checks spendable funds and whether it can return change, including any assets on the inputs. A contact payment cannot spend extra sats as a change fee. If you need more funds to make change, you can top up and reopen the same request.
+Web Locks coordinate payment attempts across tabs. The operator's offchain minimum and maximum apply when requesting and signing. A Bitcoin payment can be below the dust threshold if the operator allows it.
+
+At signing the wallet checks spendable funds and whether it can return change, including any assets on the inputs. A contact payment cannot spend extra sats as a change fee. If you need more funds to make change, you can top up and reopen the same request.
 
 You can reopen a request after a failed check or an explicit refusal before submission. If the wallet cannot read the local request history, it blocks payment and shows a storage warning. If it cannot tell whether a payment went through, the request stays blocked. Check Activity before paying again. A confirmed payment stays paid even if you disable requests during the send.
 

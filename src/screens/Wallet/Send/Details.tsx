@@ -433,7 +433,7 @@ export default function SendDetails() {
         if (state === 'historyUnavailable' || error instanceof RequestHistoryError)
           return handleError(t('requests.historyUnavailable'))
         if (error instanceof RequestChangeError) return handleError(t('requests.change'))
-        if (error instanceof RequestUnavailableError) return handleError(t('requests.unavailable'))
+        if (error instanceof RequestUnavailableError) return handleError(t(error.reason))
         return handleError(state === 'submitted' ? t('requests.submitted') : error)
       }
     }
