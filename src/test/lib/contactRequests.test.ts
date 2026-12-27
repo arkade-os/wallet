@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ArkAddress, networks, SendDeadlineExceededError } from '@arkade-os/sdk'
+import { ArkAddress, networks, SendDeadlineExceededError, ServiceWorkerWallet } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
-import { forgetContact, readContacts, saveContact } from '../../lib/contacts'
+import { CONTACTS_KEY, REQUEST_KEY_PREFIX, forgetContact, readContacts, saveContact } from '../../lib/contacts'
+import * as nostr from '../../lib/nostr'
 import {
   createContactSession,
   declineRequest,
@@ -10,10 +11,13 @@ import {
   payRequest,
   parseContactCode,
   requestCode,
+  RequestChangeError,
+  RequestHistoryError,
   validRequest,
 } from '../../lib/contactRequests'
 
 const operator = hex.decode(getPublicKey(generateSecretKey()))
+const limits = { dust: 333n, vtxoMinAmount: 1n }
 const address = (signer = operator) =>
   new ArkAddress(signer, hex.decode(getPublicKey(generateSecretKey())), networks.regtest.hrp).encode()
 function person() {
@@ -35,11 +39,12 @@ function payment() {
     getSpendableVtxos: vi.fn().mockResolvedValue([{ value: 1000 }]),
     send: vi.fn().mockResolvedValue('txid'),
   }
-  const pay = () => payRequest(request, session, wallet, 333)
+  const pay = () => payRequest(request, session, wallet, limits)
   return { request, wallet, session, pay }
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   localStorage.clear()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -60,6 +65,59 @@ describe('contact requests', () => {
       parse(requestCode({ ...b.peer, address: address(hex.decode(getPublicKey(generateSecretKey()))) }, 'regtest')),
     ).toBeUndefined()
   })
+  it('ignores malformed request keys without losing the saved address or name', () => {
+    const { contact } = person()
+    for (const requestKey of ['no-key', 'zz'.repeat(32), [contact.requestKey], null]) {
+      localStorage.setItem(CONTACTS_KEY, JSON.stringify([{ ...contact, requestKey }]))
+      localStorage.setItem(REQUEST_KEY_PREFIX + contact.address, JSON.stringify(requestKey))
+      const [saved] = readContacts()
+      expect(saved).toMatchObject({ name: contact.name, address: contact.address })
+      expect(saved.requestKey).toBeUndefined()
+    }
+    expect(saveContact(contact.address, 'Pat', undefined, 'no-key')).toBe(false)
+  })
+
+  it('limits publication per recipient in the unlocked session, including concurrent attempts', async () => {
+    vi.useFakeTimers()
+    const { peer, session } = person()
+    const one = person().peer
+    const two = person().peer
+    const publish = vi.fn().mockResolvedValue('ok')
+    vi.spyOn(nostr, 'sharedNostrPool').mockReturnValue({
+      ensureRelay: async () => ({ publish }),
+    } as unknown as ReturnType<typeof nostr.sharedNostrPool>)
+    const ask = () => session.publish(peer.address, one, 600, 'Coffee')
+    const first = ask()
+    await expect(ask()).resolves.toBe(false)
+    await expect(first).resolves.toBe(true)
+    const sent = publish.mock.calls.length
+    expect(sent).toBeGreaterThan(0)
+    await expect(session.publish(peer.address, two, 600, 'Coffee')).resolves.toBe(true)
+    expect(publish).toHaveBeenCalledTimes(sent * 2)
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(ask()).resolves.toBe(true)
+    expect(publish).toHaveBeenCalledTimes(sent * 3)
+    await vi.advanceTimersByTimeAsync(10_000)
+    publish.mockRejectedValue(new Error('No acknowledgement'))
+    await expect(ask()).rejects.toThrow()
+    await expect(ask()).resolves.toBe(false)
+    expect(publish).toHaveBeenCalledTimes(sent * 4)
+    session.close()
+    await expect(ask()).rejects.toThrow()
+  })
+
+  it('never restores consent from an address book snapshot saved by a stale tab', async () => {
+    const { request, wallet, pay } = payment()
+    const stale = readContacts()
+    expect(stale[0].requestKey).toBe(request.from.key)
+    expect(localStorage.getItem(CONTACTS_KEY)).not.toContain(request.from.key)
+    expect(saveContact(request.from.address, 'Alex', request.from.address, null)).toBe(true)
+    localStorage.setItem(CONTACTS_KEY, JSON.stringify([...stale, person().contact]))
+    expect(readContacts().every((c) => c.requestKey === undefined)).toBe(true)
+    await expect(pay()).rejects.toThrow()
+    expect(wallet.send).not.toHaveBeenCalled()
+  })
+
   it('retains the request key on rename but drops it on address change', () => {
     const { peer } = person()
     expect(saveContact(peer.address, 'Pat', undefined, peer.key)).toBe(true)
@@ -74,6 +132,8 @@ describe('contact requests', () => {
     expect(saveContact(peer.address, 'Alex', peer.address, peer.key)).toBe(true)
     expect(saveContact(address(), 'Alex', peer.address)).toBe(true)
     expect(readContacts()[0].requestKey).toBeUndefined()
+    expect(saveContact(peer.address, 'Pat')).toBe(true)
+    expect(readContacts().every((c) => c.requestKey === undefined)).toBe(true)
   })
   it('opens signed encrypted requests only for both pinned addresses and the intended wallet', () => {
     const a = person(),
@@ -106,7 +166,7 @@ describe('contact requests', () => {
   })
   it('persists declines and refuses a different session or removed sender at signing', async () => {
     const { request, session, wallet, pay } = payment()
-    await expect(payRequest(request, person().session, wallet, 333)).rejects.toThrow()
+    await expect(payRequest(request, person().session, wallet, limits)).rejects.toThrow()
     await declineRequest(request, session)
     await expect(pay()).rejects.toThrow()
     expect(decision(request)).toBe('declined')
@@ -115,6 +175,23 @@ describe('contact requests', () => {
     forgetContact(next.request.from.address)
     await expect(next.pay()).rejects.toThrow()
     expect(next.wallet.send).not.toHaveBeenCalled()
+    expect(wallet.send).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes unreadable history from an attempted payment and never overwrites it', async () => {
+    const { request, wallet, pay, session } = payment()
+    const key = 'contacts.requests.v1.' + request.to.key
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+      throw new Error('Storage unavailable')
+    })
+    expect(decision(request)).toBe('historyUnavailable')
+    for (const invalid of ['{', '[]', 'null', JSON.stringify({ [request.id]: { state: 'unknown' } })]) {
+      localStorage.setItem(key, invalid)
+      expect(decision(request)).toBe('historyUnavailable')
+      await expect(pay()).rejects.toThrow()
+      await expect(declineRequest(request, session)).rejects.toThrow()
+      expect(localStorage.getItem(key)).toBe(invalid)
+    }
     expect(wallet.send).not.toHaveBeenCalled()
   })
 
@@ -132,6 +209,40 @@ describe('contact requests', () => {
     await expect(pay()).resolves.toBe('txid')
     expect(decision(request)).toBe('paid')
     expect(wallet.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps an asset-bearing request retryable until there are enough sats to return the assets', async () => {
+    const { request, wallet, pay } = payment()
+    const assetCoin = { value: 700, assets: [{ assetId: 'asset', amount: 1n }] }
+    wallet.getSpendableVtxos.mockResolvedValueOnce([assetCoin])
+    await expect(pay()).rejects.toBeInstanceOf(RequestChangeError)
+    expect(wallet.send).not.toHaveBeenCalled()
+    expect(decision(request)).toBeUndefined()
+    wallet.getSpendableVtxos.mockResolvedValueOnce([assetCoin, { value: 233 }])
+    await expect(pay()).resolves.toBe('txid')
+  })
+
+  it('requires fee-free change and allows the SDK fallback to an exact pair of ordinary inputs', async () => {
+    const { request, wallet, session } = payment()
+    const pay = () => payRequest(request, session, wallet, { ...limits, vtxoMinAmount: 333n })
+    wallet.getSpendableVtxos.mockResolvedValueOnce([{ value: 650 }])
+    await expect(pay()).rejects.toBeInstanceOf(RequestChangeError)
+    expect(wallet.send).not.toHaveBeenCalled()
+    expect(decision(request)).toBeUndefined()
+    wallet.getSpendableVtxos.mockResolvedValueOnce([{ value: 410 }, { value: 210 }, { value: 190 }])
+    await expect(pay()).resolves.toBe('txid')
+    expect(wallet.send).toHaveBeenCalledWith(expect.objectContaining({ maxChangeFee: 0 }))
+  })
+
+  it('does not send if the local reservation cannot be saved', async () => {
+    const { request, wallet, pay } = payment()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('Storage unavailable')
+    })
+    await expect(pay()).rejects.toBeInstanceOf(RequestHistoryError)
+    expect(wallet.send).not.toHaveBeenCalled()
+    expect(decision(request)).toBeUndefined()
+    await expect(pay()).resolves.toBe('txid')
   })
 
   it('rechecks the session and address after asynchronous checks, before reserving', async () => {
@@ -160,6 +271,7 @@ describe('contact requests', () => {
     await expect(pay()).rejects.toThrow()
     expect(wallet.send).toHaveBeenCalledExactlyOnceWith({
       recipients: [{ address: request.from.address, amount: 600 }],
+      maxChangeFee: 0,
       validUntil: request.created + 7 * 86400,
     })
   })
@@ -175,6 +287,37 @@ describe('contact requests', () => {
       expect(decision(request)).toBeUndefined()
     }
     await expect(pay()).resolves.toBe('txid')
+  })
+
+  it('releases the scoped service worker deadline refusal but not the same text in a generic error', async () => {
+    const { request, wallet, session } = payment()
+    const bus = new EventTarget()
+    Object.assign(navigator, { serviceWorker: bus })
+    let refused = true
+    const worker = {
+      postMessage({ id, tag }: { id: string; tag: string }) {
+        const validUntil = request.created + 7 * 86400
+        const error = new Error(new SendDeadlineExceededError(validUntil).toString())
+        const type = refused ? 'SEND_DEADLINE_EXCEEDED' : 'ERROR'
+        const data = { id, tag, type, error, payload: { validUntil } }
+        bus.dispatchEvent(Object.assign(new Event('message'), { source: worker, data }))
+      },
+    }
+    // Keep the installed SDK's send, scoping, retry and response handling intact.
+    const proxy: ServiceWorkerWallet = Object.assign(Object.create(ServiceWorkerWallet.prototype), {
+      messageTag: 'test',
+      messageTimeouts: {},
+      walletRequestBinding: { scope: 'test', network: 'regtest' },
+      serviceWorker: worker,
+      getSpendableVtxos: wallet.getSpendableVtxos,
+      getAddress: wallet.getAddress,
+    })
+    const pay = () => payRequest(request, session, proxy, limits)
+    await expect(pay()).rejects.toBeInstanceOf(SendDeadlineExceededError)
+    expect(decision(request)).toBeUndefined()
+    refused = false
+    await expect(pay()).rejects.toThrow('Send failed')
+    expect(decision(request)).toBe('submitted')
   })
 
   it('does not recreate a cleared journal on a late success after reset', async () => {

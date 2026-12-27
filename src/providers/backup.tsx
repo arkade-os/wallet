@@ -1,5 +1,5 @@
 import { Config } from '@/lib/types'
-import { Contact, contactsForBackup, readContacts, restoreContacts } from '@/lib/contacts'
+import { Contact, readContacts, restoreContacts, withoutRequestKeys } from '@/lib/contacts'
 import { ConfigContext } from './config'
 import { consoleError } from '@/lib/logs'
 import { isExecutorEnabled } from '@/lib/constants'
@@ -80,7 +80,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
   const backupContacts = async (contacts: Contact[], configOverride?: Config) => {
     if (!(configOverride ?? configRef.current).nostrBackup) return
     await storage.current?.save(
-      JSON.stringify({ contacts: contactsForBackup(contacts), contactsSplitVersion: 1 } satisfies NostrStorageData),
+      JSON.stringify({ contacts: withoutRequestKeys(contacts), contactsSplitVersion: 1 } satisfies NostrStorageData),
     )
   }
 

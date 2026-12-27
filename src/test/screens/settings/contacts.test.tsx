@@ -12,7 +12,14 @@ import { NavigationContext, Pages } from '../../../providers/navigation'
 import { OptionsContext } from '../../../providers/options'
 import { WalletContext } from '../../../providers/wallet'
 import { BackupContext } from '../../../providers/backup'
-import { readContacts, recordSentRecent, saveContact, saveRecentAsContact, type Contact } from '../../../lib/contacts'
+import {
+  REQUEST_KEY_PREFIX,
+  readContacts,
+  recordSentRecent,
+  saveContact,
+  saveRecentAsContact,
+  type Contact,
+} from '../../../lib/contacts'
 import type { Tx } from '../../../lib/types'
 import {
   mockConfigContextValue,
@@ -67,7 +74,7 @@ describe('Contacts', () => {
   it('removes requests and stops listening when another tab disables the last linked contact', ({ onTestFinished }) => {
     const session = requests.createContactSession(generateSecretKey(), 'regtest')
     const own = { key: session.pubkey, address: 'mine' }
-    const from = { key: 'sender', address: alice }
+    const from = { key: 'ab'.repeat(32), address: alice }
     const stop = vi.fn()
     onTestFinished(() => {
       vi.restoreAllMocks()
@@ -81,11 +88,53 @@ describe('Contacts', () => {
     saveContact(alice, 'Alice', undefined, from.key)
     renderPage()
     expect(screen.getByText('Coffee')).toBeInTheDocument()
+    const key = 'contacts.requests.v1.' + session.pubkey
+    localStorage.setItem(key, '{')
+    fireEvent(window, new StorageEvent('storage', { key }))
+    expect(screen.getByText(/Request history is unavailable/)).toBeInTheDocument()
+    expect(screen.queryByText(/Payment unconfirmed/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
+    localStorage.removeItem(key)
+    fireEvent(window, new StorageEvent('storage', { key }))
+    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument()
     saveContact(alice, 'Alice', alice, null)
-    fireEvent(window, new StorageEvent('storage', { key: 'contacts' }))
+    fireEvent(window, new StorageEvent('storage', { key: REQUEST_KEY_PREFIX + alice }))
     expect(screen.queryByText('Coffee')).not.toBeInTheDocument()
     expect(stop).toHaveBeenCalledOnce()
     expect(screen.getByRole('button', { name: 'Alice' })).toBeInTheDocument()
+  })
+
+  it('keeps Retry after declines until a reload recovers requests omitted by the cap', async ({ onTestFinished }) => {
+    const session = requests.createContactSession(generateSecretKey(), 'regtest')
+    const own = { key: session.pubkey, address: 'mine' }
+    const from = { key: 'ab'.repeat(32), address: alice }
+    const declined = new Set<string>()
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+    vi.spyOn(inbox, 'useRequestIdentity').mockReturnValue({ session, own })
+    vi.spyOn(requests, 'peerFor').mockReturnValue(from)
+    vi.spyOn(requests, 'decision').mockImplementation((r) => (declined.has(r.id) ? 'declined' : undefined))
+    vi.spyOn(requests, 'declineRequest').mockImplementation(async (r) => {
+      declined.add(r.id)
+    })
+    vi.spyOn(requests, 'listenForRequests').mockImplementation((_, __, ___, receive) => {
+      const start = Math.floor(Date.now() / 1000)
+      for (let i = 0; i < 202; i++) {
+        receive({ id: String(i), from, to: own, amount: 150, note: 'Item ' + i, created: start - i })
+      }
+      return vi.fn()
+    })
+    saveContact(alice, 'Alice', undefined, from.key)
+    renderPage()
+    expect(screen.queryByText('Item 201')).not.toBeInTheDocument()
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(screen.getAllByText('Decline')[0])
+      await waitFor(() => expect(screen.queryByText('Item ' + i)).not.toBeInTheDocument())
+    }
+    fireEvent.click(screen.getByText('History incomplete · Retry'))
+    expect(screen.getByText('Item 201')).toBeInTheDocument()
+    expect(screen.queryByText('History incomplete · Retry')).not.toBeInTheDocument()
   })
 
   it('adds a contact in a modal, opens its details, then sends to it', () => {

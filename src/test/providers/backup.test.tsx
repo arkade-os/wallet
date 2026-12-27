@@ -7,7 +7,7 @@ import { mockConfigContextValue } from '../screens/mocks'
 import { saveSolverCards } from '../../lib/solverCards'
 import type { Config } from '../../lib/types'
 import type { BackupEvent } from '../../lib/nostr'
-import { readContacts, readRecents, saveContacts } from '@/lib/contacts'
+import { readContacts, readRecents, saveContact, saveContacts } from '@/lib/contacts'
 
 const mocks = vi.hoisted(() => ({
   events: [] as BackupEvent[],
@@ -140,7 +140,8 @@ describe('BackupProvider restore', () => {
   it('keeps request permissions on this device when backing up the address book', async () => {
     const contact = { address: 'alice@pay.example', name: 'Alice', sendCount: 2, lastSentAt: 50 }
     const linked = { ...contact, requestKey: 'aa'.repeat(32) }
-    saveContacts([linked])
+    saveContacts([contact])
+    expect(saveContact(contact.address, 'Alice', undefined, linked.requestKey)).toBe(true)
     renderProvider(() => undefined)
     initialiseNostrBackup(new Uint8Array(32))
     await fullBackup({ ...localConfig, nostrBackup: true })
@@ -151,6 +152,7 @@ describe('BackupProvider restore', () => {
   it('restores a saved address without reinstating a historical request permission', async () => {
     const contact = { address: 'alice@pay.example', name: 'Alice', sendCount: 2, lastSentAt: 50 }
     const linked = { ...contact, requestKey: 'aa'.repeat(32) }
+    expect(saveContact(contact.address, 'Alice', undefined, linked.requestKey)).toBe(true)
     mocks.events = [makeEvent({ contacts: [linked], contactsSplitVersion: 1 }, 100, 100)]
     renderProvider(() => undefined)
     await restore(new Uint8Array(32))

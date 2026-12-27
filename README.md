@@ -196,18 +196,22 @@ otherwise it will never run on CI.
 
 1. In **Contacts**, open **My code**. Exchange codes with someone you trust and verify the full codes with each other. Each code includes the network, Arkade receiving address and a dedicated public inbox key.
 2. Both people paste the other's code into the address field in **New contact**, or edit a saved contact with the same Arkade address. Regular addresses and recent payees do not enable requests. If the address or key changes, verify the new code before replacing the contact.
-3. Open the saved contact, choose **Request payment** and enter whole sats and an optional note. A relay acknowledgement confirms publication. It does not confirm delivery or payment.
+3. Open the saved contact, choose **Request payment** and enter whole sats and an optional note. A relay acknowledgement confirms publication. It does not confirm delivery or payment. To prevent accidental repeats, the wallet waits 10 seconds between requests to the same contact in an unlocked session.
 4. Open **Contacts** to check incoming requests. Review the saved contact, address, amount and note. **Decline** hides a request locally. **Review** opens the normal Send flow with a fixed amount and destination. Payment still requires the final signing action.
 
 To stop exchanging requests, edit the contact, turn off **Allow payment requests with this contact** and save. This keeps their address. To reconnect, exchange codes again.
 
 The wallet reads requests while Contacts is open and the wallet is unlocked. It uses its configured Nostr relays and [NIP-59 gift wrapping](https://github.com/nostr-protocol/nips/blob/master/59.md). Relays see a recipient inbox key and connection metadata. Signed requests expire after seven days and delivery depends on relay availability. The wallet verifies the sender against the saved key and address, and checks its own receiving address again when signing.
 
-The inbox reads up to five pages of 200 envelopes per relay and displays up to 200 recent requests. If history is incomplete, the inbox offers a retry. Live delivery continues on connected relays.
+The inbox reads up to five pages of 200 envelopes per relay and displays up to 200 recent requests. If history is incomplete, the inbox offers a retry. When older requests are hidden by the display limit, decline unwanted requests and tap **Retry** to load more. Live delivery continues on connected relays.
 
-Request permissions stay on this device. Backups preserve the address book and omit request keys. After a restore, exchange and verify codes again, even if an old backup included a key. Turning requests off in one tab updates the other tabs.
+Request permissions stay on this device, separate from the address book. Turning requests off in one tab updates the other tabs. Saving an older copy of the contact list cannot turn requests back on. Backups preserve the address book and omit request keys. After a restore, exchange and verify codes again, even if an old backup included a key.
 
-Web Locks coordinate payment attempts across tabs. The wallet checks spendable funds again at signing. You can reopen a request after a failed check or an explicit refusal before submission. If the wallet cannot tell whether the payment went through, the request stays blocked. Check Activity before paying again. A confirmed payment stays paid even if you disable requests during the send.
+Web Locks coordinate payment attempts across tabs. At signing the wallet checks spendable funds and whether it can return change, including any assets on the inputs. A contact payment cannot spend extra sats as a change fee. If you need more funds to make change, you can top up and reopen the same request.
+
+You can reopen a request after a failed check or an explicit refusal before submission. If the wallet cannot read the local request history, it blocks payment and shows a storage warning. If it cannot tell whether a payment went through, the request stays blocked. Check Activity before paying again. A confirmed payment stays paid even if you disable requests during the send.
+
+Reset removes local declines and payment status. After restoring or switching devices and exchanging codes again, unexpired requests can reappear. Check Activity before paying one of them.
 
 Declines and payment status are recorded on this device only. Always check payment history after restoring the wallet or switching devices.
 

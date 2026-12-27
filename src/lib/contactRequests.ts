@@ -3,8 +3,10 @@ import {
   networks,
   selectVirtualCoins,
   SendDeadlineExceededError,
+  type ExtendedVirtualCoin,
   type IWallet,
   type NetworkName,
+  type OperatorInfo,
 } from '@arkade-os/sdk'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { hmac } from '@noble/hashes/hmac.js'
@@ -13,7 +15,7 @@ import { hex } from '@scure/base'
 import { getEventHash, getPublicKey, verifyEvent, type Event, type UnsignedEvent } from 'nostr-tools/pure'
 import { wrapEvent } from 'nostr-tools/nip59'
 import { v2 as nip44 } from 'nostr-tools/nip44'
-import { readContacts, type Contact } from './contacts'
+import { readContacts, validRequestKey, type Contact } from './contacts'
 import { nostrRelayUrls, sharedNostrPool } from './nostr'
 
 const day = 86_400
@@ -53,7 +55,7 @@ export function peerFor(
 ): Peer | undefined {
   try {
     const { address, requestKey: key } = contact
-    if (!key || !/^[a-f0-9]{64}$/.test(key) || key === own.key || address === own.address) return
+    if (!validRequestKey(key) || key === own.key || address === own.address) return
     secp256k1.Point.fromHex('02' + key)
     const mine = ArkAddress.decode(own.address)
     const other = ArkAddress.decode(address)
@@ -99,6 +101,8 @@ export function createContactSession(secret: Uint8Array, network: string) {
   const pubkey = getPublicKey(key)
   const controller = new AbortController()
   const { signal } = controller
+  const nextPublish = new Map<string, number>()
+  const retryAfterMs = (recipient: string) => Math.max(0, (nextPublish.get(recipient) ?? 0) - performance.now())
 
   function encode(own: string, to: Peer, amount: number, note: string) {
     signal.throwIfAborted()
@@ -178,8 +182,19 @@ export function createContactSession(secret: Uint8Array, network: string) {
     signal,
     encode,
     decode,
+    retryAfterMs,
+    async publish(own: string, to: Peer, amount: number, note: string) {
+      signal.throwIfAborted()
+      if (retryAfterMs(to.key)) return false
+      const event = encode(own, to, amount, note)
+      // Start before contacting relays. A missing acknowledgement doesn't rule out delivery.
+      nextPublish.set(to.key, performance.now() + 10_000)
+      await publishRequest(event, signal)
+      return true
+    },
     close() {
       controller.abort()
+      nextPublish.clear()
       key.fill(0)
     },
   }
@@ -265,7 +280,7 @@ export function listenForRequests(
   }
 }
 
-export async function publishRequest(event: Event, signal: AbortSignal) {
+async function publishRequest(event: Event, signal: AbortSignal) {
   const pool = sharedNostrPool()
   let timeout: ReturnType<typeof setTimeout> | undefined
   try {
@@ -288,20 +303,36 @@ export async function publishRequest(event: Event, signal: AbortSignal) {
 }
 
 type Decision = 'declined' | 'submitted' | 'paid'
+type RequestHistory = Record<string, { state: Decision; expires: number }>
+export class RequestUnavailableError extends Error {}
+export class RequestHistoryError extends Error {}
+export class RequestChangeError extends Error {}
+
 const journal = (r: PaymentRequest) => 'contacts.requests.v1.' + r.to.key
-function decisions(r: PaymentRequest): Record<string, { state: Decision; expires: number }> {
-  return JSON.parse(localStorage.getItem(journal(r)) ?? '{}')
+function decisions(r: PaymentRequest): RequestHistory {
+  let records: RequestHistory
+  try {
+    records = JSON.parse(localStorage.getItem(journal(r)) ?? '{}')
+  } catch {
+    throw new RequestHistoryError()
+  }
+  if (!records || typeof records !== 'object' || Array.isArray(records)) throw new RequestHistoryError()
+  const record = records[r.id]
+  if (
+    record !== undefined &&
+    (!Number.isSafeInteger(record?.expires) || !['declined', 'submitted', 'paid'].includes(record.state))
+  )
+    throw new RequestHistoryError()
+  return records
 }
 
-export function decision(r: PaymentRequest): Decision | undefined {
+export function decision(r: PaymentRequest): Decision | 'historyUnavailable' | undefined {
   try {
     return decisions(r)[r.id]?.state
   } catch {
-    return 'submitted'
+    return 'historyUnavailable'
   }
 }
-
-export class RequestUnavailableError extends Error {}
 
 function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', session: ContactSession) {
   const records = decisions(r)
@@ -313,9 +344,16 @@ function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', sess
     records[r.id]
   )
     throw new RequestUnavailableError()
-  for (const id of Object.keys(records)) if (records[id].expires < now()) delete records[id]
+  for (const id of Object.keys(records)) {
+    const expires = records[id]?.expires
+    if (Number.isSafeInteger(expires) && expires < now()) delete records[id]
+  }
   records[r.id] = { state, expires: r.created + lifetime }
-  localStorage.setItem(journal(r), JSON.stringify(records))
+  try {
+    localStorage.setItem(journal(r), JSON.stringify(records))
+  } catch {
+    throw new RequestHistoryError()
+  }
 }
 
 export async function declineRequest(r: PaymentRequest, session: ContactSession) {
@@ -331,27 +369,54 @@ function finishSubmission(r: PaymentRequest, paid: boolean) {
   localStorage.setItem(journal(r), JSON.stringify(records))
 }
 
+type ChangeLimits = Pick<OperatorInfo, 'dust' | 'vtxoMinAmount'>
+
+// The worker reports an impossible change output as a generic send error. Check before reserving,
+// without pinning inputs or bypassing the worker's own selection and spendability checks.
+function checkRequestFunds(coins: ExtendedVirtualCoin[], amount: number, limits: ChangeLimits) {
+  const dust = Number(limits.dust)
+  const minimum = Number(limits.vtxoMinAmount ?? 0n)
+  const plain = (coin: ExtendedVirtualCoin) => !coin.assets?.length
+  const { inputs, changeAmount } = selectVirtualCoins(coins, Math.max(amount, dust))
+  if (amount >= dust && changeAmount === 0n && inputs.every(plain)) return
+
+  const availableChange = coins.reduce((sum, coin) => sum + coin.value, 0) - amount
+  if (availableChange >= Math.max(minimum, dust)) return
+  // Only an asset-free change output can be below dust.
+  if (availableChange >= minimum && selectVirtualCoins(coins, Math.max(dust, amount + minimum)).inputs.every(plain))
+    return
+
+  // SDK 0.5.24 can still choose an exact single input or pair when it cannot make change.
+  const values = new Set<number>([0])
+  for (const coin of coins) {
+    if (!plain(coin)) continue
+    if (values.has(amount - coin.value)) return
+    values.add(coin.value)
+  }
+  throw new RequestChangeError()
+}
+
 export async function payRequest(
   r: PaymentRequest,
   session: ContactSession,
   wallet: Pick<IWallet, 'getAddress' | 'getSpendableVtxos' | 'send'>,
-  dust: number,
+  limits: ChangeLimits,
 ): Promise<string> {
   return navigator.locks.request(journal(r), async () => {
     if (session.signal.aborted || session.pubkey !== r.to.key || decision(r)) throw new RequestUnavailableError()
-    // Run the SDK's selector before reserving. The worker must still apply its own spendability checks.
     const coins = await wallet.getSpendableVtxos({
       withRecoverable: false,
       genericallySpendableOnly: true,
       requireSynced: true,
     })
-    selectVirtualCoins(coins, Math.max(r.amount, dust))
+    checkRequestFunds(coins, r.amount, limits)
     if (r.to.address !== (await wallet.getAddress())) throw new RequestUnavailableError()
     recordDecision(r, 'submitted', session)
     let txid: string
     try {
       txid = await wallet.send({
         recipients: [{ address: r.from.address, amount: r.amount }],
+        maxChangeFee: 0,
         validUntil: r.created + lifetime,
       })
     } catch (error) {

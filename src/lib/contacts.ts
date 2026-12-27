@@ -19,8 +19,38 @@ export interface Contact {
 export type Recent = Omit<Contact, 'name' | 'requestKey'>
 
 export const CONTACTS_KEY = 'contacts'
+export const REQUEST_KEY_PREFIX = 'contacts.requestKey.v1.'
 const RECENTS_KEY = 'recents'
 const SPLIT_KEY = 'contacts.split.v1'
+
+export const validRequestKey = (key: unknown): key is string => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)
+
+// Only an explicit code exchange can grant permission. A stale address book write in another tab cannot.
+function requestKeyFor(address: string) {
+  return getStorageItem(REQUEST_KEY_PREFIX + address, undefined, (value) =>
+    validRequestKey(value) ? value : undefined,
+  )
+}
+
+function setRequestKey(address: string, value: string | null): boolean {
+  const key = REQUEST_KEY_PREFIX + address
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+    return localStorage.getItem(key) === value
+  } catch {
+    return false
+  }
+}
+
+function clearRequestKeys(): boolean {
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(REQUEST_KEY_PREFIX)) localStorage.removeItem(key)
+    return true
+  } catch {
+    return false
+  }
+}
 
 const readList = (key: string): Contact[] => {
   const stored = getStorageItem<unknown>(key, [], JSON.parse)
@@ -34,13 +64,15 @@ const readList = (key: string): Contact[] => {
         Number.isFinite(item.sendCount) &&
         Number.isFinite(item.lastSentAt),
     )
+    .map((item) => ({ ...item, requestKey: key === CONTACTS_KEY ? requestKeyFor(item.address) : undefined }))
     .sort((a, b) => b.lastSentAt - a.lastSentAt || a.address.localeCompare(b.address))
 }
 
 const writeList = (key: string, list: Contact[]): boolean => {
-  setStorageItemSafely(key, JSON.stringify(list), 'Failed to save contact')
+  const data = JSON.stringify(withoutRequestKeys(list))
+  setStorageItemSafely(key, data, 'Failed to save contact')
   try {
-    return localStorage.getItem(key) === JSON.stringify(list)
+    return localStorage.getItem(key) === data
   } catch {
     return false
   }
@@ -95,14 +127,14 @@ export function saveContacts(contacts: Contact[]): boolean {
 }
 
 // Backups can outlive a revocation. Only a locally verified code enables requests.
-export function contactsForBackup(contacts: Contact[]) {
+export function withoutRequestKeys(contacts: Contact[]) {
   return contacts.map((contact) => ({ ...contact, requestKey: undefined }))
 }
 
 export function restoreContacts(contacts: Contact[], split: boolean): boolean {
   // Finish migrating local legacy entries before installing a restored snapshot.
   readContacts()
-  if (!splitMigrated() || !saveContacts(contactsForBackup(contacts))) return false
+  if (!splitMigrated() || !clearRequestKeys() || !saveContacts(contacts)) return false
   const unnamed = split ? [] : contacts.filter((contact) => !contact.name?.trim())
   return !unnamed.length || migrateUnnamed(unnamed)
 }
@@ -156,10 +188,13 @@ export function saveContact(
   requestKey?: string | null,
 ): boolean {
   const target = address.trim()
-  if (!isReusableContact(target)) return false
+  if (!isReusableContact(target) || (requestKey != null && !validRequestKey(requestKey))) return false
   const contacts = readContacts()
   const previous = contacts.find((contact) => contact.address === (previousAddress ?? target))
   if (requestKey && contacts.some((c) => c.requestKey === requestKey && c.address !== target)) return false
+  if (requestKey && previous?.requestKey && previous.requestKey !== requestKey) return false
+  if (previousAddress && previousAddress !== target && !setRequestKey(previousAddress, null)) return false
+  if (requestKey === null && !setRequestKey(target, null)) return false
   const seen = [...readRecents(), ...contacts].find((item) => item.address === target)
   const remaining = contacts.filter((contact) => ![target, previousAddress].includes(contact.address))
   const next = [
@@ -167,20 +202,18 @@ export function saveContact(
     {
       ...previous,
       address: target,
-      requestKey:
-        requestKey === null
-          ? undefined
-          : (requestKey ?? (previous?.address === target ? previous.requestKey : undefined)),
       // An unnamed contact still falls back to its address on screen.
       name: name.trim() || undefined,
       sendCount: previous?.sendCount ?? seen?.sendCount ?? 0,
       lastSentAt: previous?.lastSentAt ?? seen?.lastSentAt ?? 0,
     },
   ]
-  return writeList(CONTACTS_KEY, next)
+  if (!writeList(CONTACTS_KEY, next)) return false
+  return !requestKey || setRequestKey(target, requestKey)
 }
 
 export function forgetContact(address: string): boolean {
+  if (!setRequestKey(address, null)) return false
   return writeList(
     CONTACTS_KEY,
     readContacts().filter((contact) => contact.address !== address),
@@ -234,6 +267,7 @@ export function rememberSentDestination(
 }
 
 export function forgetContacts(): void {
+  clearRequestKeys()
   for (const key of [CONTACTS_KEY, RECENTS_KEY, SPLIT_KEY]) {
     try {
       localStorage.removeItem(key)

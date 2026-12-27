@@ -6,6 +6,7 @@ import {
   fundWallet,
   navigateToSettings,
   prepareWalletPage,
+  receiveOffchain,
   test,
   waitForWalletPage,
 } from './utils'
@@ -33,12 +34,13 @@ async function save(page: Page, name: string, code: string) {
 
 test('encrypted contact requests can be declined or reviewed and signed individually', async ({ page, browser }) => {
   test.setTimeout(180000)
-  const sender = await browser.newPage()
+  const sender = await browser.newPage({ permissions: ['clipboard-read', 'clipboard-write'] })
   try {
     await prepareWalletPage(sender)
     await createWallet(page)
     await fundWallet(page, 5000)
     await createWallet(sender)
+    const senderAddress = await receiveOffchain(sender)
     const payerCode = await myCode(page)
     const senderCode = await myCode(sender)
     await save(page, 'Alex', senderCode)
@@ -48,7 +50,9 @@ test('encrypted contact requests can be declined or reviewed and signed individu
       await sender.getByRole('button', { name: tr.requests.ask }).click()
       await sender.getByLabel(tr.requests.amount).fill('600')
       await sender.getByLabel(tr.requests.note).fill(note)
-      await sender.getByRole('button', { name: tr.requests.send }).click()
+      const send = sender.getByRole('button', { name: tr.requests.send })
+      await expect(send).toBeEnabled({ timeout: 15_000 })
+      await send.click()
       await expect(sender.getByText(tr.requests.sent)).toBeVisible()
       await sender.getByRole('button', { name: tr.requests.done, exact: true }).click()
       await expect(page.getByText(note, { exact: true })).toBeVisible()
@@ -58,7 +62,7 @@ test('encrypted contact requests can be declined or reviewed and signed individu
     await expect(page.getByText('Coffee', { exact: true })).toHaveCount(0)
     await ask('Train ticket')
     await page.getByRole('button', { name: tr.requests.review, exact: true }).click()
-    await expect(page.locator('input[name="send-address"]')).toHaveValue(senderCode.split(':')[3])
+    await expect(page.locator('input[name="send-address"]')).toHaveValue(senderAddress)
     await expect(page.locator('input[name="send-address"]')).not.toBeEditable()
     await expect(page.locator('input[name="send-amount"]')).not.toBeEditable()
     await expect(page.locator('input[name="send-amount"]')).toHaveValue('600')
@@ -83,7 +87,7 @@ test('encrypted contact requests can be declined or reviewed and signed individu
       await other.getByRole('button', { name: tr.contacts.save, exact: true }).click()
       await expect(other.getByRole('heading', { name: 'Alex' })).toBeVisible()
       await expect(other.getByRole('button', { name: tr.requests.ask })).toHaveCount(0)
-      await expect(other.getByText(senderCode.split(':')[3], { exact: true }).first()).toBeVisible()
+      await expect(other.getByText(senderAddress, { exact: true }).first()).toBeVisible()
       await expect(page.getByText(tr.requests.setup)).toBeVisible()
       await expect(page.getByText('Train ticket', { exact: true })).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'Alex', exact: true })).toBeVisible()

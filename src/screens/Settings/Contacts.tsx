@@ -15,6 +15,7 @@ import TransactionsList from '../../components/TransactionsList'
 import UsersRound from '../../icons/UsersRound'
 import {
   CONTACTS_KEY,
+  REQUEST_KEY_PREFIX,
   contactAddressForActivity,
   contactDisplayName,
   forgetContact,
@@ -64,7 +65,7 @@ export default function Contacts() {
 
   useEffect(() => {
     const onStorage = ({ key }: StorageEvent) => {
-      if (key === CONTACTS_KEY || key === null) refresh()
+      if (key === null || key === CONTACTS_KEY || key.startsWith(REQUEST_KEY_PREFIX)) refresh()
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)

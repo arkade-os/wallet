@@ -1,4 +1,10 @@
-import { decision, payRequest, RequestUnavailableError } from '../../../lib/contactRequests'
+import {
+  decision,
+  payRequest,
+  RequestChangeError,
+  RequestHistoryError,
+  RequestUnavailableError,
+} from '../../../lib/contactRequests'
 import { useContext, useEffect, useState } from 'react'
 import Button from '../../../components/Button'
 import { NavigationContext, Pages } from '../../../providers/navigation'
@@ -419,12 +425,16 @@ export default function SendDetails() {
           request.amount !== satoshis
         )
           throw new RequestUnavailableError()
-        const txid = await payRequest(request, contactSession, svcWallet, Number(operatorInfo.dust))
+        const txid = await payRequest(request, contactSession, svcWallet, operatorInfo)
         if (!txid) return handleError(t('requests.submitted'))
         return handleTxid(txid)
       } catch (error) {
+        const state = decision(request)
+        if (state === 'historyUnavailable' || error instanceof RequestHistoryError)
+          return handleError(t('requests.historyUnavailable'))
+        if (error instanceof RequestChangeError) return handleError(t('requests.change'))
         if (error instanceof RequestUnavailableError) return handleError(t('requests.unavailable'))
-        return handleError(decision(request) === 'submitted' ? t('requests.submitted') : error)
+        return handleError(state === 'submitted' ? t('requests.submitted') : error)
       }
     }
 

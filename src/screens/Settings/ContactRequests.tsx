@@ -15,7 +15,7 @@ import {
   listenForRequests,
   liveRequest,
   peerFor,
-  publishRequest,
+  RequestHistoryError,
   requestCode,
   validRequest,
   type ContactSession,
@@ -78,8 +78,18 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
   const [status, setStatus] = useState<'ready' | 'sending' | 'sent' | 'failed'>('ready')
+  const [cooldown, setCooldown] = useState(false)
   const { own, session } = identity
   const to = peerFor(contact, own, session.network)
+  const key = to?.key
+  useEffect(() => {
+    if (!open || !key || status === 'sent' || status === 'sending') return
+    const wait = session.retryAfterMs(key)
+    setCooldown(wait > 0)
+    if (!wait) return
+    const timer = setTimeout(() => setCooldown(false), Math.ceil(wait))
+    return () => clearTimeout(timer)
+  }, [open, key, session, status])
   if (!to) return null
   const amount = Number(text)
   const sending = status === 'sending'
@@ -89,9 +99,8 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
   async function send(peer: Peer) {
     setStatus('sending')
     try {
-      if (!contactForRequest(readContacts(), peer) || (await svcWallet?.getAddress()) !== own.address) throw new Error()
-      const event = session.encode(own.address, peer, amount, note.trim())
-      await publishRequest(event, session.signal)
+      if ((await svcWallet?.getAddress()) !== own.address || !contactForRequest(readContacts(), peer)) throw new Error()
+      if (!(await session.publish(own.address, peer, amount, note.trim()))) return setStatus('ready')
       if (!session.signal.aborted) {
         setStatus('sent')
         setText('')
@@ -144,10 +153,11 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
               </InputContainer>
               <p className='contact-request-help'>{t('requests.expires')}</p>
               <ErrorMessage error={status === 'failed'} text={t('requests.failed')} />
+              {cooldown ? <p role='status'>{t('requests.cooldown')}</p> : null}
               <Button
                 label={t('requests.send')}
                 loading={sending}
-                disabled={sending || !/^\d+$/.test(text) || !validRequest(amount, note)}
+                disabled={sending || cooldown || !/^\d+$/.test(text) || !validRequest(amount, note)}
                 onClick={() => void send(to)}
               />
               <Button secondary label={t('common.cancel')} disabled={sending} onClick={close} />
@@ -166,30 +176,46 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
   const { setAppIntent, setSendInfo } = useContext(FlowContext)
   const { navigate } = useContext(NavigationContext)
   const [showCode, setShowCode] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<'requests.historyUnavailable' | 'requests.unavailable'>()
   const [issue, setIssue] = useState<'offline' | 'partial'>()
   const [attempt, setAttempt] = useState(0)
-  const [requests, setRequests] = useState<PaymentRequest[]>([])
+  const [inbox, setInbox] = useState<{ requests: PaymentRequest[]; overflow: boolean }>({
+    requests: [],
+    overflow: false,
+  })
   const code = requestCode(own, session.network)
   const linked = contacts.some((c) => peerFor(c, own, session.network))
 
   useEffect(() => {
     setIssue(undefined)
-    setRequests((list) => list.filter((r) => contactForRequest(contacts, r.from) && liveRequest(r)))
+    setInbox(({ requests }) => ({
+      requests: requests.filter(
+        (r) => contactForRequest(contacts, r.from) && liveRequest(r) && decision(r) !== 'declined',
+      ),
+      overflow: false,
+    }))
     if (!linked) return
     let active = true
-    const refresh = () => setRequests((list) => list.filter((r) => liveRequest(r) && decision(r) !== 'declined'))
+    const refresh = () =>
+      setInbox((state) => ({
+        ...state,
+        requests: state.requests.filter((r) => liveRequest(r) && decision(r) !== 'declined'),
+      }))
     const stop = listenForRequests(
       session,
       own.address,
       contacts,
       (r) => {
         if (!active || decision(r) === 'declined') return
-        setRequests((list) =>
-          list.some((it) => it.id === r.id)
-            ? list
-            : [...list, r].sort((a, b) => b.created - a.created).slice(0, inboxLimit + 1),
-        )
+        setInbox((state) => {
+          if (state.requests.some((it) => it.id === r.id)) return state
+          const next = [...state.requests, r].sort((a, b) => b.created - a.created)
+          return {
+            requests: next.slice(0, inboxLimit),
+            // Declining a visible request cannot recover an omitted envelope. Keep Retry until the next backfill.
+            overflow: state.overflow || next.length > inboxLimit,
+          }
+        })
       },
       (reason) => {
         if (active) setIssue((previous) => (previous === 'offline' ? previous : reason))
@@ -208,23 +234,31 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
   async function decline(r: PaymentRequest) {
     try {
       await declineRequest(r, session)
-      setRequests((list) => list.filter((it) => it.id !== r.id))
-    } catch {
-      setError(true)
+      setError(undefined)
+      setInbox((state) => ({ ...state, requests: state.requests.filter((it) => it.id !== r.id) }))
+    } catch (error) {
+      setError(error instanceof RequestHistoryError ? 'requests.historyUnavailable' : 'requests.unavailable')
     }
   }
 
   function review(r: PaymentRequest) {
-    if (session.signal.aborted || !liveRequest(r) || decision(r) || !contactForRequest(readContacts(), r.from))
-      return setError(true)
+    const state = decision(r)
+    if (state === 'historyUnavailable') return setError('requests.historyUnavailable')
+    if (session.signal.aborted || !liveRequest(r) || state || !contactForRequest(readContacts(), r.from))
+      return setError('requests.unavailable')
     setAppIntent(undefined)
     setSendInfo({ ...emptySendInfo, recipient: r.from.address, satoshis: r.amount, contactRequest: r })
     navigate(Pages.SendForm)
   }
 
-  const visible = requests.filter(
+  const visible = inbox.requests.filter(
     (r) => contactForRequest(contacts, r.from) && liveRequest(r) && decision(r) !== 'declined',
   )
+  const statusText = {
+    historyUnavailable: t('requests.historyUnavailable'),
+    paid: t('requests.paid'),
+    submitted: t('requests.submitted'),
+  }
   return (
     <section className='settings-section'>
       <div className='contact-section-head'>
@@ -251,17 +285,20 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
         <p className='contact-request-help'>{t('requests.setup')}</p>
       ) : (
         <>
-          {issue || visible.length > inboxLimit ? (
+          {issue || inbox.overflow ? (
             <Button
               secondary
               label={t(issue === 'offline' ? 'requests.offline' : 'requests.partial')}
               onClick={() => setAttempt((n) => n + 1)}
             />
           ) : null}
-          {visible.length === 0 && !issue && <p className='contact-request-help'>{t('requests.empty')}</p>}
-          <ErrorMessage error={error} text={t('requests.unavailable')} />
-          {visible.slice(0, inboxLimit).map((r) => {
+          {visible.length === 0 && !issue && !inbox.overflow && (
+            <p className='contact-request-help'>{t('requests.empty')}</p>
+          )}
+          {error ? <ErrorMessage error text={t(error)} /> : null}
+          {visible.map((r) => {
             const state = decision(r)
+            if (state === 'declined') return null
             const contact = contactForRequest(contacts, r.from)!
             return (
               <article className='contact-request-card' key={r.id}>
@@ -277,7 +314,7 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
                 <small>{new Date(r.created * 1000).toLocaleString()}</small>
                 <code className='contact-request-code'>{r.from.address}</code>
                 {state ? (
-                  <strong>{t(state === 'paid' ? 'requests.paid' : 'requests.submitted')}</strong>
+                  <strong>{statusText[state]}</strong>
                 ) : (
                   <div className='contact-detail-actions'>
                     <Button secondary label={t('requests.decline')} onClick={() => void decline(r)} />
