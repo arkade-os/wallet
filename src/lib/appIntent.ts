@@ -12,6 +12,9 @@
 //     Success sends status=sent and txid when there is one.
 //     Leaving the send screen sends error=denied.
 //
+// Use callback_fragment instead of callback for a form-encoded fragment
+// response. A distinct parameter keeps older wallets from replying in a query.
+//
 // Installed Chromium PWAs also register the web+arkade protocol (see
 // public/manifest.json). The browser opens those in the hash (`/#%s`):
 //
@@ -47,32 +50,40 @@ export type AppIntentErrorCode =
   | 'missing-request'
   | 'bad-request'
 
-export type AppIntent = { action: 'connect'; callback: string } | { action: 'send'; request: string; callback?: string }
+type AppCallback = string | { fragment: string }
+export type AppIntent =
+  | { action: 'connect'; callback: AppCallback }
+  | { action: 'send'; request: string; callback?: AppCallback }
 
 export type AppIntentParse =
   | { ok: true; intent: AppIntent }
-  | { ok: false; error: AppIntentErrorCode; callback?: string }
+  | { ok: false; error: AppIntentErrorCode; callback?: AppCallback }
 
 /** In-memory flow value. `started` is not part of the URL. */
 export type AppIntentState =
-  | { status: 'connect'; callback: string }
+  | { status: 'connect'; callback: AppCallback }
   | {
       status: 'send'
       request: string
-      callback?: string
+      callback?: AppCallback
       started?: boolean
       readonly committedOnchain?: Readonly<{ swapId?: string; fundingTxid?: string }>
     }
-  | { status: 'invalid'; error: AppIntentErrorCode; callback?: string }
+  | { status: 'invalid'; error: AppIntentErrorCode; callback?: AppCallback }
 
 export type AppIntentStep = 'none' | 'connect' | 'send' | 'invalid'
 
-const callbackOf = (params: URLSearchParams): { callback?: string; error?: 'missing-callback' | 'bad-callback' } => {
-  const raw = params.get('callback')
-  if (raw == null || raw.trim() === '') return { error: 'missing-callback' }
-  const callback = validCallback(raw.trim())
-  if (!callback) return { error: 'bad-callback' }
-  return { callback }
+const callbackOf = (
+  params: URLSearchParams,
+): { callback?: AppCallback; error?: 'missing-callback' | 'bad-callback' } => {
+  const fragment = params.has('callback_fragment')
+  if (fragment && (params.has('callback') || params.getAll('callback_fragment').length !== 1))
+    return { error: 'bad-callback' }
+  const raw = params.get(fragment ? 'callback_fragment' : 'callback')?.trim()
+  if (!raw) return { error: fragment ? 'bad-callback' : 'missing-callback' }
+  const url = validCallback(raw)
+  if (!url) return { error: 'bad-callback' }
+  return { callback: fragment ? { fragment: url } : url }
 }
 
 /** Parse `window.location.search`. No `action` param means this is not an app link. */
@@ -99,10 +110,9 @@ export const parseAppIntent = (search: string): AppIntentParse | undefined => {
     const request = validPaymentRequest(requestRaw)
     if (!request) return { ok: false, error: 'bad-request', ...optionalCallback(params) }
 
-    const rawCallback = params.get('callback')
-    if (rawCallback == null || rawCallback.trim() === '') return { ok: true, intent: { action: 'send', request } }
-    const callback = validCallback(rawCallback.trim())
-    if (!callback) return { ok: false, error: 'bad-callback' }
+    const { callback, error } = callbackOf(params)
+    if (error === 'bad-callback') return { ok: false, error }
+    if (!callback) return { ok: true, intent: { action: 'send', request } }
     return { ok: true, intent: { action: 'send', request, callback } }
   }
 
@@ -123,32 +133,39 @@ export const nextAppIntentNavigation = (intent: AppIntentState | undefined, read
   return 'invalid'
 }
 
-export const callbackHost = (callback: string): string => {
+const callbackTarget = (callback: AppCallback) => (typeof callback === 'string' ? callback : callback.fragment)
+
+export const callbackHost = (callback: AppCallback): string => {
   try {
-    return new URL(callback).host
+    return new URL(callbackTarget(callback)).host
   } catch {
     return ''
   }
 }
 
-/** Append the wallet's outcome. A denial drops any address the caller pre-filled. */
-export const callbackUrl = (callback: string, params: Record<string, string | undefined>): string => {
-  const url = new URL(callback)
+/** Discard pre-filled outcomes before adding the fields the wallet approved. */
+export const callbackUrl = (callback: AppCallback, params: Record<string, string | undefined>): string => {
+  const url = new URL(callbackTarget(callback))
+  const fragment = typeof callback !== 'string'
+  const fields = fragment ? new URLSearchParams(url.hash.slice(1)) : url.searchParams
+  if (fragment) {
+    for (const key of ['address', 'pubkey', 'status', 'txid', 'error']) {
+      if (url.searchParams.has(key)) url.searchParams.delete(key)
+      fields.delete(key)
+    }
+  }
   for (const [key, value] of Object.entries(params)) {
-    if (value === undefined) url.searchParams.delete(key)
-    else url.searchParams.set(key, value)
+    if (value === undefined) fields.delete(key)
+    else fields.set(key, value)
   }
   if (params.error) {
-    url.searchParams.delete('address')
-    url.searchParams.delete('pubkey')
-    url.searchParams.delete('status')
-    url.searchParams.delete('txid')
-  }
-  if (params.address || params.status) url.searchParams.delete('error')
+    for (const key of ['address', 'pubkey', 'status', 'txid']) fields.delete(key)
+  } else if (params.address || params.status) fields.delete('error')
+  if (fragment) url.hash = fields.toString()
   return url.toString()
 }
 
-export const redirectToCallback = (callback: string, params: Record<string, string | undefined>): void => {
+export const redirectToCallback = (callback: AppCallback, params: Record<string, string | undefined>): void => {
   window.location.assign(callbackUrl(callback, params))
 }
 
@@ -157,7 +174,7 @@ export const appIntentHandoff = (
   intent: AppIntentState | undefined,
   outcome: 'denied' | 'sent',
   txid?: string,
-): { callback: string; params: Record<string, string | undefined> } | undefined => {
+): { callback: AppCallback; params: Record<string, string | undefined> } | undefined => {
   if (!intent?.callback) return undefined
   if (outcome === 'sent') {
     if (intent.status !== 'send') return undefined
@@ -172,7 +189,7 @@ export const appIntentHandoff = (
 export const stripAppIntentParams = (): void => {
   const url = new URL(window.location.href)
   let changed = false
-  for (const key of ['action', 'callback', 'request']) {
+  for (const key of ['action', 'callback', 'callback_fragment', 'request']) {
     if (!url.searchParams.has(key)) continue
     url.searchParams.delete(key)
     changed = true
@@ -253,11 +270,12 @@ export const browserHandlesAppProtocol = (ua: string = navigator.userAgent): boo
 export const toAppProtocolUrl = (intent: AppIntentState): string | undefined => {
   if (intent.status === 'invalid') return undefined
   const url = new URL(`web+arkade://${intent.status}`)
-  if (intent.status === 'connect') url.searchParams.set('callback', intent.callback)
-  else {
-    url.searchParams.set('request', intent.request)
-    if (intent.callback) url.searchParams.set('callback', intent.callback)
-  }
+  if (intent.status === 'send') url.searchParams.set('request', intent.request)
+  if (intent.callback)
+    url.searchParams.set(
+      typeof intent.callback === 'string' ? 'callback' : 'callback_fragment',
+      callbackTarget(intent.callback),
+    )
   return url.toString()
 }
 
@@ -283,10 +301,8 @@ export const stripProtocolIntentHash = (): void => {
   window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`)
 }
 
-const optionalCallback = (params: URLSearchParams): { callback?: string } => {
-  const raw = params.get('callback')
-  if (raw == null || raw.trim() === '') return {}
-  const callback = validCallback(raw.trim())
+const optionalCallback = (params: URLSearchParams): { callback?: AppCallback } => {
+  const { callback } = callbackOf(params)
   return callback ? { callback } : {}
 }
 

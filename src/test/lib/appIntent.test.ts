@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   APP_INTENT_MAX_SEARCH_LENGTH,
+  callbackHost,
   callbackUrl,
   nextAppIntentNavigation,
   parseAppIntent,
@@ -126,6 +127,62 @@ describe('callbackUrl', () => {
     expect(callbackUrl('https://arkade.trade/vault#paid', { status: 'sent', txid: 'abc' })).toBe(
       'https://arkade.trade/vault?status=sent&txid=abc#paid',
     )
+  })
+
+  it('keeps application state on legacy query callbacks', () => {
+    const url = new URL(callbackUrl(CALLBACK + '&status=pending#route', { address: ARK, pubkey: 'aa' }))
+    expect(url.searchParams.get('status')).toBe('pending')
+    expect(url.searchParams.get('address')).toBe(ARK)
+    expect(url.hash).toBe('#route')
+  })
+})
+
+describe('fragment callbacks', () => {
+  const destination = CALLBACK + '#return=abc%2Bdef'
+  afterEach(() => window.history.replaceState(null, '', '/'))
+
+  it.each(['connect', 'send'])('keeps %s private through the installed wallet handoff', (action) => {
+    const search = link({ action, request: REQUEST, callback_fragment: destination })
+    window.history.replaceState(null, '', '/' + search + '&dev=true')
+    const state = readInitialAppIntent()!
+    expect(window.location.search).toBe('?dev=true')
+    expect(state.status).toBe(action)
+    expect(callbackHost(state.callback!)).toBe('arkade.trade')
+    const protocol = new URL(toAppProtocolUrl(state)!)
+    expect(protocol.searchParams.has('callback')).toBe(false)
+    expect(protocol.searchParams.get('callback_fragment')).toBe(destination)
+    window.history.replaceState(null, '', '/#' + encodeURIComponent(protocol.href))
+    const installed = readInitialAppIntent()!
+    expect(installed).toEqual(state)
+    const outcome = action === 'send' ? { status: 'sent', txid: 'abc' } : { address: ARK, pubkey: '12'.repeat(32) }
+    const result = new URL(callbackUrl(installed.callback!, outcome))
+    expect(result.origin + result.pathname + result.search).toBe(CALLBACK)
+    expect(Object.fromEntries(new URLSearchParams(result.hash.slice(1)))).toEqual({ return: 'abc+def', ...outcome })
+  })
+
+  it('clears pre-filled query and fragment fields even when a transaction ID is unavailable', () => {
+    const callback = {
+      fragment: CALLBACK + '&status=sent&pubkey=bad&txid=old#state=123&address=bad&error=denied&txid=old&txid=other',
+    }
+    const sent = appIntentHandoff({ status: 'send', request: REQUEST, callback }, 'sent')!
+    expect(callbackUrl(sent.callback, sent.params)).toBe(CALLBACK + '#state=123&status=sent')
+    const denied = appIntentHandoff({ status: 'connect', callback }, 'denied')!
+    expect(callbackUrl(denied.callback, denied.params)).toBe(CALLBACK + '#state=123&error=denied')
+    const invalid = parseAppIntent(link({ action: 'send', request: 'bad', callback_fragment: destination }))!
+    expect(invalid).toEqual({ ok: false, error: 'bad-request', callback: { fragment: destination } })
+  })
+
+  it.each(['connect', 'send'])('rejects ambiguous or invalid %s fragment destinations', (action) => {
+    const search = link({ action, request: REQUEST, callback_fragment: destination })
+    for (const bad of [
+      search + '&callback=' + encodeURIComponent(CALLBACK),
+      search + '&callback_fragment=' + encodeURIComponent(CALLBACK),
+      ...['', 'http://external.example/', 'https://user@external.example/', 'javascript:void(0)'].map(
+        (callback_fragment) => link({ action, request: REQUEST, callback_fragment }),
+      ),
+    ]) {
+      expect(parseAppIntent(bad)).toEqual({ ok: false, error: 'bad-callback' })
+    }
   })
 })
 
