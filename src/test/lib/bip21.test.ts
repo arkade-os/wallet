@@ -94,6 +94,8 @@ describe('bip21 utilities', () => {
       'taxi=both',
       'taxi=receiver&taxiurl=file%3A%2F%2F%2Fetc',
       'taxi=receiver&taxiurl=https%3A%2F%2Ftaxi.example%2Fmy%20taxi',
+      'taxi=receiver&taxiurl=https%3A%2F%2Ftaxi.example+tr_01',
+      'taxi=receiver&taxiurl=https%3A%2F%2Ftaxi.example%20tr_01',
     ])('reads no Taxi from %s, and still reads the rest', (taxi) => {
       const out = decodeBip21(`bitcoin:?ark=${ARK}&assetid=${ASSET}&amount=500&${taxi}`)
       expect(out.taxi).toBeUndefined()

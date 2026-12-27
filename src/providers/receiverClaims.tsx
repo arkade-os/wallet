@@ -103,6 +103,8 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
     }
     let next: ReceiveSession
     try {
+      // Share the worker wallet with ordinary sends. Claims reserve inputs there before signing.
+      // The SDK rejects in-flight inputs and rechecks holds after selection (taxiClaimSendExclusion.test.ts).
       next = taxiWallet.receive({
         operatorInfo,
         wallet: svcWallet,
