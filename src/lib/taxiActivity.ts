@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import {
   type HeldEntry,
+  isTaxiActivityOpen,
   type PendingTaxiRecord,
   releaseTxidOf,
   type TaxiActivity,
@@ -27,6 +28,14 @@ export interface TaxiActivityView {
 
 const { activity } = taxiWallet
 export const forgetTaxiActivity = activity.forget
+
+export const hasUnresolvedTaxiActivity = (network: string) =>
+  activity.read(network).some((r) => {
+    if (isTaxiActivityOpen(r)) return true
+    if (releaseTxidOf(r)) return false
+    if (r.role === 'sender' && r.expectedReleaseTxid) return true
+    return (r.state === 'recovered' || r.state === 'refunded') && r.role === (r.returnsTo ?? 'sender')
+  })
 
 export const useTaxiActivity = (network: string): TaxiActivity[] => {
   const version = useSyncExternalStore(activity.subscribe, activity.getVersion, activity.getVersion)

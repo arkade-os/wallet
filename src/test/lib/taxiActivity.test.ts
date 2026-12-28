@@ -2,7 +2,13 @@ import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { translate } from '../../lib/i18n'
 import { taxiWallet } from '../../lib/taxi'
-import { taxiActivityTxids, taxiActivityView, useTaxiActivity, type TaxiActivity } from '../../lib/taxiActivity'
+import {
+  hasUnresolvedTaxiActivity,
+  taxiActivityTxids,
+  taxiActivityView,
+  useTaxiActivity,
+  type TaxiActivity,
+} from '../../lib/taxiActivity'
 import { Language } from '../../lib/types'
 
 const record = (over: Partial<TaxiActivity>): TaxiActivity => ({
@@ -26,6 +32,29 @@ const read = (r: TaxiActivity) => {
     explanation: translate(Language.English, v.explanation),
   }
 }
+
+it.for([
+  [{ state: 'locked' }, true],
+  [{ state: 'locked', role: 'receiver' }, true],
+  [{ state: 'locked', mode: 'sponsored' }, false],
+  [{ state: 'recovering' }, true],
+  [{ state: 'recovered' }, true],
+  [{ state: 'recovered', role: 'receiver' }, false],
+  [{ state: 'recovered', role: 'receiver', returnsTo: 'receiver' }, true],
+  [{ state: 'recovered', role: 'receiver', returnsTo: 'receiver', releaseTxid: 'ab'.repeat(32) }, false],
+  [{ state: 'refunded' }, true],
+  [{ state: 'gone', expectedReleaseTxid: 'ab'.repeat(32) }, true],
+  [{ state: 'recycled' }, false],
+  [{ state: 'purchased' }, false],
+  [{ state: 'expired' }, false],
+] as const)('checks whether %o still needs this wallet', ([fields, pending], { onTestFinished }) => {
+  const { activity } = taxiWallet
+  onTestFinished(activity.forget)
+  activity.record(record(fields))
+  expect(activity.read('regtest')).toHaveLength(1)
+  expect(hasUnresolvedTaxiActivity('regtest')).toBe(pending)
+  expect(hasUnresolvedTaxiActivity('signet')).toBe(false)
+})
 
 describe('taxiActivityView', () => {
   it.each([

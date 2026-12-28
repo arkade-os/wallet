@@ -1,13 +1,27 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import App from '../../../App'
+import { ToastProvider } from '../../../components/Toast'
 import * as operator from '../../../lib/operator'
+import { taxiWallet } from '../../../lib/taxi'
+import { SettingsOptions } from '../../../lib/types'
+import { NavigationContext, Pages } from '../../../providers/navigation'
+import { OptionsContext } from '../../../providers/options'
 import { readConfigFromStorage } from '../../../lib/storage'
 import { BackupContext } from '../../../providers/backup'
 import { ConfigProvider } from '../../../providers/config'
 import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
-import Operator from '../../../screens/Settings/Operator'
-import { mockBackupContextValue, mockOperatorContextValue, mockWalletContextValue } from '../mocks'
+import {
+  mockBackupContextValue,
+  mockNavigationContextValue,
+  mockOperatorContextValue,
+  mockOptionsContextValue,
+  mockWalletContextValue,
+} from '../mocks'
+
+vi.mock('../../../lib/jsCapabilities', () => ({ detectJSCapabilities: async () => ({ isSupported: true }) }))
+vi.mock('../../../hooks/useReducedMotion', () => ({ useReducedMotion: () => true }))
 
 const sender = '11'.repeat(32)
 const direct = 'directTaxiPending:regtest:' + sender
@@ -23,7 +37,7 @@ const payment = JSON.stringify({
 afterEach(() => {
   localStorage.clear()
   vi.restoreAllMocks()
-  vi.unstubAllGlobals()
+  Reflect.deleteProperty(navigator, 'locks')
 })
 
 const setup = async (beforeLock?: () => Promise<void>) => {
@@ -31,28 +45,38 @@ const setup = async (beforeLock?: () => Promise<void>) => {
     await beforeLock?.()
     return run()
   })
-  vi.stubGlobal('navigator', Object.create(navigator, { locks: { value: { request } } }))
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } })
   const svcWallet = { identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(17) } }
   const resetWallet = vi.fn().mockRejectedValue(new Error('stop before reload'))
   const backupConfig = vi.fn().mockRejectedValue(new Error('backup failed'))
   const url = 'https://other.test'
   vi.spyOn(operator, 'getOperatorInfo').mockResolvedValue({ ...operator.emptyOperatorInfo, network: 'signet', url })
-  const { unmount } = render(
-    <OperatorContext.Provider value={mockOperatorContextValue}>
-      <WalletContext.Provider value={{ ...mockWalletContextValue, resetWallet, svcWallet } as any}>
-        <ConfigProvider>
-          <BackupContext.Provider value={{ ...mockBackupContextValue, backupConfig }}>
-            <Operator />
-          </BackupContext.Provider>
-        </ConfigProvider>
-      </WalletContext.Provider>
-    </OperatorContext.Provider>,
+  const wallet = { ...mockWalletContextValue.wallet, pubkey: 'stored-pubkey', network: 'regtest' }
+  const context = { ...mockWalletContextValue, wallet, resetWallet, svcWallet, walletLoaded: true, initialized: true }
+  const app = (dataReady: boolean) => (
+    <NavigationContext.Provider value={{ ...mockNavigationContextValue, screen: Pages.Settings }}>
+      <OptionsContext.Provider value={{ ...mockOptionsContextValue, option: SettingsOptions.Operator }}>
+        <OperatorContext.Provider value={mockOperatorContextValue}>
+          <WalletContext.Provider value={{ ...context, dataReady } as any}>
+            <ConfigProvider>
+              <BackupContext.Provider value={{ ...mockBackupContextValue, backupConfig }}>
+                <ToastProvider>
+                  <App />
+                </ToastProvider>
+              </BackupContext.Provider>
+            </ConfigProvider>
+          </WalletContext.Provider>
+        </OperatorContext.Provider>
+      </OptionsContext.Provider>
+    </NavigationContext.Provider>
   )
-  const input = screen.getByRole('textbox')
+  const { unmount, rerender } = render(app(true))
+  const completeReset = () => resetWallet.mockImplementationOnce(async () => rerender(app(false)))
+  const input = await screen.findByRole('textbox')
   fireEvent.change(input, { target: { value: url } })
   await screen.findByText('Operator found')
   const button = screen.getByRole('button', { name: 'Connect to operator' })
-  return { input, button, resetWallet, backupConfig, request, unmount }
+  return { input, button, resetWallet, completeReset, backupConfig, request, unmount }
 }
 
 it.each([
@@ -79,9 +103,33 @@ it('checks again when the current wallet lock opens, even if the new operator is
   expect(screen.getByTestId('error-message')).toHaveTextContent(/unfinished payment/)
 })
 
+it('protects a signed return recorded under the lock until the wallet sees the payout', async () => {
+  const refund = {
+    role: 'sender',
+    network: 'regtest',
+    taxiUrl: 'https://taxi.test',
+    transferId: 'old-payment',
+    mode: 'recycle',
+    state: 'refunded',
+    lockupTxid: '22'.repeat(32),
+    expectedReleaseTxid: '33'.repeat(32),
+    units: '5000',
+    createdAt: 1_700_000_000,
+    updatedAt: 1_700_000_001,
+  } as const
+  const { button, resetWallet } = await setup(async () => taxiWallet.activity.record(refund))
+  await act(async () => fireEvent.click(button))
+  expect(taxiWallet.activity.read('regtest')).toMatchObject([refund])
+  expect(resetWallet).not.toHaveBeenCalled()
+  expect(screen.getByTestId('error-message')).toHaveTextContent(/Activity/)
+  taxiWallet.activity.confirmSenderReleases('regtest', [{ txid: refund.expectedReleaseTxid, vout: 1 }])
+  await act(async () => fireEvent.click(button))
+  expect(resetWallet).toHaveBeenCalledOnce()
+})
+
 it('still checks stored payments when the browser cannot start new Taxi sends', async () => {
   const { button, resetWallet } = await setup()
-  vi.stubGlobal('navigator', Object.create(navigator, { locks: { value: undefined } }))
+  Reflect.deleteProperty(navigator, 'locks')
   localStorage.setItem(asset, payment)
   await act(async () => fireEvent.click(button))
   expect(resetWallet).not.toHaveBeenCalled()
@@ -111,24 +159,31 @@ it('shows a reset failure even if the user edits the address during reset', asyn
 })
 
 it('reports a local save failure before attempting a backup', async () => {
-  const { button, resetWallet, backupConfig } = await setup()
-  resetWallet.mockResolvedValueOnce(undefined)
+  const { button, completeReset, backupConfig } = await setup()
+  completeReset()
   vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
     throw new Error('storage full')
   })
   await act(async () => fireEvent.click(button))
   expect(backupConfig).not.toHaveBeenCalled()
   expect(readConfigFromStorage()?.operatorUrl).not.toBe('https://other.test')
-  expect(screen.getByTestId('error-message')).toHaveTextContent(/could not save the operator/i)
+  expect(button).not.toBeInTheDocument()
+  expect(await screen.findByText(/could not save the operator/i)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Reload' })).toBeVisible()
 })
 
 it('shows a backup failure after the new operator is saved locally', async () => {
-  const { button, resetWallet, backupConfig } = await setup()
-  resetWallet.mockResolvedValueOnce(undefined)
+  const { button, completeReset, backupConfig } = await setup()
+  const backup = Promise.withResolvers<void>()
+  backupConfig.mockReturnValueOnce(backup.promise)
+  completeReset()
   await act(async () => fireEvent.click(button))
   expect(readConfigFromStorage()?.operatorUrl).toBe('https://other.test')
   expect(backupConfig).toHaveBeenCalledOnce()
-  expect(screen.getByTestId('error-message')).toHaveTextContent(/Backup to Nostr failed/)
+  expect(button).not.toBeInTheDocument()
+  await act(async () => backup.reject(new Error('offline')))
+  expect(await screen.findByText(/Backup to Nostr failed/)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Reload' })).toBeVisible()
 })
 
 it('drops a queued change when the user leaves', async () => {

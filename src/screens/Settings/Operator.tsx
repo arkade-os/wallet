@@ -5,9 +5,11 @@ import ButtonsOnBottom from '../../components/ButtonsOnBottom'
 import Content from '../../components/Content'
 import Padded from '../../components/Padded'
 import ErrorMessage from '../../components/Error'
+import { toast } from '../../components/Toast'
 import { ConfigContext } from '../../providers/config'
 import { getOperatorInfo, operatorErrorText } from '../../lib/operator'
 import { getPendingAssetPayment, getPendingDirectTaxi, withTaxiPaymentLock } from '../../lib/directTaxiSend'
+import { hasUnresolvedTaxiActivity } from '../../lib/taxiActivity'
 import { WalletContext } from '../../providers/wallet'
 import Header from './Header'
 import WarningBox from '../../components/Warning'
@@ -81,6 +83,7 @@ export default function Operator() {
     setLoading(true)
     setSwitchError('')
     let failureMessage = ''
+    let resetComplete = false
     const switchOperator = async () => {
       if (switching.current !== info) return
       const [direct, asset] = await Promise.all([
@@ -89,8 +92,10 @@ export default function Operator() {
       ])
       if (switching.current !== info) return
       if (direct || asset) return setSwitchError(t('settings.operatorPaymentPending'))
+      if (hasUnresolvedTaxiActivity(network)) return setSwitchError(t('settings.operatorActivityPending'))
       failureMessage = t('settings.resetFailed')
       await resetWallet()
+      resetComplete = true
       const next = { ...config, operatorUrl: info.url }
       failureMessage = t('settings.operatorSaveFailed')
       await updateConfig(next)
@@ -106,7 +111,14 @@ export default function Operator() {
     } catch (err) {
       if (failureMessage) consoleError(err)
       else if (switching.current !== info) return
-      setSwitchError(failureMessage || t('settings.operatorPaymentCheckFailed'))
+      if (resetComplete) {
+        toast.error(failureMessage, {
+          id: 'operator-switch',
+          duration: Infinity,
+          dismissible: false,
+          action: { label: t('components.reload'), onClick: () => location.reload() },
+        })
+      } else setSwitchError(failureMessage || t('settings.operatorPaymentCheckFailed'))
     } finally {
       switching.current = undefined
       setLoading(false)

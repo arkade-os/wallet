@@ -770,6 +770,7 @@ export const translations = {
       secureChatText: 'Your conversations are secure and private. Chat history is maintained across sessions.',
       security: 'Security',
       operator: 'Operator',
+      operatorActivityPending: 'Check your pending Taxi payment or return in Activity before switching operators.',
       operatorBackupFailed: 'Backup to Nostr failed. Reload to use the operator saved on this device.',
       operatorFound: 'Operator found',
       operatorPaymentCheckFailed: "Couldn't check your payments. Open Send to review them, then try again.",
@@ -1959,6 +1960,8 @@ export const translations = {
       secureChatText: 'Tus conversaciones son seguras y privadas. El historial se mantiene entre sesiones.',
       security: 'Seguridad',
       operator: 'Operador',
+      operatorActivityPending:
+        'Revisa tu pago o devolución pendiente de Taxi en Actividad antes de cambiar de operador.',
       operatorBackupFailed: 'El respaldo a Nostr falló. Recarga para usar el operador guardado en este dispositivo.',
       operatorFound: 'Operador encontrado',
       operatorPaymentCheckFailed: 'No se pudieron comprobar tus pagos. Revísalos en Enviar e inténtalo de nuevo.',
@@ -3152,6 +3155,8 @@ export const translations = {
       secureChatText: 'Suas conversas são seguras e privadas. O histórico é mantido entre as sessões.',
       security: 'Segurança',
       operator: 'Operador',
+      operatorActivityPending:
+        'Confira o pagamento ou reembolso pendente do Taxi em Atividade antes de trocar de operador.',
       operatorBackupFailed: 'Falha no backup do Nostr. Recarregue para usar o operador salvo neste dispositivo.',
       operatorFound: 'Operador encontrado',
       operatorPaymentCheckFailed: 'Não foi possível verificar seus pagamentos. Confira em Enviar e tente de novo.',
