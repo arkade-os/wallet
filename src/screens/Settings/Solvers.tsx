@@ -91,8 +91,8 @@ const amountRange = (limits: { min: bigint; max: bigint }, asset: Market['base_a
     ? `${prettyNumber(limits.min, 0)} – ${prettyNumber(limits.max, 0)} sats`
     : `${prettyAssetAmount(limits.min, asset.decimals)} – ${prettyAssetAmount(limits.max, asset.decimals)} ${tickerOf(asset)}`
 
-const getCardsForNetwork = (network: Network): LocalCardInput[] => {
-  return readSolverCards().filter((c) => c.network === network)
+const getCardsForNetwork = (network: Network, cards = readSolverCards()): LocalCardInput[] => {
+  return cards.filter((c) => c.network === network)
 }
 
 function Button({
@@ -521,15 +521,13 @@ export default function Solvers() {
   const [view, setView] = useState('priority')
   const addButtonRef = useRef<HTMLButtonElement>(null)
 
-  // The card store notifies discovery on write, so this only owes the backup;
-  // on unmount to keep it at one Nostr write per visit rather than per edit.
-  // `backupSolverCards` is deliberately not a dep: it changes identity with the
-  // backup context, and re-running on that is the per-render churn this avoids.
+  const editedCards = useRef<LocalCardInput[]>()
   useEffect(() => {
     return () => {
-      if (localCards) backupSolverCards(localCards).catch((err) => consoleError(err, 'failed to backup solver cards'))
+      const cards = editedCards.current
+      if (cards) backupSolverCards(cards).catch((err) => consoleError(err, 'failed to backup solver cards'))
     }
-  }, [localCards])
+  }, [])
 
   // fetch local cards whenever the network changes
   useEffect(() => {
@@ -538,7 +536,8 @@ export default function Solvers() {
   }, [operatorInfo.network])
 
   const handleChange = () => {
-    setLocalCards(getCardsForNetwork(operatorInfo.network as Network))
+    editedCards.current = readSolverCards()
+    setLocalCards(getCardsForNetwork(operatorInfo.network as Network, editedCards.current))
   }
 
   const bundledCards = BUNDLED_CARDS.filter((c) => (c.network ?? 'bitcoin') === operatorInfo.network)

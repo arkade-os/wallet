@@ -21,6 +21,7 @@ type NostrStorageData = {
   contacts?: Contact[]
   contactsSplitVersion?: 1
   solverCards?: LocalCardInput[]
+  solverCardsUpdatedAt?: number
   cash?: CashSnapshot
 }
 
@@ -84,7 +85,8 @@ export function BackupProvider({ children }: { children: ReactNode }) {
 
   const backupSolverCards = async (solverCards: LocalCardInput[], configOverride?: Config) => {
     if (!(configOverride ?? configRef.current).nostrBackup) return
-    await storage.current?.save(JSON.stringify({ solverCards } satisfies NostrStorageData))
+    const snapshot = { solverCards, solverCardsUpdatedAt: Date.now() } satisfies NostrStorageData
+    await storage.current?.save(JSON.stringify(snapshot))
   }
 
   const backupCashRecords = async (records: CashRecord[], override?: Config) => {
@@ -103,6 +105,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
 
   const loadData = async (provider: NostrStorage): Promise<NostrStorageData> => {
     const loaded: NostrStorageData = {}
+    let latestCards = -Infinity
     const snapshots: CashSnapshot[] = []
     const events = await provider.load()
     const sortKey = (event: BackupEvent) => Math.min(event.created_at, event.receivedAt)
@@ -125,7 +128,15 @@ export function BackupProvider({ children }: { children: ReactNode }) {
         loaded.contacts = data.contacts
         loaded.contactsSplitVersion = data.contactsSplitVersion
       }
-      if (data.solverCards) loaded.solverCards = data.solverCards
+      if (data.solverCards) {
+        const second = sortKey(event)
+        const ms = data.solverCardsUpdatedAt
+        const time = ms != null && Number.isSafeInteger(ms) && Math.floor(ms / 1000) === second ? ms : second * 1000
+        if (time >= latestCards) {
+          loaded.solverCards = data.solverCards
+          latestCards = time
+        }
+      }
       if (data.cash?.records) {
         snapshots.push({
           records: data.cash.records,
