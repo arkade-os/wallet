@@ -7,7 +7,10 @@ import { browserStorage, readWalletFromStorage } from './storage'
 
 export const taxiWallet = createTaxiWallet({
   storage: browserStorage,
-  getWalletId: () => readWalletFromStorage()?.pubkey,
+  getWalletId: () => {
+    const wallet = readWalletFromStorage()
+    return wallet?.pubkey && `${wallet.pubkey}:${wallet.instanceId ?? ''}`
+  },
   urlForNetwork: (network) => getReceiverTaxiUrlForNetwork(network as NetworkName),
   tipHeight: async (network) => (await electrumProvider(network as NetworkName).getChainTip()).height,
   onError: (error, message) => consoleError(error, message),

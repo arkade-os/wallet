@@ -9,7 +9,7 @@ import {
 import { atomicToUnits } from './assets'
 import { pluralSats } from './carrierActivity'
 import { prettyHide } from './format'
-import { translate } from './i18n'
+import { translate, type TranslationDict } from './i18n'
 import { taxiWallet } from './taxi'
 import type { CarrierReceiptRows } from './swapDisplay'
 import { Language, type Tx } from './types'
@@ -21,7 +21,7 @@ export type TaxiTone = 'pending' | 'failed' | 'done' | 'void'
 export interface TaxiActivityView {
   label: string
   tone: TaxiTone
-  explanation: string
+  explanation: `transaction.${keyof TranslationDict['transaction']}`
   action: 'claim' | 'check' | 'none'
 }
 
@@ -51,7 +51,7 @@ export const heldFareText = (
 const view = (
   label: string,
   tone: TaxiTone,
-  explanation: string,
+  explanation: TaxiActivityView['explanation'],
   action: TaxiActivityView['action'] = 'none',
 ): TaxiActivityView => ({ label, tone, explanation, action })
 
@@ -121,7 +121,7 @@ const stateView = (r: TaxiActivity, { claimable = false, pending = false } = {})
   }
 }
 
-export const taxiReturnNotice = (record: PendingTaxiRecord): string | undefined => {
+export const taxiReturnNotice = (record: PendingTaxiRecord): TaxiActivityView['explanation'] | undefined => {
   const key = taxiActivityKey({ ...record, role: 'sender' })
   const last = activity.read(record.network).find((r) => taxiActivityKey(r) === key)
   return last?.lockupTxid === record.expectedTxid && ['expired', 'recovered', 'refunded'].includes(last.state)

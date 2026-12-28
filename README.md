@@ -122,11 +122,14 @@ pnpm install
 
 ### Taxi packages
 
-[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/f0480be810a9155dee08dcd96a959f54156bed87/packages/client/WALLET.md)
+[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/d8487f53610a42f74743ec8fc89e75e4ac5cc312/packages/client/WALLET.md)
 handles payment planning, reservation recovery, claim streams and returns.
 `src/lib/taxi.ts` binds it to browser storage, the network's configured service
-and chain height. The client checks the stored wallet public key before writing
-payment state, even before a reset notification arrives from another tab.
+and chain height. Before writing payment state, the client checks the stored
+public key and wallet installation ID. Restoring the same key after a reset
+creates a fresh ID, so a delayed update from another tab cannot reuse the old
+session. Editing settings keeps the current ID. Existing wallets without an ID
+keep working and get one when restored.
 The wallet supplies the SDK wallet, Web Locks and swap callbacks.
 
 Payment links use `taxi=receiver` or `taxi=sender` to say who repays the carrier.

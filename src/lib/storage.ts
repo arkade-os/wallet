@@ -2,6 +2,7 @@ import { createRememberedTaxiStore } from '@arkade-taxi/client/wallet'
 import { AssetDetails } from '@arkade-os/sdk'
 import { Config, LnSendActivity, Wallet } from '../lib/types'
 import { consoleError } from './logs'
+import { newRequestId } from './requestId'
 import { isValidUrl } from './validators'
 
 export const browserStorage = {
@@ -59,10 +60,12 @@ export const readConfigFromStorage = (): Config | undefined => {
 }
 
 export const saveWalletToStorage = (wallet: Wallet): void => {
-  setStorageItem('wallet', JSON.stringify(wallet))
+  const previous = readWalletFromStorage()
+  const instanceId = previous?.pubkey === wallet.pubkey ? previous?.instanceId : newRequestId()
+  setStorageItem('wallet', JSON.stringify({ ...wallet, instanceId }))
 }
 
-export const readWalletFromStorage = (): Wallet | undefined => {
+export const readWalletFromStorage = (): (Wallet & { instanceId?: string }) | undefined => {
   return getStorageItem('wallet', undefined, (val) => JSON.parse(val))
 }
 

@@ -16,7 +16,7 @@ import {
 } from '@arkade-os/sdk'
 import type { RecyclePlan, VerifiedClaim } from '@arkade-taxi/client/wallet'
 import { sendOffChain } from '../../lib/operator'
-import { saveWalletToStorage } from '../../lib/storage'
+import { readWalletFromStorage, saveWalletToStorage } from '../../lib/storage'
 import { taxiWallet } from '../../lib/taxi'
 
 const { reconcile: reconcileTaxiInputReservations, reserveClaim: reserveTaxiClaim } = taxiWallet.reservations
@@ -211,13 +211,29 @@ describe.each(['recycle claim', 'direct send'])('a Taxi %s and an ordinary send'
   })
 })
 
-it('drops a pending read if shared wallet storage clears before the event arrives', async () => {
+it.each(['clear', 'restore'])('drops a pending read after a peer %s before the event arrives', async (action) => {
   const { wallet } = await fundedWallet()
   saveWalletToStorage({ pubkey: SERVER_KEY, nextRollover: 1 })
+  const saved = readWalletFromStorage()!
   try {
     const read = taxiWallet.getPendingDirectTaxi(wallet, 'mutinynet', SERVER)
     localStorage.clear()
+    if (action === 'restore') saveWalletToStorage(saved)
     await expect(read).rejects.toThrow('Taxi wallet changed')
+  } finally {
+    await wallet.dispose()
+  }
+})
+
+it.each(['existing', 'new'])('keeps a pending read when an ordinary setting changes (%s wallet)', async (kind) => {
+  const { wallet } = await fundedWallet()
+  const saved = { pubkey: SERVER_KEY, nextRollover: 1 }
+  if (kind === 'existing') localStorage.setItem('wallet', JSON.stringify(saved))
+  else saveWalletToStorage(saved)
+  try {
+    const read = taxiWallet.getPendingDirectTaxi(wallet, 'mutinynet', SERVER)
+    saveWalletToStorage({ ...saved, nextRollover: 2 })
+    await expect(read).resolves.toBeUndefined()
   } finally {
     await wallet.dispose()
   }
