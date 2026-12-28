@@ -137,7 +137,7 @@ export interface WalletContextProps {
     passkeyUnlock?: InitInfo['passkeyUnlock']
   }) => Promise<void>
   lockWallet: () => Promise<void>
-  resetWallet: () => Promise<void>
+  resetWallet: (checkPayments?: () => void) => Promise<void>
   settlePreconfirmed: () => Promise<void>
   unlockWallet: (password: string) => Promise<void>
   unlockWithPasskey: () => Promise<void>
@@ -1598,10 +1598,9 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     assetMetadataPrefetchRunning.current = null
   }
 
-  const resetWallet = async () => {
+  const resetWallet = async (checkPayments?: () => void) => {
     if (!svcWallet) throw new Error('Service worker not initialized')
-    // The repository closes writes during the purge and reopens them on failure.
-    await clearLnurlPaymentsForReset()
+    await clearLnurlPaymentsForReset(undefined, checkPayments)
     abortInitSession()
     lnurlResyncRef.current?.cancel()
     setCashRecords([])

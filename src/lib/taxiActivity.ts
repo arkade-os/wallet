@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 import {
   type HeldEntry,
   isTaxiActivity,
-  isTaxiActivityOpen,
+  isTaxiActivityUnresolved,
   type PendingTaxiRecord,
   releaseTxidOf,
   type TaxiActivity,
@@ -35,13 +35,7 @@ export const hasUnresolvedTaxiActivity = (network: string) => {
   // The display reader silently drops unreadable rows. Switching operators erases them.
   const rows: unknown = JSON.parse(browserStorage.getItem('taxiActivity') ?? '[]')
   if (!Array.isArray(rows) || !rows.every(isTaxiActivity)) throw new Error('Unreadable Taxi activity')
-  return rows.some((r) => {
-    if (r.network !== network) return false
-    if (isTaxiActivityOpen(r)) return true
-    if (r.role === 'sender' && r.expectedReleaseTxid) return r.releaseTxid !== r.expectedReleaseTxid
-    if (r.role === 'receiver' && releaseTxidOf(r)) return false
-    return (r.state === 'recovered' || r.state === 'refunded') && r.role === (r.returnsTo ?? 'sender')
-  })
+  return rows.some((r) => r.network === network && isTaxiActivityUnresolved(r))
 }
 
 export const useTaxiActivity = (network: string): TaxiActivity[] => {

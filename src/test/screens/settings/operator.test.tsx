@@ -127,20 +127,41 @@ it.each(['{', '{}', '[null]', 'unavailable'])(
   },
 )
 
+const refund = {
+  role: 'sender',
+  network: 'regtest',
+  taxiUrl: 'https://taxi.test',
+  transferId: 'old-payment',
+  mode: 'recycle',
+  state: 'refunded',
+  lockupTxid: '22'.repeat(32),
+  expectedReleaseTxid: '33'.repeat(32),
+  units: '5000',
+  createdAt: 1_700_000_000,
+  updatedAt: 1_700_000_001,
+} as const
+
+it('blocks an operator switch after 200 newer payments when a refund is only reported', async () => {
+  const { button, resetWallet } = await setup()
+  const reported = { ...refund, expectedReleaseTxid: undefined, releaseTxid: '44'.repeat(32) }
+  localStorage.setItem('taxiActivity', JSON.stringify([reported]))
+  for (let i = 0; i < 200; i++) {
+    taxiWallet.activity.record({
+      ...refund,
+      expectedReleaseTxid: undefined,
+      transferId: 'done_' + i,
+      state: 'recycled',
+    })
+  }
+  await act(async () => fireEvent.click(button))
+  const retained = taxiWallet.activity.read('regtest').find((row) => row.transferId === refund.transferId)
+  expect(retained?.state).toBe('refunded')
+  expect(retained?.releaseTxid).toBeUndefined()
+  expect(resetWallet).not.toHaveBeenCalled()
+  expect(screen.getByTestId('error-message')).toHaveTextContent(/Activity/)
+})
+
 it('protects a signed return recorded under the lock until the wallet sees the payout', async () => {
-  const refund = {
-    role: 'sender',
-    network: 'regtest',
-    taxiUrl: 'https://taxi.test',
-    transferId: 'old-payment',
-    mode: 'recycle',
-    state: 'refunded',
-    lockupTxid: '22'.repeat(32),
-    expectedReleaseTxid: '33'.repeat(32),
-    units: '5000',
-    createdAt: 1_700_000_000,
-    updatedAt: 1_700_000_001,
-  } as const
   const { button, resetWallet } = await setup(async () => taxiWallet.activity.record(refund))
   await act(async () => fireEvent.click(button))
   expect(taxiWallet.activity.read('regtest')).toMatchObject([refund])
@@ -169,6 +190,23 @@ it('keeps the wallet when lock acquisition fails', async () => {
   await act(async () => fireEvent.click(button))
   expect(resetWallet).not.toHaveBeenCalled()
   expect(screen.getByTestId('error-message')).toHaveTextContent(/Couldn't check/)
+})
+
+it.each([
+  ['taxiActivity', '{', /Activity/],
+  [direct, '{', /Send/],
+  [asset, payment, /unfinished payment/],
+] as const)('checks %s again at the end of reset preparation', async (key, value, warning) => {
+  const { button, resetWallet, backupConfig } = await setup()
+  resetWallet.mockImplementationOnce(async (check) => {
+    localStorage.setItem(key, value)
+    check?.()
+  })
+  await act(async () => fireEvent.click(button))
+  expect(resetWallet).toHaveBeenCalledOnce()
+  expect(backupConfig).not.toHaveBeenCalled()
+  expect(localStorage.getItem(key)).toBe(value)
+  expect(screen.getByTestId('error-message')).toHaveTextContent(warning)
 })
 
 it('shows a reset failure even if the user edits the address during reset', async () => {

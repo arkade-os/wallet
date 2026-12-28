@@ -8,6 +8,10 @@ import { WalletContext, WalletProvider } from '../../providers/wallet'
 import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { forgetLnurlSends, lnurlSends, recordLnurlSend } from '../../lib/lnurlSends'
+import { lnurlPaymentRepository } from '../../lib/lnurlPaymentRepository'
+import { readWalletFromStorage } from '../../lib/storage'
+import { taxiWallet } from '../../lib/taxi'
+import { hasUnresolvedTaxiActivity } from '../../lib/taxiActivity'
 import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
 import { assetSwapRepository } from '../../lib/swapRepository'
 
@@ -41,10 +45,6 @@ vi.mock('@arkade-os/sdk', async (importOriginal) => ({
     }
   },
   IndexedDBContractRepository: class {},
-}))
-vi.mock('../../lib/lnurlPaymentRepository', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../lib/lnurlPaymentRepository')>()),
-  clearLnurlPaymentsForReset: (...args: unknown[]) => mocks.purge(...args),
 }))
 vi.mock('../../lib/swapRepository', async () => {
   const { InMemoryAssetSwapRepository } = await import('@arkade-os/swap')
@@ -98,6 +98,8 @@ const renderWallet = async () => {
 beforeEach(async () => {
   localStorage.clear()
   vi.clearAllMocks()
+  lnurlPaymentRepository.reopenWrites()
+  vi.spyOn(lnurlPaymentRepository, 'clear').mockImplementation(mocks.purge)
   mocks.setup.mockReset().mockResolvedValue(mocks.service)
   mocks.service.dispose.mockReset().mockResolvedValue(undefined)
   await assetSwapRepository.clear()
@@ -239,6 +241,46 @@ describe('wallet LNURL destination refresh', () => {
 })
 
 describe('wallet reset LNURL boundary', () => {
+  it('keeps a late offer with its original wallet until an explicit reset', async () => {
+    await renderWallet()
+    const owner = readWalletFromStorage()
+    const signal = taxiWallet.activity.resetSignal
+    const offer = {
+      role: 'receiver',
+      network: 'regtest',
+      taxiUrl: 'https://taxi.test',
+      transferId: 'late',
+      state: 'locked',
+      units: '100',
+      createdAt: 1700000000,
+      updatedAt: 1700000000,
+    } as const
+    localStorage.setItem(journalKey, journal)
+    vi.spyOn(lnurlPaymentRepository, 'all').mockResolvedValue([])
+    mocks.purge.mockImplementationOnce(async () => taxiWallet.activity.record(offer))
+    await act(async () => {
+      await expect(
+        wallet.resetWallet(() => {
+          if (hasUnresolvedTaxiActivity('regtest')) {
+            expect(readWalletFromStorage()?.instanceId).not.toBe(owner?.instanceId)
+            throw new Error('check Activity')
+          }
+        }),
+      ).rejects.toThrow('check Activity')
+    })
+    expect(taxiWallet.activity.read('regtest')).toEqual([offer])
+    expect(signal.aborted).toBe(false)
+    expect(readWalletFromStorage()).toEqual(owner)
+    expect(localStorage.getItem(journalKey)).toBe(journal)
+    expect(unsubscribeWalletUpdates).not.toHaveBeenCalled()
+    expect(mocks.service.clear).not.toHaveBeenCalled()
+
+    await act(() => wallet.resetWallet())
+    expect(signal.aborted).toBe(true)
+    expect(taxiWallet.activity.read('regtest')).toEqual([])
+    expect(mocks.service.clear).toHaveBeenCalledOnce()
+  })
+
   it('leaves persisted wallet and service repositories intact when the preimage purge fails', async () => {
     await renderWallet()
     localStorage.setItem('reset-marker', 'wallet intact')

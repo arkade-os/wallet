@@ -1,4 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react'
+import { taxiPaymentKey } from '@arkade-taxi/client/wallet'
+import { hex } from '@scure/base'
 import { BackupContext } from '../../providers/backup'
 import Button from '../../components/Button'
 import ButtonsOnBottom from '../../components/ButtonsOnBottom'
@@ -8,7 +10,8 @@ import ErrorMessage from '../../components/Error'
 import { toast } from '../../components/Toast'
 import { ConfigContext } from '../../providers/config'
 import { getOperatorInfo, operatorErrorText } from '../../lib/operator'
-import { getPendingAssetPayment, getPendingDirectTaxi, withTaxiPaymentLock } from '../../lib/directTaxiSend'
+import { withTaxiPaymentLock } from '../../lib/directTaxiSend'
+import { taxiWallet } from '../../lib/taxi'
 import { hasUnresolvedTaxiActivity } from '../../lib/taxiActivity'
 import { WalletContext } from '../../providers/wallet'
 import Header from './Header'
@@ -83,18 +86,23 @@ export default function Operator() {
     setLoading(true)
     setSwitchError('')
     let failureMessage = ''
+    let paymentWarning = ''
     let resetComplete = false
-    const switchOperator = async () => {
+    const switchOperator = async (senderKey: string) => {
       if (switching.current !== info) return
-      const [direct, asset] = await Promise.all([
-        getPendingDirectTaxi(svcWallet, network, operatorInfo.url),
-        getPendingAssetPayment(svcWallet, network),
-      ])
-      if (switching.current !== info) return
-      if (direct || asset) return setSwitchError(t('settings.operatorPaymentPending'))
-      if (hasUnresolvedTaxiActivity(network)) return setSwitchError(t('settings.operatorActivityPending'))
+      const checkPayments = () => {
+        if (switching.current !== info) throw new Error('Operator switch cancelled')
+        paymentWarning = t('settings.operatorPaymentCheckFailed')
+        const direct = localStorage.getItem(taxiPaymentKey(network, senderKey))
+        if (direct !== null || taxiWallet.journal.readAssetPayment(senderKey, network))
+          paymentWarning = t('settings.operatorPaymentPending')
+        else if (hasUnresolvedTaxiActivity(network)) paymentWarning = t('settings.operatorActivityPending')
+        else paymentWarning = ''
+        if (paymentWarning) throw new Error(paymentWarning)
+      }
+      checkPayments()
       failureMessage = t('settings.resetFailed')
-      await resetWallet()
+      await resetWallet(checkPayments)
       resetComplete = true
       const next = { ...config, operatorUrl: info.url }
       failureMessage = t('settings.operatorSaveFailed')
@@ -107,8 +115,9 @@ export default function Operator() {
       if (!network) return setSwitchError(t('settings.operatorPaymentCheckFailed'))
       // Without Web Locks the SDK cannot start a send. Existing records still need checking.
       if (navigator.locks) await withTaxiPaymentLock(svcWallet, network, switchOperator)
-      else await switchOperator()
+      else await switchOperator(hex.encode(await svcWallet.identity.xOnlyPublicKey()))
     } catch (err) {
+      if (paymentWarning) return setSwitchError(paymentWarning)
       if (failureMessage) consoleError(err)
       else if (switching.current !== info) return
       if (resetComplete) {

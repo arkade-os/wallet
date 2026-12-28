@@ -135,6 +135,8 @@ const offer = {
 } as unknown as VerifiedClaim
 const asReservationWallet = (wallet: Wallet) => wallet as unknown as Parameters<typeof reserveTaxiClaim>[0]
 
+beforeEach(() => localStorage.clear())
+
 describe.each(['recycle claim', 'direct send'])('a Taxi %s and an ordinary send', (kind) => {
   const reserve = (wallet: Wallet, coin: ExtendedVirtualCoin) =>
     kind === 'recycle claim'
@@ -149,8 +151,6 @@ describe.each(['recycle claim', 'direct send'])('a Taxi %s and an ordinary send'
           'taxi-send:https://taxi.test:delivery',
           [coin],
         )
-
-  beforeEach(() => localStorage.clear())
 
   it('keeps an ordinary send off the coin Taxi holds', async () => {
     const { wallet, coins, submits, to } = await fundedWallet()
@@ -211,28 +211,31 @@ describe.each(['recycle claim', 'direct send'])('a Taxi %s and an ordinary send'
   })
 })
 
-it.each(['clear', 'restore'])('drops a pending read after a peer %s before the event arrives', async (action) => {
+it.each(['clear', 'restore', 'restore and stale save'])('drops a pending read after a peer %s', async (action) => {
   const { wallet } = await fundedWallet()
   saveWalletToStorage({ pubkey: SERVER_KEY, nextRollover: 1 })
   const saved = readWalletFromStorage()!
   try {
     const read = taxiWallet.getPendingDirectTaxi(wallet, 'mutinynet', SERVER)
     localStorage.clear()
-    if (action === 'restore') saveWalletToStorage(saved)
+    if (action !== 'clear') saveWalletToStorage(saved)
+    if (action === 'restore and stale save') localStorage.setItem('wallet', JSON.stringify(saved))
     await expect(read).rejects.toThrow('Taxi wallet changed')
   } finally {
     await wallet.dispose()
   }
 })
 
-it.each(['existing', 'new'])('keeps a pending read when an ordinary setting changes (%s wallet)', async (kind) => {
+it.each(['existing', 'new', 'old tab'])('keeps a pending read across settings saves (%s)', async (kind) => {
   const { wallet } = await fundedWallet()
   const saved = { pubkey: SERVER_KEY, nextRollover: 1 }
   if (kind === 'existing') localStorage.setItem('wallet', JSON.stringify(saved))
   else saveWalletToStorage(saved)
   try {
+    expect(Boolean(readWalletFromStorage()?.instanceId)).toBe(kind !== 'existing')
     const read = taxiWallet.getPendingDirectTaxi(wallet, 'mutinynet', SERVER)
-    saveWalletToStorage({ ...saved, nextRollover: 2 })
+    if (kind === 'old tab') localStorage.setItem('wallet', JSON.stringify({ ...saved, nextRollover: 2 }))
+    else saveWalletToStorage({ ...saved, nextRollover: 2 })
     await expect(read).resolves.toBeUndefined()
   } finally {
     await wallet.dispose()

@@ -122,14 +122,15 @@ pnpm install
 
 ### Taxi packages
 
-[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/2d30cf1863729d9aabf42ef530f2f053a7e5384b/packages/client/WALLET.md)
+[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/e2822853f3177c71fa2b59b06dd496825e14d67d/packages/client/WALLET.md)
 handles payment planning, reservation recovery, claim streams and returns.
 `src/lib/taxi.ts` binds it to browser storage, the network's configured service
 and chain height. Before writing payment state, the client checks the stored
 public key and wallet installation ID. Restoring the same key after a reset
 creates a fresh ID, so a delayed update from another tab cannot reuse the old
-session. Editing settings keeps the current ID. Existing wallets without an ID
-keep working and get one when restored.
+session. The wallet also stores the ID separately from settings so an older
+tab saving a snapshot cannot replace it. Existing wallets without an ID keep
+working and get one when restored.
 The wallet supplies the SDK wallet, Web Locks and swap callbacks.
 
 Payment links use `taxi=receiver` or `taxi=sender` to say who repays the carrier.
@@ -142,9 +143,15 @@ uses the normal send flow. A charge requires a separate confirmation.
 only after the wallet observes the expected payout in its own outputs.
 
 Before switching operators, finish pending payments in Send and check Activity
-for claims and returns. If the wallet cannot read those records, it keeps the
-current operator. Clearing browser storage can erase the information needed
-to recover a payment.
+for claims and returns. A reported refund stays visible even after 200 newer
+payments. The wallet checks for pending payments again during the switch.
+If a delivery arrives during cleanup or the records are unreadable, it keeps
+the current operator.
+
+Close or reload older tabs before using Taxi after an upgrade. A tab still
+running the old Settings screen can erase shared payment records when it
+switches operators. Resolve pending payments before rolling back or clearing
+browser storage.
 
 To review payment recovery, open `packages/client/src/wallet/paymentJournal.ts`
 at the linked revision. Before discarding an unreadable payment, the client
