@@ -773,7 +773,7 @@ export const translations = {
       operatorActivityPending: 'Check your pending Taxi payment or return in Activity before switching operators.',
       operatorBackupFailed: 'Backup to Nostr failed. Reload to use the operator saved on this device.',
       operatorFound: 'Operator found',
-      operatorPaymentCheckFailed: "Couldn't check your payments. Open Send to review them, then try again.",
+      operatorPaymentCheckFailed: "Couldn't check your payments. Review Send and Activity, then try again.",
       operatorPaymentPending: 'Open Send to check your unfinished payment before switching operators.',
       operatorSaveFailed: 'The wallet was reset but could not save the operator. Reload and try again.',
       operatorPubkey: 'Operator pubkey',
@@ -1964,7 +1964,7 @@ export const translations = {
         'Revisa tu pago o devolución pendiente de Taxi en Actividad antes de cambiar de operador.',
       operatorBackupFailed: 'El respaldo a Nostr falló. Recarga para usar el operador guardado en este dispositivo.',
       operatorFound: 'Operador encontrado',
-      operatorPaymentCheckFailed: 'No se pudieron comprobar tus pagos. Revísalos en Enviar e inténtalo de nuevo.',
+      operatorPaymentCheckFailed: 'No se pudieron comprobar tus pagos. Revisa Enviar y Actividad e inténtalo de nuevo.',
       operatorPaymentPending: 'Abre Enviar para revisar tu pago pendiente antes de cambiar de operador.',
       operatorSaveFailed:
         'La billetera se restableció, pero no se pudo guardar el operador. Recarga e inténtalo de nuevo.',
@@ -3159,7 +3159,8 @@ export const translations = {
         'Confira o pagamento ou reembolso pendente do Taxi em Atividade antes de trocar de operador.',
       operatorBackupFailed: 'Falha no backup do Nostr. Recarregue para usar o operador salvo neste dispositivo.',
       operatorFound: 'Operador encontrado',
-      operatorPaymentCheckFailed: 'Não foi possível verificar seus pagamentos. Confira em Enviar e tente de novo.',
+      operatorPaymentCheckFailed:
+        'Não foi possível verificar seus pagamentos. Confira Enviar e Atividade e tente de novo.',
       operatorPaymentPending: 'Abra Enviar para verificar o pagamento pendente antes de trocar de operador.',
       operatorSaveFailed:
         'A carteira foi redefinida, mas não foi possível salvar o operador. Recarregue e tente de novo.',

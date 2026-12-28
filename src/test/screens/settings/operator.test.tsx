@@ -103,6 +103,30 @@ it('checks again when the current wallet lock opens, even if the new operator is
   expect(screen.getByTestId('error-message')).toHaveTextContent(/unfinished payment/)
 })
 
+it.each(['{', '{}', '[null]', 'unavailable'])(
+  'preserves unreadable Taxi activity (%s) with empty payment journals',
+  async (value) => {
+    const { button, resetWallet, backupConfig } = await setup()
+    const stored = value === 'unavailable' ? '[]' : value
+    localStorage.setItem('taxiActivity', stored)
+    const read = Storage.prototype.getItem
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
+      if (key === 'taxiActivity' && value === 'unavailable') throw new Error('storage unavailable')
+      return read.call(this, key)
+    })
+    await act(async () => fireEvent.click(button))
+    get.mockRestore()
+    expect(resetWallet).not.toHaveBeenCalled()
+    expect(backupConfig).not.toHaveBeenCalled()
+    expect(readConfigFromStorage()?.operatorUrl).not.toBe('https://other.test')
+    expect(localStorage.getItem('taxiActivity')).toBe(stored)
+    expect(screen.getByTestId('error-message')).toHaveTextContent(/Activity/)
+    localStorage.setItem('taxiActivity', '[]')
+    await act(async () => fireEvent.click(button))
+    expect(resetWallet).toHaveBeenCalledOnce()
+  },
+)
+
 it('protects a signed return recorded under the lock until the wallet sees the payout', async () => {
   const refund = {
     role: 'sender',
