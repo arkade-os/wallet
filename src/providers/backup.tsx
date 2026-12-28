@@ -106,6 +106,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
   const loadData = async (provider: NostrStorage): Promise<NostrStorageData> => {
     const loaded: NostrStorageData = {}
     let latestCards = -Infinity
+    let legacySecond: number | undefined
     const snapshots: CashSnapshot[] = []
     const events = await provider.load()
     const sortKey = (event: BackupEvent) => Math.min(event.created_at, event.receivedAt)
@@ -131,10 +132,12 @@ export function BackupProvider({ children }: { children: ReactNode }) {
       if (data.solverCards) {
         const second = sortKey(event)
         const ms = data.solverCardsUpdatedAt
-        const time = ms != null && Number.isSafeInteger(ms) && Math.floor(ms / 1000) === second ? ms : second * 1000
-        if (time >= latestCards) {
+        const time = ms != null && Number.isSafeInteger(ms) && Math.floor(ms / 1000) === second ? ms : undefined
+        // A single imprecise edit makes the event ID the tie-breaker for the whole second.
+        if (time === undefined) legacySecond = second
+        if (second === legacySecond || (time !== undefined && time >= latestCards)) {
           loaded.solverCards = data.solverCards
-          latestCards = time
+          latestCards = time ?? -Infinity
         }
       }
       if (data.cash?.records) {

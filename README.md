@@ -143,8 +143,10 @@ uses the normal send flow. A charge requires a separate confirmation.
 only after the wallet observes the expected payout in its own outputs.
 
 Before switching operators, finish pending payments in Send and check Activity
-for claims and returns. A reported refund stays visible even after 200 newer
-payments. The wallet checks for pending payments again during the switch.
+for claims and returns. If the refund is owed to you, the wallet keeps it
+visible until confirmed, even after 200 newer payments. A report about
+someone else's refund can age out of your history. The wallet checks for
+pending payments again during the switch.
 If a delivery arrives during cleanup or the records are unreadable, it keeps
 the current operator.
 

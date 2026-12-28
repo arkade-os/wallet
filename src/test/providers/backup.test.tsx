@@ -112,6 +112,17 @@ describe('BackupProvider restore', () => {
     expect(readSolverCards()).toEqual(after)
   })
 
+  it.each(['a', 'z'])('keeps event order for the whole second containing legacy edit %s', async (id) => {
+    mocks.events = [
+      makeEvent({ solverCards: solverCards(), solverCardsUpdatedAt: 100900 }, 100, 101, 'b'),
+      makeEvent({ solverCards: [] }, 100, 101, id),
+      makeEvent({ solverCards: [], solverCardsUpdatedAt: 100100 }, 100, 101, 'c'),
+    ]
+    renderProvider(() => undefined)
+    await restore(new Uint8Array(32))
+    expect(readSolverCards()).toEqual([])
+  })
+
   it('keeps event order for legacy cards and ignores precision outside the event second', async () => {
     mocks.events = [
       makeEvent({ solverCards: solverCards() }, 100, 101, 'b'),
