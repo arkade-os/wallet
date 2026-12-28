@@ -7,7 +7,7 @@ import { hex } from '@scure/base'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { nativeRegistry, writeNativeRegistry } from './taxi-native-registry.mjs'
+import { nativeRegistry, prepareNativeRegistry } from './taxi-native-registry.mjs'
 import { endpoint, sanitizedError } from './taxi-native-env.mjs'
 
 const key = new Uint8Array(32).fill(3)
@@ -118,37 +118,39 @@ test('requires credential-free advertised wss endpoints and redacts private fail
   )
 })
 
-test('restores existing registries and removes temporary ones even after partial setup', async () => {
-  for (const fail of [false, true]) {
-    const root = await mkdtemp(join(tmpdir(), 'wallet-registry-'))
-    const hooks = []
-    const dir = join(root, 'public/solver-registry')
-    const card = join(dir, 'wallet-native.card.json')
-    const index = join(dir, 'regtest.json')
-    try {
-      await mkdir(dir, { recursive: true })
-      await writeFile(index, 'original')
-      if (fail) await writeFile(join(root, 'public/asset-registry'), 'block writes')
-      const setup = writeNativeRegistry({
-        root,
-        rawCard: signedCard(),
-        discoveryPubkey: options.discoveryPubkey,
-        commit: options.commit,
-        env: {
-          TAXI_NATIVE_RFQ_ASSET_ID: assetId,
-          TAXI_NATIVE_PRICE_FEED_URL: options.feedUrl,
-          TAXI_NATIVE_ADVERTISED_RELAY_URL: options.relayUrl,
-        },
-        onCleanup: (hook) => hooks.push(hook),
-      })
-      if (fail) await assert.rejects(setup)
-      else await setup
-      assert.equal(JSON.parse(await readFile(index, 'utf8')).commit, options.commit)
-      for (const hook of hooks.reverse()) await hook()
-      assert.equal(await readFile(index, 'utf8'), 'original')
-      await assert.rejects(readFile(card), { code: 'ENOENT' })
-    } finally {
-      await rm(root, { recursive: true, force: true })
+test('keeps the previous registry intact when validation fails', () => {
+  const env = {
+    TAXI_NATIVE_REGISTRY: 'previous',
+    TAXI_NATIVE_RFQ_ASSET_ID: assetId,
+    TAXI_NATIVE_PRICE_FEED_URL: options.feedUrl,
+    TAXI_NATIVE_ADVERTISED_RELAY_URL: options.relayUrl,
+  }
+  assert.throws(() => prepareNativeRegistry({ env, ...options, rawCard: signedCard({ name: 'other' }) }), /identity/)
+  assert.equal(env.TAXI_NATIVE_REGISTRY, 'previous')
+})
+
+test('leaves the checkout alone even if the native session never reaches cleanup', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wallet-registry-'))
+  const dir = join(root, 'public/solver-registry')
+  const index = join(dir, 'regtest.json')
+  try {
+    await mkdir(dir, { recursive: true })
+    await writeFile(index, 'original')
+    const rawCard = signedCard()
+    const env = {
+      TAXI_NATIVE_RFQ_ASSET_ID: assetId,
+      TAXI_NATIVE_PRICE_FEED_URL: options.feedUrl,
+      TAXI_NATIVE_ADVERTISED_RELAY_URL: options.relayUrl,
     }
+    prepareNativeRegistry({ root, env, rawCard, ...options })
+    const registry = new Map(JSON.parse(env.TAXI_NATIVE_REGISTRY))
+    assert.equal(registry.get('/solver-registry/wallet-native.card.json'), rawCard)
+    assert.equal(JSON.parse(registry.get('/solver-registry/regtest.json')).commit, options.commit)
+    assert.deepEqual(JSON.parse(registry.get('/asset-registry/regtest.json')), [assetId])
+    assert.equal(await readFile(index, 'utf8'), 'original')
+    await assert.rejects(readFile(join(dir, 'wallet-native.card.json')), { code: 'ENOENT' })
+    await assert.rejects(readFile(join(root, 'public/asset-registry/regtest.json')), { code: 'ENOENT' })
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

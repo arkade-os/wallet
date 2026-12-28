@@ -14,6 +14,7 @@ export function startNativeWebServer(env, options = {}) {
     process.execPath,
     [
       resolve('node_modules/vite/bin/vite.js'),
+      ...(env.TAXI_NATIVE_REGISTRY ? ['--config', 'scripts/taxi-native-vite.config.ts'] : []),
       '--host',
       url.hostname.replace(/^\[|\]$/g, ''),
       '--port',

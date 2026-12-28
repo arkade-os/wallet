@@ -5,10 +5,10 @@ import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { writeNativeRegistry } from './taxi-native-registry.mjs'
+import { prepareNativeRegistry } from './taxi-native-registry.mjs'
 
 export const refs = Object.freeze({
-  solver: 'e2cbfcdb991e3e09d4f214f54f19b8407413c181',
+  solver: '5badfcf8927e7f10b67e5541ad2993d2c11ae951',
   taxi: '9375c40b5cf5cdeab015fb6ecc3c40a1c8fa08e5',
 })
 const projects = ['Mobile Chrome', 'Google Chrome']
@@ -50,7 +50,7 @@ export async function runNativeProject({
     gitlink,
     'Wrong regtest source checkpoint',
   )
-  const prepare = (context) => writeNativeRegistry({ ...context, root, commit: refs.solver })
+  const prepare = (context) => prepareNativeRegistry({ ...context, commit: refs.solver })
 
   async function manualSession({ env, namespace, onCleanup, redact }) {
     let webOutput = ''

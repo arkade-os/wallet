@@ -233,11 +233,13 @@ node --experimental-eventsource scripts/taxi-native-ci.mjs "Mobile Chrome"
 ```
 
 The [regtest fixture](regtest/README.md) starts an isolated Taxi, funded solver,
-price feed and relay. Wallet verifies the signed market card, temporarily installs
-the local registries and runs eight browser cases. Regtest simulates a lost
-funding response and reopens the swap database using the wallet’s installed SDK.
+price feed and relay. Wallet verifies the signed market card and serves the three
+registry responses from memory in the test server. An interrupted run leaves the
+checkout's registries untouched. The suite runs eight browser cases. Regtest
+simulates a lost funding response and reopens the swap database using the
+wallet’s installed SDK.
 The final browser case asks regtest to advance the isolated clock for reclaim.
-Each browser job rejects skipped, failed or flaky cases and restores the registries.
+Each browser job rejects skipped, failed or flaky cases.
 
 Append `--manual` locally to keep the app, solver and isolated stack running after
 the primary tests. The harness prints the wallet URL and a loopback stop URL.

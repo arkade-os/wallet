@@ -1,5 +1,3 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
 import { endpoint, requiredValue } from './taxi-native-env.mjs'
 import { stableStringify, validateCard, validateIndex, marketNetworkErrors } from '@arkade-os/solver-discovery'
 import { schnorr } from '@noble/curves/secp256k1.js'
@@ -52,7 +50,7 @@ export function nativeRegistry(rawCard, { assetId, discoveryPubkey, feedUrl, rel
   return index
 }
 
-export async function writeNativeRegistry({ env, rawCard, discoveryPubkey, root, commit, onCleanup }) {
+export function prepareNativeRegistry({ env, rawCard, discoveryPubkey, commit }) {
   const assetId = requiredValue(env, 'TAXI_NATIVE_RFQ_ASSET_ID')
   const index = nativeRegistry(rawCard, {
     assetId,
@@ -61,15 +59,9 @@ export async function writeNativeRegistry({ env, rawCard, discoveryPubkey, root,
     feedUrl: endpoint(env, 'TAXI_NATIVE_PRICE_FEED_URL'),
     relayUrl: endpoint(env, 'TAXI_NATIVE_ADVERTISED_RELAY_URL', ['wss:']),
   })
-  for (const [path, contents] of [
-    ['public/solver-registry/wallet-native.card.json', rawCard],
-    ['public/solver-registry/regtest.json', JSON.stringify(index)],
-    ['public/asset-registry/regtest.json', JSON.stringify([assetId])],
-  ]) {
-    const file = resolve(root, path)
-    const original = await readFile(file).catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)))
-    onCleanup(() => (original === null ? rm(file, { force: true }) : writeFile(file, original)))
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, contents)
-  }
+  env.TAXI_NATIVE_REGISTRY = JSON.stringify([
+    ['/solver-registry/wallet-native.card.json', rawCard],
+    ['/solver-registry/regtest.json', JSON.stringify(index)],
+    ['/asset-registry/regtest.json', JSON.stringify([assetId])],
+  ])
 }
