@@ -49,6 +49,12 @@ export function contactForRequest(contacts: Contact[], peer: Peer) {
   return contacts.find((c) => c.address === peer.address && c.requestKey === peer.key)
 }
 
+function grantFor(peer: Peer) {
+  const grant = contactForRequest(readContacts(), peer)?.requestGrant
+  if (!grant) throw new RequestUnavailableError()
+  return grant
+}
+
 export function peerFor(
   contact: Pick<Contact, 'address' | 'requestKey'>,
   own: Peer,
@@ -184,13 +190,14 @@ export function createContactSession(secret: Uint8Array, network: string) {
     encode,
     decode,
     retryAfterMs,
-    async publish(own: string, to: Peer, amount: number, note: string) {
+    async publish(own: string, to: Peer, amount: number, note: string, grant: string) {
       signal.throwIfAborted()
+      if (grantFor(to) !== grant) throw new RequestUnavailableError()
       if (retryAfterMs(to.key)) return false
       const event = encode(own, to, amount, note)
       // Start before contacting relays. A missing acknowledgement doesn't rule out delivery.
       nextPublish.set(to.key, performance.now() + 10_000)
-      await publishRequest(event, signal)
+      await publishRequest(event, signal, to, grant)
       return true
     },
     close() {
@@ -281,8 +288,9 @@ export function listenForRequests(
   }
 }
 
-async function publishRequest(event: Event, signal: AbortSignal) {
+async function publishRequest(event: Event, signal: AbortSignal, to: Peer, grant: string) {
   const pool = sharedNostrPool()
+  const deadline = performance.now() + 10_000
   let timeout: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([
@@ -290,8 +298,21 @@ async function publishRequest(event: Event, signal: AbortSignal) {
         nostrRelayUrls.map(async (url) => {
           if (pool.allowConnectingToRelay?.(url, ['write', event]) === false) throw new Error('Relay disabled')
           const relay = await pool.ensureRelay(url, { connectionTimeout: 8000 })
-          signal.throwIfAborted()
-          return relay.publish(event)
+          // Hand off while the permission is current. Release the lock before waiting for a relay acknowledgement.
+          const { accepted } = await withContactsLock(
+            () => {
+              signal.throwIfAborted()
+              if (performance.now() >= deadline || grantFor(to) !== grant) throw new RequestUnavailableError()
+              return {
+                accepted: relay.publish(event).then(
+                  () => true,
+                  () => false,
+                ),
+              }
+            },
+            { readOnly: true },
+          )
+          if (!(await accepted)) throw new Error('Relay rejected request')
         }),
       ),
       new Promise<never>((_, reject) => {
@@ -339,13 +360,13 @@ export function decision(r: PaymentRequest): Decision | 'historyUnavailable' | u
   }
 }
 
-function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', session: ContactSession) {
+function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', session: ContactSession, grant: string) {
   const records = decisions(r)
   if (
     session.signal.aborted ||
     session.pubkey !== r.to.key ||
     !liveRequest(r) ||
-    !contactForRequest(readContacts(), r.from) ||
+    grantFor(r.from) !== grant ||
     records[r.id]
   )
     throw new RequestUnavailableError()
@@ -385,8 +406,9 @@ async function updateJournal(generation: string | null, write: () => void) {
 
 export async function declineRequest(r: PaymentRequest, session: ContactSession) {
   const generation = journalGeneration()
+  const grant = grantFor(r.from)
   return navigator.locks.request(journal(r), () =>
-    updateJournal(generation, () => recordDecision(r, 'declined', session)),
+    updateJournal(generation, () => recordDecision(r, 'declined', session, grant)),
   )
 }
 
@@ -441,6 +463,7 @@ export async function payRequest(
   limits: RequestLimits,
 ): Promise<string> {
   const generation = journalGeneration()
+  const grant = grantFor(r.from)
   return navigator.locks.request(journal(r), async () => {
     if (session.signal.aborted || session.pubkey !== r.to.key || decision(r)) throw new RequestUnavailableError()
     const amountError = requestAmountError(r.amount, limits)
@@ -452,7 +475,7 @@ export async function payRequest(
     })
     checkRequestFunds(coins, r.amount, limits)
     if (r.to.address !== (await wallet.getAddress())) throw new RequestUnavailableError()
-    await updateJournal(generation, () => recordDecision(r, 'submitted', session))
+    await updateJournal(generation, () => recordDecision(r, 'submitted', session, grant))
     let txid: string
     try {
       txid = await wallet.send({

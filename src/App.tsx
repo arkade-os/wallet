@@ -22,6 +22,7 @@ import DesktopWalletShell from './components/DesktopWalletShell'
 import { OptionsContext } from './providers/options'
 import { SettingsOptions } from './lib/types'
 import { canOpenWithCachedOperator } from './lib/operator'
+import Reset from './screens/Settings/Reset'
 
 const PASSWORDLESS_AUTO_RELOAD_KEY = 'passwordless-auto-reload-attempted'
 const DESKTOP_WALLET_PAGES = new Set([
@@ -77,6 +78,20 @@ function PageAnimWrapper({
 }
 
 export default function App() {
+  const { authState, resetIncomplete, wallet } = useContext(WalletContext)
+  if (resetIncomplete && wallet.pubkey && authState === 'authenticated') {
+    return (
+      <div className='page' data-testid='app'>
+        <PageTransition direction='none' pageKey='reset'>
+          <Reset retry />
+        </PageTransition>
+      </div>
+    )
+  }
+  return <AppRouter />
+}
+
+function AppRouter() {
   const { operatorInfo } = useContext(OperatorContext)
   const { configLoaded } = useContext(ConfigContext)
   const { direction, navigate, screen } = useContext(NavigationContext)

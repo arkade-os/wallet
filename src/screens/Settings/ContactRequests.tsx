@@ -94,7 +94,8 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
     const timer = setTimeout(() => setCooldown(false), Math.ceil(wait))
     return () => clearTimeout(timer)
   }, [open, key, session, status])
-  if (!to) return null
+  const grant = contact.requestGrant
+  if (!to || !grant) return null
   const amount = /^\d+$/.test(text) ? Number(text) : NaN
   const amountError = Number.isSafeInteger(amount) ? requestAmountError(amount, operatorInfo) : undefined
   const sending = status === 'sending'
@@ -104,8 +105,8 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
   async function send(peer: Peer) {
     setStatus('sending')
     try {
-      if ((await svcWallet?.getAddress()) !== own.address || !contactForRequest(readContacts(), peer)) throw new Error()
-      if (!(await session.publish(own.address, peer, amount, note.trim()))) return setStatus('ready')
+      if ((await svcWallet?.getAddress()) !== own.address || !grant) throw new Error()
+      if (!(await session.publish(own.address, peer, amount, note.trim(), grant))) return setStatus('ready')
       if (!session.signal.aborted) {
         setStatus('sent')
         setText('')

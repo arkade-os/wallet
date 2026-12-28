@@ -42,6 +42,8 @@ function renderApp({
   flow = {},
   outcomeOf = () => undefined,
   dataReady,
+  resetIncomplete = false,
+  resetWallet = mockWalletContextValue.resetWallet,
   wallet = { nextRollover: 0, pubkey: 'stored-pubkey' },
 }: {
   authState: WalletAuthState
@@ -52,6 +54,8 @@ function renderApp({
   flow?: Partial<typeof mockFlowContextValue>
   outcomeOf?: (id: string) => Outcome | undefined
   dataReady?: boolean
+  resetIncomplete?: boolean
+  resetWallet?: () => Promise<void>
   wallet?: { nextRollover: number; pubkey?: string }
 }) {
   const navigate = vi.fn()
@@ -70,6 +74,8 @@ function renderApp({
                   authState,
                   initialized,
                   dataReady: dataReady ?? initialized,
+                  resetIncomplete,
+                  resetWallet,
                   unlockWallet,
                   walletLoaded: true,
                   wallet,
@@ -135,6 +141,34 @@ describe('App startup routing', () => {
 
     expect(await screen.findByText('Unlock')).toBeInTheDocument()
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.Unlock))
+  })
+
+  it('keeps reset retry available without returning to a partially cleared wallet', async () => {
+    const resetWallet = vi.fn().mockRejectedValue(new Error('cleanup failed again'))
+    const { navigate } = renderApp({
+      authState: 'authenticated',
+      initialized: true,
+      screen: Pages.Settings,
+      option: SettingsOptions.Reset,
+      dataReady: false,
+      resetIncomplete: true,
+      resetWallet,
+    })
+    expect(await screen.findByTestId('error-message')).toHaveTextContent('Could not reset the wallet')
+    expect(screen.queryByTestId('header-back-btn')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(navigate).not.toHaveBeenCalled()
+    const retry = screen.getByRole('button', { name: 'Try again' })
+    fireEvent.click(retry)
+    expect(resetWallet).toHaveBeenCalledOnce()
+    await waitFor(() => expect(retry).toBeEnabled())
+    expect(screen.getByTestId('error-message')).toHaveTextContent('Could not reset the wallet')
+  })
+
+  it('requires unlock before offering reset retry', async () => {
+    renderApp({ authState: 'locked', initialized: false, resetIncomplete: true })
+    expect(await screen.findByText('Unlock')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
   })
 
   it('keeps authenticated but uninitialized wallets on loading', async () => {

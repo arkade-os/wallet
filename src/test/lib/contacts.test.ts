@@ -12,6 +12,7 @@ import {
   recordSentRecent,
   rememberSentDestination,
   saveContact,
+  saveNewContact,
   saveRecentAsContact,
   savableActivityAddress,
   sendDestination,
@@ -197,6 +198,57 @@ describe('contacts', () => {
     vi.stubGlobal('navigator', { locks: { request } })
     expect(await saveContact(ark, 'Alex', undefined, 'aa'.repeat(32))).toBe(false)
     expect(localStorage.length).toBe(0)
+  })
+
+  it.each(['unlink', 'move'])('checks the reviewed grant inside the lock before a pending %s', async (action) => {
+    const key = 'aa'.repeat(32)
+    await saveContact(ark, 'Alex', undefined, key)
+    const reviewed = readContacts()[0].requestGrant
+    const request = async (_: string, run: () => boolean) => {
+      vi.unstubAllGlobals()
+      await saveContact(ark, 'Alex', ark, null)
+      await saveContact(ark, 'New', ark, key)
+      return run()
+    }
+    vi.stubGlobal('navigator', { locks: { request } })
+    const saved = await (action === 'unlink'
+      ? saveContact(ark, 'Old', ark, null, reviewed)
+      : saveContact(bitcoin, 'Old', ark, undefined, reviewed))
+    expect(saved).toBe(false)
+    expect(readContacts()).toMatchObject([{ address: ark, name: 'New', requestKey: key }])
+    expect(readContacts()[0].requestGrant).not.toBe(reviewed)
+    expect(await saveContact(ark, 'Rename', ark, undefined, reviewed)).toBe(true)
+    expect(readContacts()[0].requestKey).toBe(key)
+    expect(await forgetContact(ark)).toBe(true)
+    expect(readContacts()).toEqual([])
+  })
+
+  it('refuses to move a newly linked contact or reinstall a revoked permission from a stale edit', async () => {
+    const key = 'aa'.repeat(32)
+    await saveContact(ark, 'Alex')
+    await saveContact(ark, 'Alex', ark, key, null)
+    expect(await saveContact(alice, 'Alex', ark, undefined, null)).toBe(false)
+    const reviewed = readContacts()[0].requestGrant
+    expect(await saveContact(ark, 'Alex', ark, null, reviewed)).toBe(true)
+    expect(await saveContact(ark, 'Alex', ark, key, reviewed)).toBe(false)
+    expect(readContacts()[0].requestKey).toBeUndefined()
+  })
+
+  it('retries saving only a missing contact without changing history or a concurrent verification', async () => {
+    await recordSentRecent(ark, 1000)
+    const key = 'aa'.repeat(32)
+    const request = async (_: string, run: () => boolean) => {
+      vi.unstubAllGlobals()
+      await saveContact(ark, 'Verified', undefined, key)
+      return run()
+    }
+    vi.stubGlobal('navigator', { locks: { request } })
+    expect(await saveNewContact(ark, 'Retry')).toBe(false)
+    expect(readContacts()).toMatchObject([{ name: 'Verified', requestKey: key }])
+    await forgetContact(ark)
+    expect(await saveNewContact(ark, 'Retry')).toBe(true)
+    expect(readContacts()).toMatchObject([{ name: 'Retry', sendCount: 1, lastSentAt: 1000 }])
+    expect(readRecents()).toMatchObject([{ address: ark, sendCount: 1, lastSentAt: 1000 }])
   })
 
   it('waits for all changes from the previous writer before reading even after the lock is granted', async () => {

@@ -207,6 +207,10 @@ The inbox reads up to five pages of 200 envelopes per relay and displays up to 2
 
 Request permissions stay on this device, separate from the address book. An inbox key can belong to only one saved address. Saving the same verified code again keeps its permission. Turning requests off in one tab updates the other tabs. Forgetting a contact revokes its permission even if a stale tab later restores the old contact row. Backups preserve the address book and omit permissions. Exchange and verify codes again after a restore or when upgrading from a preview that tied permission only to the address.
 
+If another tab changes a permission while you edit it, reopen the contact and review the current setting. Turning requests off stops a pending request from reaching any relay that has not yet been sent the message. It cannot recall a message already handed to a relay.
+
+If saving a new contact fails after a payment, you can retry the save without sending money again. If the wallet cannot check whether a reset occurred, it asks you to add the contact manually. During restore you can retry just the address book or continue without it. If wallet cleanup fails partway through a reset, retry the reset before using the wallet again.
+
 Signing or declining a request requires Web Locks and IndexedDB. Reload older wallet tabs so they all check for the latest contact and payment decisions before writing. Ordinary sends remain available in browsers without Web Locks.
 
 If you reset the wallet in an older version and the first contact save fails after updating, reload the same tab and retry. This keeps addresses saved since the reset. You do not need to reset again.

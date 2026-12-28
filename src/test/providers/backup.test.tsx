@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, waitFor } from '@testing-library/react'
-import { useContext } from 'react'
+import { useContext, type ContextType } from 'react'
 import { BackupContext, BackupProvider } from '../../providers/backup'
 import { ConfigContext } from '../../providers/config'
 import { mockConfigContextValue } from '../screens/mocks'
@@ -42,7 +42,7 @@ const makeEvent = (data: unknown, created_at: number, receivedAt: number, id = `
   receivedAt,
 })
 
-let restore: (seckey: Uint8Array) => Promise<void>
+let restore: ContextType<typeof BackupContext>['restore']
 let fullBackup: (config: Config) => Promise<void>
 let initialiseNostrBackup: (seckey: Uint8Array) => void
 
@@ -146,7 +146,7 @@ describe('BackupProvider restore', () => {
     initialiseNostrBackup(new Uint8Array(32))
     await fullBackup({ ...localConfig, nostrBackup: true })
     expect(JSON.parse(mocks.save.mock.calls[1][0]).contacts).toEqual([contact])
-    expect(readContacts()).toEqual([linked])
+    expect(readContacts()).toEqual([{ ...linked, requestGrant: expect.any(String) }])
   })
 
   it('restores a saved address without reinstating a historical request permission', async () => {
@@ -302,10 +302,73 @@ describe('BackupProvider restore', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     renderProvider(() => undefined)
-    await expect(restore(new Uint8Array(32))).resolves.toBeUndefined()
-
-    expect(log).toHaveBeenCalledWith('failed to restore contacts: Failed to save contacts')
+    const partial = await restore(new Uint8Array(32))
+    expect(partial?.retryContacts).toBeTypeOf('function')
+    expect(log).toHaveBeenCalledWith('Failed to restore contacts')
     expect(localStorage.getItem('solverCards')).toBe('[]')
+  })
+
+  it('retries only the failed address book after the revision store becomes available', async () => {
+    const contact = { address: 'alex@pay.example', name: 'Alex', sendCount: 0, lastSentAt: 0 }
+    const linked = { ...contact, requestGrant: 'old', requestKey: 'aa'.repeat(32) }
+    mocks.events = [
+      makeEvent({ contacts: [linked], contactsSplitVersion: 1, config: localConfig, solverCards: [] }, 10, 10),
+    ]
+    const updateConfig = vi.fn()
+    renderProvider(updateConfig)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => void) => run() } })
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        throw new Error('Storage unavailable')
+      },
+    })
+    try {
+      const partial = await restore(new Uint8Array(32))
+      expect(readContacts()).toEqual([])
+      expect(localStorage.getItem('solverCards')).toBe('[]')
+      expect(await partial?.retryContacts()).toBe(false)
+      mocks.events = []
+      vi.unstubAllGlobals()
+      localStorage.setItem('solverCards', 'unchanged')
+      expect(await partial?.retryContacts()).toBe(true)
+      expect(readContacts()).toEqual([contact])
+      expect(JSON.parse(localStorage.getItem('contacts')!)).toEqual([contact])
+      expect(updateConfig).toHaveBeenCalledOnce()
+      expect(localStorage.getItem('solverCards')).toBe('unchanged')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['wallet', 'restore'])('discards a stale retry after a different %s', async (change) => {
+    mocks.events = [makeEvent({ contacts: [] }, 10, 10)]
+    renderProvider(() => undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('Storage unavailable')
+    })
+    const partial = await restore(new Uint8Array(32))
+    blocked.mockRestore()
+    if (change === 'wallet') localStorage.setItem('wallet', JSON.stringify({ pubkey: 'new-wallet' }))
+    else await restore(new Uint8Array(32))
+    await saveContact('new@pay.example', 'Sam')
+    expect(await partial?.retryContacts()).toBe(false)
+    expect(readContacts()).toMatchObject([{ name: 'Sam' }])
+  })
+
+  it('still offers a contact retry when storage cannot write the solver cards or logs', async () => {
+    const contact = { address: 'alex@pay.example', name: 'Alex', sendCount: 0, lastSentAt: 0 }
+    mocks.events = [makeEvent({ contacts: [contact], solverCards: [] }, 10, 10)]
+    renderProvider(() => undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    const partial = await restore(new Uint8Array(32))
+    blocked.mockRestore()
+    expect(await partial?.retryContacts()).toBe(true)
+    expect(readContacts()).toEqual([contact])
   })
 
   it('keeps solver-card storage failures non-fatal', async () => {
@@ -321,7 +384,7 @@ describe('BackupProvider restore', () => {
     renderProvider(() => undefined)
     await expect(restore(new Uint8Array(32))).resolves.toBeUndefined()
 
-    expect(log).toHaveBeenCalledWith('failed to restore solver cards: Solver storage unavailable')
+    expect(log).toHaveBeenCalledWith('Failed to restore solver cards')
     expect(JSON.parse(localStorage.getItem('contacts') ?? 'null')).toEqual(contacts)
   })
 

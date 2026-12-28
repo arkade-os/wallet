@@ -11,13 +11,14 @@ import type { Tx } from './types'
 export interface Contact {
   address: string
   requestKey?: string
+  requestGrant?: string
   name?: string
   sendCount: number
   lastSentAt: number
 }
 
 /** A payee seen in history, never a contact until the user saves it. */
-export type Recent = Omit<Contact, 'name' | 'requestKey'>
+export type Recent = Omit<Contact, 'name' | 'requestKey' | 'requestGrant'>
 
 export const CONTACTS_KEY = 'contacts'
 export const REQUEST_KEY_PREFIX = 'contacts.requestKey.v1.'
@@ -27,10 +28,8 @@ const SPLIT_KEY = 'contacts.split.v1'
 
 export const validRequestKey = (key: unknown): key is string => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)
 
-type ContactRecord = Contact & { requestGrant?: string }
-
 // The address binding exists before the list write. Forget can cancel it even while the key write is pending.
-function permissionFor({ address, requestGrant }: ContactRecord) {
+function permissionFor({ address, requestGrant }: Contact) {
   if (!requestGrant || typeof requestGrant !== 'string') return
   if (getStorageItem(GRANT_PREFIX + requestGrant, undefined, (value) => value) === address) {
     const key = getStorageItem(REQUEST_KEY_PREFIX + requestGrant, undefined, (value) => value)
@@ -88,7 +87,7 @@ function clearRequestKeys(): boolean {
 
 const byLastSent = (a: Recent, b: Recent) => b.lastSentAt - a.lastSentAt || a.address.localeCompare(b.address)
 
-const readList = (key: string): ContactRecord[] => {
+const readList = (key: string): Contact[] => {
   const stored = getStorageItem<unknown>(key, [], JSON.parse)
   if (!Array.isArray(stored)) return []
   return stored
@@ -107,7 +106,7 @@ const readList = (key: string): ContactRecord[] => {
     .sort(byLastSent)
 }
 
-const writeList = (key: string, list: ContactRecord[]): boolean =>
+const writeList = (key: string, list: Contact[]): boolean =>
   writeVerified(key, JSON.stringify(list.map((item) => ({ ...item, requestKey: undefined }))))
 
 export function isReusableContact(address: string): boolean {
@@ -172,11 +171,12 @@ export function readContacts(): Contact[] {
     if (seen.has(requestKey)) duplicates.add(requestKey)
     seen.add(requestKey)
   }
-  return contacts.map(({ address, name, sendCount, lastSentAt, requestKey }) => ({
+  return contacts.map(({ address, name, sendCount, lastSentAt, requestKey, requestGrant }) => ({
     address,
     name,
     sendCount,
     lastSentAt,
+    requestGrant,
     requestKey: requestKey && !duplicates.has(requestKey) ? requestKey : undefined,
   }))
 }
@@ -236,11 +236,21 @@ export function readRecents(): Recent[] {
   return splitMigrated() ? readList(RECENTS_KEY) : mergeRecents(legacyRecents())
 }
 
-function save(address: string, name: string, previousAddress?: string, requestKey?: string | null): boolean {
+function save(
+  address: string,
+  name: string,
+  previousAddress?: string,
+  requestKey?: string | null,
+  reviewedGrant?: string | null,
+): boolean {
   const target = address.trim()
   if (!isReusableContact(target) || (requestKey != null && !validRequestKey(requestKey))) return false
   const contacts = readList(CONTACTS_KEY)
   const previous = contacts.find((contact) => contact.address === (previousAddress ?? target))
+  if (reviewedGrant !== undefined) {
+    const changesPermission = previousAddress !== target || requestKey !== undefined
+    if (!previous || (changesPermission && (previous.requestGrant ?? null) !== reviewedGrant)) return false
+  }
   if (previousAddress && previousAddress !== target && contacts.some((c) => c.address === target)) return false
   if (requestKey && contacts.some((c) => c.requestKey === requestKey && c.address !== target)) return false
   if (requestKey && previous?.requestKey && previous.requestKey !== requestKey) return false
@@ -271,6 +281,10 @@ function save(address: string, name: string, previousAddress?: string, requestKe
 }
 
 export const saveContact = contactWriter(save)
+export const saveNewContact = contactWriter(
+  (address: string, name: string, signal?: AbortSignal) =>
+    !signal?.aborted && !contactForAddress(address.trim()) && save(address, name),
+)
 export const forgetContact = contactWriter((address: string) => {
   if (!revokeGrants(address)) return false
   return writeList(
@@ -320,9 +334,10 @@ export const rememberSentDestination = contactWriter(
   (
     send: Parameters<typeof sendDestination>[0] & Pick<SendInfo, 'saveAsContact'>,
     now: number = Date.now(),
+    signal?: AbortSignal,
   ): boolean => {
     const address = sendDestination(send)
-    if (!address) return false
+    if (!address || signal?.aborted) return false
     recordRecent(address, now)
     const tick = send.saveAsContact
     if (tick?.address !== address || contactForAddress(address)) return false

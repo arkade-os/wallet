@@ -139,6 +139,7 @@ export interface WalletContextProps {
   }) => Promise<void>
   lockWallet: () => Promise<void>
   resetWallet: () => Promise<void>
+  resetIncomplete?: boolean
   settlePreconfirmed: () => Promise<void>
   unlockWallet: (password: string) => Promise<void>
   unlockWithPasskey: () => Promise<void>
@@ -303,6 +304,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const [initialized, setInitialized] = useState<boolean>(false)
   const [svcWallet, setSvcWallet] = useState<ServiceWorkerWallet>()
   const [dataReady, setDataReady] = useState(false)
+  const [resetIncomplete, setResetIncomplete] = useState(false)
   const [syncing, setSyncing] = useState(() => Boolean(wallet.pubkey))
   const [operatorRevalidation, setOperatorRevalidation] = useState<'ready' | 'checking' | 'failed'>('ready')
   const revalidatingOperator = operatorRevalidation !== 'ready'
@@ -1596,6 +1598,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     await clear(() => svcWallet.walletRepository.clear())
     await clear(() => svcWallet.contractRepository.clear())
     openedThisSession.current = undefined
+    setResetIncomplete(failures.length > 0)
     setDataReady(false)
     setBooting(false)
     hasLoadedOnce.current = false
@@ -1653,6 +1656,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         isLocked,
         initialized,
         resetWallet,
+        resetIncomplete,
         settlePreconfirmed,
         unlockWallet,
         unlockWithPasskey,

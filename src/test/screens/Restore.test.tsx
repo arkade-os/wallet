@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import Restore from '../../screens/Init/Restore'
 import { ConfigContext } from '../../providers/config'
-import { NavigationContext } from '../../providers/navigation'
+import { NavigationContext, Pages } from '../../providers/navigation'
 import { FlowContext } from '../../providers/flow'
 import { OperatorContext } from '../../providers/operator'
 import { DevModeContext } from '../../providers/devMode'
@@ -20,6 +20,7 @@ const validMnemonic = 'abandon abandon abandon abandon abandon abandon abandon a
 const privateKeyHex = 'aa'.repeat(32)
 
 function renderRestore(devMode: boolean) {
+  const navigate = vi.fn()
   const backupContextValue = {
     restore: vi.fn().mockResolvedValue(undefined),
   }
@@ -28,7 +29,7 @@ function renderRestore(devMode: boolean) {
     <DevModeContext.Provider value={{ ...mockDevModeContextValue, devMode }}>
       <ConfigContext.Provider value={mockConfigContextValue as any}>
         <OperatorContext.Provider value={mockOperatorContextValue as any}>
-          <NavigationContext.Provider value={mockNavigationContextValue as any}>
+          <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
             <FlowContext.Provider value={mockFlowContextValue as any}>
               <BackupContext.Provider value={backupContextValue as any}>
                 <Restore />
@@ -39,12 +40,44 @@ function renderRestore(devMode: boolean) {
       </ConfigContext.Provider>
     </DevModeContext.Provider>,
   )
-  return { ...view, restore: backupContextValue.restore }
+  return { ...view, restore: backupContextValue.restore, navigate }
 }
 
 const typeKey = (value: string) => {
   fireEvent.change(screen.getByRole('combobox'), { target: { value } })
 }
+
+describe('Partial contact restore', () => {
+  it('lets the user retry a failed contact save before continuing setup', async () => {
+    const { restore, navigate } = renderRestore(false)
+    const retryContacts = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    restore.mockResolvedValue({ retryContacts })
+    typeKey(privateKeyHex)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    const retry = await screen.findByRole('button', { name: 'Retry restoring contacts' })
+    expect(screen.getByText(/couldn’t save your contacts/)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    await userEvent.click(retry)
+    expect(retry).toBeEnabled()
+    expect(navigate).not.toHaveBeenCalled()
+    await userEvent.click(retry)
+    expect(navigate).toHaveBeenCalledWith(Pages.InitConnect)
+    expect(retryContacts).toHaveBeenCalledTimes(2)
+    expect(restore).toHaveBeenCalledOnce()
+  })
+
+  it('continues without a second restore when contacts are skipped', async () => {
+    const { restore, navigate } = renderRestore(false)
+    const retryContacts = vi.fn()
+    restore.mockResolvedValue({ retryContacts })
+    typeKey(privateKeyHex)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue without contacts' }))
+    expect(navigate).toHaveBeenCalledWith(Pages.InitConnect)
+    expect(retryContacts).not.toHaveBeenCalled()
+    expect(restore).toHaveBeenCalledOnce()
+  })
+})
 
 describe('Restore screen — rotation control gating', () => {
   it('does not show the rotation control when dev mode is off, even for a valid mnemonic', async () => {

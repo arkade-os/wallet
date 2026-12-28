@@ -14,7 +14,14 @@ export function trackContactPayment() {
     const previous = contactGeneration()
     const generation = previous ?? newRequestId()
     if (!previous) localStorage.setItem(generationKey, generation)
-    if (contactGeneration() === generation) return () => contactGeneration() === generation
+    if (contactGeneration() !== generation) return
+    return () => {
+      try {
+        return contactGeneration() === generation
+      } catch {
+        return false
+      }
+    }
   } catch {
     return undefined
   }
@@ -132,10 +139,14 @@ async function applyEdit<T>(db: IDBDatabase, write: () => T) {
   }
 }
 
-export async function withContactsLock<T>(write: () => T, beforeReset?: () => Promise<void>): Promise<T> {
+export async function withContactsLock<T>(
+  action: () => T,
+  options: { beforeReset?: () => Promise<void>; readOnly?: boolean } = {},
+): Promise<T> {
+  const { beforeReset, readOnly } = options
   const run = async () => {
     if (beforeReset) await beforeReset()
-    return write()
+    return action()
   }
   if (!navigator.locks?.request) return run()
   return navigator.locks.request('wallet.contacts', async () => {
@@ -152,14 +163,15 @@ export async function withContactsLock<T>(write: () => T, beforeReset?: () => Pr
       })
       if (!beforeReset) {
         await waitForContactRevision(required, cleared)
-        return await applyEdit(db, write)
+        if (readOnly) return action()
+        return await applyEdit(db, action)
       }
       await commitRevision(db, required, false)
       await beforeReset()
       const next = Math.max(required, localRevision()) + 1
       let result: T
       try {
-        result = write()
+        result = action()
       } catch (error) {
         if (contactsCleared()) await commitRevision(db, next, true)
         throw error

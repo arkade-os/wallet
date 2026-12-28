@@ -285,6 +285,7 @@ export const translations = {
         'Paid requests can reappear after you restore your wallet or switch devices. Check Activity before paying.',
       historyUnavailable: 'Request history is unavailable on this device. Check Activity before paying.',
       cooldown: 'Wait a few seconds before sending another request to this contact.',
+      walletChanged: 'The wallet changed during payment. Check Activity in the original wallet before paying again.',
       change: 'The wallet cannot make change for this payment. Add funds and try again.',
       decline: 'Decline',
       review: 'Review',
@@ -312,6 +313,7 @@ export const translations = {
       save: 'Save contact',
       saveAsContact: 'Save this payee as a contact',
       saveFailed: 'Could not save contact. Check available storage, reload this tab and try again.',
+      permissionChanged: 'Request permissions changed. Close this form and edit the contact again to review them.',
       saved: 'Saved contacts',
       sendTo: 'Send to a contact',
       sendToName: 'Send to {name}',
@@ -397,6 +399,10 @@ export const translations = {
       restoreSuccessText: 'Your wallet, settings and swaps have been successfully restored.',
       restoreWallet: 'Restore wallet',
       restoringWallet: 'Restoring wallet...',
+      contactsMissing:
+        'We found a backup but couldn’t save your contacts on this device. Check available storage and try again.',
+      retryContacts: 'Retry restoring contacts',
+      skipContacts: 'Continue without contacts',
       rotateReceiveAddresses: 'Rotate receive addresses',
       rotateReceiveSubtext:
         'Derive a fresh address for every incoming payment (HD wallet). Improves on-chain privacy. Best used with Nostr backup enabled so rotated addresses are recoverable on restore. For advanced users.',
@@ -621,6 +627,11 @@ export const translations = {
       tryAgain: 'Try again',
     },
     send: {
+      contactNotSaved:
+        'Your payment was submitted, but the contact wasn’t saved. You can try saving the contact again without sending another payment.',
+      retryContact: 'Retry saving contact',
+      contactSaveUnavailable:
+        'Your payment was submitted, but the contact wasn’t saved. Add the payee in Contacts when storage is available.',
       amountAboveLnurlMax: 'Amount above LNURL max limit',
       amountAboveMax: 'Amount above max limit',
       amountBelowLnurlMin: 'Amount below LNURL min limit',
@@ -1398,6 +1409,8 @@ export const translations = {
       historyUnavailable:
         'El historial de solicitudes no está disponible en este dispositivo. Revisa la actividad antes de pagar.',
       cooldown: 'Espera unos segundos antes de enviar otra solicitud a este contacto.',
+      walletChanged:
+        'La wallet cambió durante el pago. Revisa la actividad de la wallet original antes de volver a pagar.',
       change: 'La cartera no puede generar el cambio para este pago. Añade fondos e inténtalo de nuevo.',
       decline: 'Rechazar',
       review: 'Revisar',
@@ -1426,6 +1439,8 @@ export const translations = {
       saveAsContact: 'Guardar este destinatario como contacto',
       saveFailed:
         'No se pudo guardar el contacto. Comprueba el espacio disponible, recarga esta pestaña e inténtalo de nuevo.',
+      permissionChanged:
+        'Cambiaron los permisos de solicitud. Cierra el formulario y vuelve a editar el contacto para revisarlos.',
       saved: 'Contactos guardados',
       sendTo: 'Enviar a un contacto',
       sendToName: 'Enviar a {name}',
@@ -1513,6 +1528,10 @@ export const translations = {
       restoreSuccessText: 'Tu wallet, configuraciones y swaps se han restaurado correctamente.',
       restoreWallet: 'Restaurar wallet',
       restoringWallet: 'Restaurando wallet...',
+      contactsMissing:
+        'Encontramos una copia de seguridad, pero no pudimos guardar tus contactos en este dispositivo. Comprueba el espacio disponible e inténtalo de nuevo.',
+      retryContacts: 'Volver a restaurar los contactos',
+      skipContacts: 'Continuar sin contactos',
       rotateReceiveAddresses: 'Rotar direcciones de recepción',
       rotateReceiveSubtext:
         'Deriva una dirección nueva para cada pago entrante (wallet HD). Mejora la privacidad on-chain. Recomendado con el respaldo Nostr activado para que las direcciones rotadas se puedan recuperar al restaurar. Para usuarios avanzados.',
@@ -1738,6 +1757,11 @@ export const translations = {
       tryAgain: 'Reintentar',
     },
     send: {
+      contactNotSaved:
+        'Se envió el pago, pero no se guardó el contacto. Puedes volver a guardarlo sin enviar otro pago.',
+      retryContact: 'Volver a guardar el contacto',
+      contactSaveUnavailable:
+        'Se envió el pago, pero no se guardó el contacto. Añade al destinatario en Contactos cuando haya espacio disponible.',
       amountAboveLnurlMax: 'Monto por encima del máximo LNURL',
       amountAboveMax: 'Monto por encima del máximo',
       amountBelowLnurlMin: 'Monto por debajo del mínimo LNURL',
@@ -2521,6 +2545,8 @@ export const translations = {
       historyUnavailable:
         'O histórico de pedidos não está disponível neste dispositivo. Verifica a atividade antes de pagar.',
       cooldown: 'Aguarda alguns segundos antes de enviares outro pedido a este contacto.',
+      walletChanged:
+        'A carteira mudou durante o pagamento. Consulta a atividade da carteira original antes de voltares a pagar.',
       change: 'A carteira não consegue dar troco para este pagamento. Adiciona fundos e tenta novamente.',
       decline: 'Recusar',
       review: 'Rever',
@@ -2549,6 +2575,8 @@ export const translations = {
       saveAsContact: 'Guardar este destinatário como contacto',
       saveFailed:
         'Não foi possível guardar o contacto. Verifique o espaço disponível, recarregue este separador e tente novamente.',
+      permissionChanged:
+        'As permissões de pedidos mudaram. Fecha este formulário e volta a editar o contacto para as rever.',
       saved: 'Contactos guardados',
       sendTo: 'Enviar para um contacto',
       sendToName: 'Enviar para {name}',
@@ -2636,6 +2664,10 @@ export const translations = {
       restoreSuccessText: 'Sua carteira, configurações e swaps foram restaurados.',
       restoreWallet: 'Restaurar carteira',
       restoringWallet: 'Restaurando carteira...',
+      contactsMissing:
+        'Encontrámos uma cópia de segurança, mas não foi possível guardar os teus contactos neste dispositivo. Verifica o espaço disponível e tenta novamente.',
+      retryContacts: 'Tentar restaurar os contactos novamente',
+      skipContacts: 'Continuar sem contactos',
       rotateReceiveAddresses: 'Alternar endereços de recebimento',
       rotateReceiveSubtext:
         'Deriva um novo endereço para cada pagamento recebido (carteira HD). Isso melhora a privacidade on-chain. Recomenda-se ativar os backups do Nostr para que os endereços alternados possam ser recuperados ao restaurar. Para usuários avançados.',
@@ -2860,6 +2892,11 @@ export const translations = {
       tryAgain: 'Tentar novamente',
     },
     send: {
+      contactNotSaved:
+        'O pagamento foi enviado, mas o contacto não foi guardado. Podes voltar a guardá-lo sem enviar outro pagamento.',
+      retryContact: 'Voltar a guardar o contacto',
+      contactSaveUnavailable:
+        'O pagamento foi enviado, mas o contacto não foi guardado. Adiciona o destinatário em Contactos quando houver espaço disponível.',
       amountAboveLnurlMax: 'Valor acima do máximo LNURL',
       amountAboveMax: 'Valor acima do máximo',
       amountBelowLnurlMin: 'Valor abaixo do mínimo LNURL',

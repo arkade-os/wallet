@@ -5,6 +5,7 @@ import { useContext, useMemo, useState } from 'react'
 import { defaultPassword } from '../../lib/constants'
 import { FlowContext } from '../../providers/flow'
 import Content from '../../components/Content'
+import ErrorMessage from '../../components/Error'
 import FlexCol from '../../components/FlexCol'
 import LoadingLogo from '../../components/LoadingLogo'
 import { consoleError } from '../../lib/logs'
@@ -19,7 +20,7 @@ import { deriveNostrKeyFromMnemonic } from '../../lib/mnemonic'
 import { OperatorContext } from '../../providers/operator'
 import InputNsec from '../../components/InputNsec'
 import { getRecoveryWord, parseRecoveryInput } from '../../lib/recoveryInput'
-import { BackupContext } from '@/providers/backup'
+import { BackupContext, type PartialRestore } from '@/providers/backup'
 import { useTranslation } from '../../providers/language'
 import { overlaySlideUp, overlayStyle } from '@/lib/animations'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -51,6 +52,8 @@ export default function InitRestore() {
   const [submitted, setSubmitted] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [restoreDone, setRestoreDone] = useState(false)
+  const [partial, setPartial] = useState<PartialRestore>()
+  const [retrying, setRetrying] = useState(false)
   const [rotationChoice, setRotationChoice] = useState<RotationChoice>('Inherit')
   const [input, setInput] = useState<{ value: string; cursor: number | null }>({ value: '', cursor: null })
 
@@ -107,6 +110,9 @@ export default function InitRestore() {
       seckey = privateKey!
     }
     restore(seckey)
+      .then((result) => {
+        if (result) setPartial(result)
+      })
       .catch((err) => consoleError(err, 'Error restoring from nostr'))
       .finally(() => setRestoreDone(true))
   }
@@ -114,6 +120,28 @@ export default function InitRestore() {
   const handleExitComplete = () => navigate(Pages.InitConnect)
 
   const disabled = !input.value.trim()
+
+  if (partial) {
+    const retry = async () => {
+      setRetrying(true)
+      if (await partial.retryContacts()) handleExitComplete()
+      else setRetrying(false)
+    }
+    return (
+      <>
+        <Header text={t('init.restoreWallet')} />
+        <Content noRefresh>
+          <Padded>
+            <ErrorMessage error text={t('init.contactsMissing')} />
+          </Padded>
+        </Content>
+        <ButtonsOnBottom>
+          <Button onClick={retry} label={t('init.retryContacts')} loading={retrying} disabled={retrying} />
+          <Button onClick={handleExitComplete} label={t('init.skipContacts')} secondary disabled={retrying} />
+        </ButtonsOnBottom>
+      </>
+    )
+  }
 
   if (restoring)
     return (

@@ -5,6 +5,7 @@ import { consoleError } from '@/lib/logs'
 import { isExecutorEnabled } from '@/lib/constants'
 import { BackupEvent, NostrStorage } from '@/lib/nostr'
 import { readSolverCards, saveSolverCards } from '@/lib/solverCards'
+import { readWalletFromStorage } from '@/lib/storage'
 import { LocalCardInput } from '@arkade-os/solver-discovery'
 import { createContext, useContext, useRef, type ReactNode } from 'react'
 import { mergeCash, type CashRecord } from '../lib/arkadeCashTransfer'
@@ -24,6 +25,8 @@ type NostrStorageData = {
   cash?: CashSnapshot
 }
 
+export type PartialRestore = { retryContacts: () => Promise<boolean> }
+
 type BackupContextProps = {
   backupAndUpdateConfig: (config: Config) => void
   backupConfig: (config: Config, force?: boolean) => Promise<void>
@@ -31,7 +34,7 @@ type BackupContextProps = {
   backupSolverCards: (solverCards: LocalCardInput[], configOverride?: Config) => Promise<void>
   fullBackup: (config: Config) => Promise<void>
   initialiseNostrBackup: (key: Uint8Array) => void
-  restore: (key: Uint8Array) => Promise<void>
+  restore: (key: Uint8Array) => Promise<void | PartialRestore>
   getCashRecords?: () => CashRecord[]
   backupCashRecords?: (records: CashRecord[], config?: Config) => Promise<void>
 }
@@ -123,7 +126,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
       if (!data) continue
 
       if (data.config) loaded.config = data.config
-      if (data.contacts) {
+      if (Array.isArray(data.contacts)) {
         loaded.contacts = data.contacts
         loaded.contactsSplitVersion = data.contactsSplitVersion
       }
@@ -143,20 +146,30 @@ export function BackupProvider({ children }: { children: ReactNode }) {
   }
 
   const restore = async (key: Uint8Array) => {
+    const owner = readWalletFromStorage()?.pubkey
     const incoming = new NostrStorage(key)
     const data = await loadData(incoming)
 
     if (data.config) {
       updateConfig({ ...data.config, operatorUrl: configRef.current.operatorUrl, executor: isExecutorEnabled() })
     }
-    if (data.contacts && !(await restoreContacts(data.contacts, data.contactsSplitVersion === 1))) {
-      consoleError(new Error('Failed to save contacts'), 'failed to restore contacts')
+    let partial: PartialRestore | undefined
+    const split = data.contactsSplitVersion === 1
+    if (data.contacts && !(await restoreContacts(data.contacts, split))) {
+      console.error('Failed to restore contacts')
+      const contacts = withoutRequestKeys(data.contacts)
+      partial = {
+        retryContacts: async () => {
+          if (storage.current !== incoming || owner !== readWalletFromStorage()?.pubkey) return false
+          return restoreContacts(contacts, split)
+        },
+      }
     }
     if (data.solverCards) {
       try {
         saveSolverCards(data.solverCards)
-      } catch (err) {
-        consoleError(err, 'failed to restore solver cards')
+      } catch {
+        console.error('Failed to restore solver cards')
       }
     }
     if (data.cash?.records) {
@@ -164,6 +177,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
     }
 
     storage.current = incoming
+    return partial
   }
 
   return (

@@ -24,6 +24,7 @@ import {
   readContacts,
   readRecents,
   saveContact,
+  type Contact,
 } from '../../lib/contacts'
 import { consoleError } from '../../lib/logs'
 import { emptySendInfo, FlowContext } from '../../providers/flow'
@@ -53,7 +54,8 @@ export default function Contacts() {
   const [mode, setMode] = useState<EditorMode>('new')
   const [address, setAddress] = useState('')
   const [name, setName] = useState('')
-  const [editTarget, setEditTarget] = useState<string>()
+  const [editContact, setEditContact] = useState<Contact>()
+  const editTarget = editContact?.address
   const [unlink, setUnlink] = useState(false)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
@@ -82,7 +84,7 @@ export default function Contacts() {
     setEditing(false)
     setAddress('')
     setName('')
-    setEditTarget(undefined)
+    setEditContact(undefined)
     setError('')
   }
 
@@ -90,7 +92,7 @@ export default function Contacts() {
     setMode(preset ? 'convert' : 'new')
     setAddress(preset ?? '')
     setName('')
-    setEditTarget(undefined)
+    setEditContact(undefined)
     setError('')
     setEditing(true)
   }
@@ -102,7 +104,7 @@ export default function Contacts() {
     setUnlink(false)
     setAddress(item.address)
     setName(item.name ?? '')
-    setEditTarget(item.address)
+    setEditContact(item)
     setError('')
     setEditing(true)
   }
@@ -123,7 +125,14 @@ export default function Contacts() {
       refresh()
     }
     if (version !== editorVersion.current) return
-    if (!saved) return setError(t('contacts.saveFailed'))
+    if (!saved) {
+      const latest = readContacts()
+      setContacts(latest)
+      const current = latest.find((c) => c.address === editTarget)
+      if (editContact && (!current || current.requestGrant !== editContact.requestGrant))
+        return setError(t('contacts.permissionChanged'))
+      return setError(t('contacts.saveFailed'))
+    }
     setSelected(target)
     setDeleting(false)
     closeEditor()
@@ -151,7 +160,8 @@ export default function Contacts() {
       return setError(t('contacts.addressTaken'))
     }
     const requestKey = mode === 'edit' && unlink && target === editTarget && !code ? null : code?.key
-    return finishChange(saveContact(target, name, editTarget, requestKey), target)
+    const reviewedGrant = editContact ? (editContact.requestGrant ?? null) : undefined
+    return finishChange(saveContact(target, name, editTarget, requestKey, reviewedGrant), target)
   }
 
   const remove = () => {
@@ -219,7 +229,9 @@ export default function Contacts() {
                     </div>
                   </div>
                   <Button label={t('contacts.sendToName', { name: contactDisplayName(contact) })} onClick={send} />
-                  {identity ? <RequestMoney key={contact.address} identity={identity} contact={contact} /> : null}
+                  {identity ? (
+                    <RequestMoney key={contact.requestGrant ?? contact.address} identity={identity} contact={contact} />
+                  ) : null}
                   <div className='contact-detail-actions'>
                     <Button label={t('contacts.edit')} secondary onClick={() => openEdit(contact.address)} />
                     <Button
@@ -347,7 +359,7 @@ export default function Contacts() {
               rows={3}
             />
           </InputContainer>
-          {mode === 'edit' && contact?.requestKey && address.trim() === editTarget ? (
+          {editContact?.requestKey && address.trim() === editTarget ? (
             <Checkbox text={t('requests.allow')} checked={!unlink} onChange={() => setUnlink(!unlink)} />
           ) : identity ? (
             <p className='contact-request-help'>

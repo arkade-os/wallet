@@ -5,6 +5,8 @@ import { hex } from '@scure/base'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { CONTACTS_KEY, REQUEST_KEY_PREFIX, forgetContact, readContacts, saveContact } from '../../lib/contacts'
 import * as nostr from '../../lib/nostr'
+import { clearStorage } from '../../lib/storage'
+import { trackContactPayment } from '../../lib/contactLock'
 import {
   createContactSession,
   declineRequest,
@@ -85,17 +87,20 @@ describe('contact requests', () => {
     const { peer, session } = person()
     const one = person().peer
     const two = person().peer
+    await saveContact(one.address, 'Alex', undefined, one.key)
+    await saveContact(two.address, 'Sam', undefined, two.key)
+    const grant = (address: string) => readContacts().find((c) => c.address === address)!.requestGrant!
     const publish = vi.fn().mockResolvedValue('ok')
     vi.spyOn(nostr, 'sharedNostrPool').mockReturnValue({
       ensureRelay: async () => ({ publish }),
     } as unknown as ReturnType<typeof nostr.sharedNostrPool>)
-    const ask = () => session.publish(peer.address, one, 600, 'Coffee')
+    const ask = () => session.publish(peer.address, one, 600, 'Coffee', grant(one.address))
     const first = ask()
     await expect(ask()).resolves.toBe(false)
     await expect(first).resolves.toBe(true)
     const sent = publish.mock.calls.length
     expect(sent).toBeGreaterThan(0)
-    await expect(session.publish(peer.address, two, 600, 'Coffee')).resolves.toBe(true)
+    await expect(session.publish(peer.address, two, 600, 'Coffee', grant(two.address))).resolves.toBe(true)
     expect(publish).toHaveBeenCalledTimes(sent * 2)
     await vi.advanceTimersByTimeAsync(10_000)
     await expect(ask()).resolves.toBe(true)
@@ -107,6 +112,61 @@ describe('contact requests', () => {
     expect(publish).toHaveBeenCalledTimes(sent * 4)
     session.close()
     await expect(ask()).rejects.toThrow()
+  })
+
+  it.each(['revoke', 'reverify', 'rename'])(
+    'checks the reviewed permission after a relay connects: %s',
+    async (edit) => {
+      const { request, session } = await payment()
+      const { address, key } = request.from
+      const grant = readContacts()[0].requestGrant!
+      const publish = vi.fn().mockResolvedValue('ok')
+      let connect!: () => void
+      const ready = new Promise<void>((resolve) => (connect = resolve))
+      vi.spyOn(nostr, 'sharedNostrPool').mockReturnValue({
+        ensureRelay: () => ready.then(() => ({ publish })),
+      } as unknown as ReturnType<typeof nostr.sharedNostrPool>)
+      const pending = session.publish(request.to.address, request.from, 600, 'Coffee', grant)
+      if (edit === 'rename') {
+        expect(await saveContact(address, 'Sam', address)).toBe(true)
+        connect()
+        await expect(pending).resolves.toBe(true)
+        expect(publish).toHaveBeenCalled()
+      } else {
+        expect(await saveContact(address, 'Alex', address, null)).toBe(true)
+        if (edit === 'reverify') expect(await saveContact(address, 'Alex', address, key)).toBe(true)
+        connect()
+        await expect(pending).rejects.toThrow()
+        expect(publish).not.toHaveBeenCalled()
+      }
+    },
+  )
+
+  it('waits for the revoking tab’s revision before handing a request to the relay', async () => {
+    const { request, session } = await payment()
+    const { address } = request.from
+    const grant = readContacts()[0].requestGrant!
+    const snapshot = () => Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)!]))
+    const before = snapshot()
+    expect(await saveContact(address, 'Alex', address, null)).toBe(true)
+    const after = snapshot()
+    const restore = (snapshot: Record<string, string>) => {
+      localStorage.clear()
+      for (const [k, v] of Object.entries(snapshot)) localStorage.setItem(k, v)
+    }
+    restore(before)
+    const publish = vi.fn().mockResolvedValue('ok')
+    vi.spyOn(nostr, 'sharedNostrPool').mockReturnValue({
+      ensureRelay: async () => ({ publish }),
+    } as unknown as ReturnType<typeof nostr.sharedNostrPool>)
+    const listen = vi.spyOn(window, 'addEventListener')
+    const pending = session.publish(request.to.address, request.from, 600, 'Coffee', grant)
+    await vi.waitFor(() => expect(listen).toHaveBeenCalledWith('storage', expect.any(Function)))
+    restore(after)
+    window.dispatchEvent(new StorageEvent('storage', { key: 'contacts.revision' }))
+    await expect(pending).rejects.toThrow()
+    expect(publish).not.toHaveBeenCalled()
+    expect(localStorage.getItem('contacts.revision')).toBe(after['contacts.revision'])
   })
 
   it('never restores consent from an address book snapshot saved by a stale tab', async () => {
@@ -181,6 +241,24 @@ describe('contact requests', () => {
     expect(wallet.send).not.toHaveBeenCalled()
   })
 
+  it('drops a first decline that waited through reset and pairing with the same contact again', async () => {
+    const { request, session } = await payment()
+    expect(localStorage.getItem('wallet.contactGeneration')).toBeNull()
+    let release!: () => void
+    const ready = new Promise<void>((resolve) => (release = resolve))
+    vi.stubGlobal('navigator', {
+      locks: { request: (name: string, run: () => void) => (name === 'wallet.contacts' ? run() : ready.then(run)) },
+    })
+    const pending = declineRequest(request, session)
+    await clearStorage()
+    expect(await saveContact(request.from.address, 'Alex', undefined, request.from.key)).toBe(true)
+    release()
+    await expect(pending).rejects.toBeInstanceOf(RequestUnavailableError)
+    expect(decision(request)).toBeUndefined()
+    await declineRequest(request, session)
+    expect(decision(request)).toBe('declined')
+  })
+
   it('rejects request decisions without Web Locks before funding or recording a decision', async () => {
     const { request, wallet, pay, session } = await payment()
     vi.stubGlobal('navigator', {})
@@ -189,6 +267,15 @@ describe('contact requests', () => {
     expect(decision(request)).toBeUndefined()
     expect(wallet.getSpendableVtxos).not.toHaveBeenCalled()
     expect(wallet.send).not.toHaveBeenCalled()
+  })
+
+  it('discards late activity when storage is no longer readable', () => {
+    const current = trackContactPayment()!
+    expect(current()).toBe(true)
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+      throw new Error('Storage unavailable')
+    })
+    expect(current()).toBe(false)
   })
 
   it('refuses to decide a request without the shared revision database', async () => {

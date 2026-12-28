@@ -9,7 +9,7 @@ import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { FlowContext, type SendInfo } from '../../../providers/flow'
 import { LimitsContext } from '../../../providers/limits'
-import { NavigationContext } from '../../../providers/navigation'
+import { NavigationContext, Pages } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
 import { BackupContext } from '../../../providers/backup'
 import { readContacts, readRecents } from '../../../lib/contacts'
@@ -114,6 +114,7 @@ describe('Send details refresh', () => {
     send: () => Promise<string>,
     sendInfo: SendInfo = { arkAddress: 'tark1destination', satoshis: 1_000 },
     backupContacts = vi.fn(() => Promise.resolve()),
+    inbox = contactSession,
   ) =>
     render(
       <NavigationContext.Provider value={mockNavigationContextValue}>
@@ -126,7 +127,7 @@ describe('Send details refresh', () => {
                     value={{
                       ...mockWalletContextValue,
                       balance: 10_000,
-                      contactSession,
+                      contactSession: inbox,
                       reloadWallet,
                       svcWallet: { ...mockSvcWallet, send } as any,
                     }}
@@ -193,6 +194,8 @@ describe('Send details refresh', () => {
     fireEvent.click(await screen.findByText('Tap to Sign'))
     await waitFor(() => expect(pay).toHaveBeenCalledOnce())
     await request.mock.results[0].value
+    expect(await screen.findByText(/Check Activity in the original wallet/)).toBeVisible()
+    expect(screen.queryByText('Tap to Sign')).not.toBeInTheDocument()
     expect(readAllTransactionActivityMetadata()).toEqual({})
     expect(readRecents()).toEqual([])
     expect(reload).not.toHaveBeenCalled()
@@ -285,5 +288,117 @@ describe('Send details refresh', () => {
     const backupContacts = await sendWithTick({ address: 'alice@pay.example', name: 'Alice' })
     expect(readContacts()).toEqual([])
     expect(backupContacts).not.toHaveBeenCalled()
+  })
+
+  const payWithContact = async (beforeWrite: () => void, inbox = contactSession) => {
+    localStorage.clear()
+    const owner = JSON.stringify({ pubkey: 'original' })
+    localStorage.setItem('wallet', owner)
+    const request = async (
+      name: string,
+      ...args: [LockGrantedCallback<unknown>] | [LockOptions, LockGrantedCallback<unknown>]
+    ) => {
+      if (name === 'wallet.contacts') beforeWrite()
+      return args.length === 1 ? args[0]({ name, mode: 'exclusive' }) : args[1]({ name, mode: 'shared' })
+    }
+    vi.stubGlobal('navigator', { locks: { request } })
+    const replace = vi.spyOn(mockNavigationContextValue, 'replace')
+    const reload = vi.fn(async () => {})
+    const send = vi.fn(async () => 'sent-once')
+    const backup = vi.fn(() => Promise.resolve())
+    renderArkSend(
+      reload,
+      send,
+      { arkAddress: ark, satoshis: 1000, saveAsContact: { address: ark, name: 'Alice' } },
+      backup,
+      inbox,
+    )
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(Pages.SendDetails, Pages.Wallet))
+    expect(readAllTransactionActivityMetadata()['sent-once']).toMatchObject({ destination: ark })
+    expect(screen.queryByText('Tap to Sign')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('header-back-btn')).not.toBeInTheDocument()
+    return { backup, send, reload, owner, replace }
+  }
+
+  it.each(['retry', 'reset', 'continue'])('isolates a failed contact save from the paid send: %s', async (action) => {
+    let blocked = true
+    const { backup, send, reload, owner, replace } = await payWithContact(() => {
+      if (blocked) throw new Error('Revision database unavailable')
+    })
+    expect(await screen.findByText(/Your payment was submitted/)).toBeVisible()
+    expect(readContacts()).toEqual([])
+    expect(backup).not.toHaveBeenCalled()
+    blocked = false
+    if (action === 'reset') {
+      localStorage.clear()
+      localStorage.setItem('wallet', owner)
+    }
+    fireEvent.click(screen.getByText(action === 'continue' ? 'Continue' : 'Retry saving contact'))
+    if (action === 'reset') {
+      expect(await screen.findByText(/Check Activity in the original wallet/)).toBeVisible()
+      expect(screen.queryByText('Retry saving contact')).not.toBeInTheDocument()
+    } else {
+      await waitFor(() => expect(replace).toHaveBeenCalledWith(Pages.SendSuccess, Pages.Wallet))
+    }
+    expect(readContacts()).toMatchObject(action === 'retry' ? [{ address: ark, name: 'Alice' }] : [])
+    expect(backup).toHaveBeenCalledTimes(action === 'retry' ? 1 : 0)
+    expect(reload).toHaveBeenCalledOnce()
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('cancels the queued contact save on wallet lock, retry = %s', async (retry) => {
+    const inbox = requests.createContactSession(generateSecretKey(), 'regtest')
+    let writes = 0
+    const { send, backup } = await payWithContact(() => {
+      if (retry && ++writes === 1) throw new Error('Revision database unavailable')
+      inbox.close()
+    }, inbox)
+    if (retry) fireEvent.click(await screen.findByText('Retry saving contact'))
+    expect(await screen.findByText(/Check Activity in the original wallet/)).toBeVisible()
+    expect(readContacts()).toEqual([])
+    expect(readRecents()).toEqual([])
+    expect(backup).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it.each(['before', 'after'])('keeps the send final when storage fills %s dispatch', async (when) => {
+    localStorage.clear()
+    let full = when === 'before'
+    const set = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (full) throw new DOMException('Storage full', 'QuotaExceededError')
+      set.call(this, key, value)
+    })
+    const send = vi.fn(async () => {
+      full = true
+      return 'sent-once'
+    })
+    const backup = vi.fn(() => Promise.resolve())
+    const reload = vi.fn(() => Promise.resolve())
+    renderArkSend(
+      reload,
+      send,
+      { arkAddress: ark, satoshis: 1000, saveAsContact: { address: ark, name: 'Alice' } },
+      backup,
+    )
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+    expect(await screen.findByText(/Your payment was submitted/)).toBeVisible()
+    expect(reload).toHaveBeenCalledOnce()
+    expect(screen.queryByText('Tap to Sign')).not.toBeInTheDocument()
+    expect(readAllTransactionActivityMetadata()).toEqual({})
+    expect(readContacts()).toEqual([])
+    expect(readRecents()).toEqual([])
+    expect(backup).not.toHaveBeenCalled()
+    if (when === 'before') {
+      expect(screen.getByText(/Add the payee in Contacts/)).toBeVisible()
+      expect(screen.queryByText('Retry saving contact')).not.toBeInTheDocument()
+    } else {
+      full = false
+      fireEvent.click(screen.getByText('Retry saving contact'))
+      await waitFor(() => expect(backup).toHaveBeenCalledOnce())
+      expect(readContacts()).toMatchObject([{ address: ark, name: 'Alice' }])
+    }
+    expect(send).toHaveBeenCalledOnce()
   })
 })

@@ -187,23 +187,33 @@ describe('wallet reset LNURL boundary', () => {
       await expect(wallet.resetWallet()).rejects.toThrow('post-clear failure')
     })
     expect(localStorage.getItem('reset-marker')).toBeNull()
+    expect(wallet.resetIncomplete).toBe(true)
     expect(mocks.service.clear).toHaveBeenCalledOnce()
     expect(mocks.service.walletRepository.clear).toHaveBeenCalledOnce()
     expect(mocks.service.contractRepository.clear).toHaveBeenCalledOnce()
     await act(() => wallet.resetWallet())
     expect(mocks.service.contractRepository.clear).toHaveBeenCalledTimes(2)
+    expect(wallet.resetIncomplete).toBe(false)
   })
 
   it('attempts both repository clears if the worker fails and preserves the failure for retry', async () => {
     await renderWallet()
+    act(() => wallet.dismissLoadError())
+    expect(wallet.dataReady).toBe(true)
     mocks.service.clear.mockRejectedValueOnce(new Error('worker clear failed'))
     await act(async () => {
       await expect(wallet.resetWallet()).rejects.toThrow('worker clear failed')
     })
     expect(mocks.service.walletRepository.clear).toHaveBeenCalledOnce()
     expect(mocks.service.contractRepository.clear).toHaveBeenCalledOnce()
+    expect(wallet.dataReady).toBe(false)
+    expect(wallet.resetIncomplete).toBe(true)
+    mocks.purge.mockRejectedValueOnce(new Error('retry failed'))
+    await expect(wallet.resetWallet()).rejects.toThrow('retry failed')
+    expect(wallet.resetIncomplete).toBe(true)
     await act(() => wallet.resetWallet())
     expect(mocks.service.clear).toHaveBeenCalledTimes(2)
+    expect(wallet.resetIncomplete).toBe(false)
   })
   it('leaves persisted wallet and service repositories intact when the preimage purge fails', async () => {
     await renderWallet()
@@ -230,6 +240,7 @@ describe('wallet reset LNURL boundary', () => {
 
     expect(session.signal.aborted).toBe(false)
     expect(wallet.contactSession).toBe(session)
+    expect(wallet.resetIncomplete).toBe(false)
     expect(navigator.serviceWorker.removeEventListener).not.toHaveBeenCalled()
   })
 
