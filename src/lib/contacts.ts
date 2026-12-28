@@ -45,41 +45,45 @@ function permissionFor({ address, requestGrant }: ContactRecord) {
   if (grant?.id === requestGrant && validRequestKey(grant.key)) return { requestGrant, requestKey: grant.key }
 }
 
+function storageFailure(error?: unknown): false {
+  // The wallet logger writes to the same storage, and browser error messages can include the key.
+  const full = error instanceof DOMException && error.name === 'QuotaExceededError'
+  console.error(full ? 'Contact storage quota exceeded' : 'Failed to update contact storage')
+  return false
+}
+
 function writeVerified(key: string, value: string | null): boolean {
   try {
     if (value === null) localStorage.removeItem(key)
     else localStorage.setItem(key, value)
-    return localStorage.getItem(key) === value
-  } catch {
-    return false
+    return localStorage.getItem(key) === value || storageFailure()
+  } catch (error) {
+    return storageFailure(error)
   }
 }
 
 function removeGrant(id: string) {
-  return writeVerified(GRANT_PREFIX + id, null) && writeVerified(REQUEST_KEY_PREFIX + id, null)
+  const unbound = writeVerified(GRANT_PREFIX + id, null)
+  const removed = writeVerified(REQUEST_KEY_PREFIX + id, null)
+  return unbound && removed
 }
 
 function revokeGrants(address: string) {
+  let revoked = true
   for (const key of Object.keys(localStorage)) {
-    if (
-      key.startsWith(GRANT_PREFIX) &&
-      localStorage.getItem(key) === address &&
-      !removeGrant(key.slice(GRANT_PREFIX.length))
-    )
-      return false
+    if (!key.startsWith(GRANT_PREFIX) || localStorage.getItem(key) !== address) continue
+    if (!removeGrant(key.slice(GRANT_PREFIX.length))) revoked = false
   }
-  return writeVerified(REQUEST_KEY_PREFIX + address, null)
+  return writeVerified(REQUEST_KEY_PREFIX + address, null) && revoked
 }
 
 function clearRequestKeys(): boolean {
-  try {
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(REQUEST_KEY_PREFIX) || key.startsWith(GRANT_PREFIX)) localStorage.removeItem(key)
-    }
-    return true
-  } catch {
-    return false
+  let cleared = true
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith(REQUEST_KEY_PREFIX) && !key.startsWith(GRANT_PREFIX)) continue
+    if (!writeVerified(key, null)) cleared = false
   }
+  return cleared
 }
 
 const readList = (key: string): ContactRecord[] => {
@@ -148,8 +152,8 @@ function contactWriter<Args extends unknown[]>(write: (...args: Args) => boolean
         }
         return write(...args)
       })
-    } catch {
-      return false
+    } catch (error) {
+      return storageFailure(error)
     }
   }
 }

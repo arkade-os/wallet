@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { waitForContactRevision } from '../../lib/contactLock'
 import {
   CONTACTS_KEY,
+  GRANT_PREFIX,
   REQUEST_KEY_PREFIX,
   contactDisplayName,
   forgetContact,
@@ -146,6 +147,23 @@ describe('contacts', () => {
     expect(readContacts()[0].requestKey).toBeUndefined()
   })
 
+  it('still removes request keys if a grant cannot be deleted', async () => {
+    await saveContact(ark, 'Alex', undefined, 'aa'.repeat(32))
+    const grant = Object.keys(localStorage).find((key) => key.startsWith(GRANT_PREFIX))!
+    localStorage.setItem(REQUEST_KEY_PREFIX + ark, 'old')
+    const remove = Storage.prototype.removeItem
+    const hook = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key) {
+      if (key === grant) throw new DOMException(ark, 'SecurityError')
+      remove.call(this, key)
+    })
+    expect(await forgetContact(ark)).toBe(false)
+    expect(Object.keys(localStorage).some((key) => key.startsWith(REQUEST_KEY_PREFIX))).toBe(false)
+    expect(readContacts()).toMatchObject([{ address: ark, requestKey: undefined }])
+    hook.mockRestore()
+    expect(await forgetContact(ark)).toBe(true)
+    expect(localStorage.getItem(grant)).toBeNull()
+  })
+
   it('reads the latest verified list inside the same lock for edits and sent history', async () => {
     await saveContact(alice, 'Alice')
     await saveContact(ark, 'Alex')
@@ -194,13 +212,43 @@ describe('contacts', () => {
     expect(read).toHaveBeenCalledOnce()
   })
 
-  it('refuses to write a stale snapshot if a committed revision never arrives', async () => {
+  it.each([undefined, 1])('refuses stale data without a matching reset (last reset %s)', async (cleared) => {
     vi.useFakeTimers()
     const write = vi.fn()
-    const waiting = expect(waitForContactRevision(1).then(write)).rejects.toThrow('out of sync')
+    const waiting = expect(waitForContactRevision(2, cleared).then(write)).rejects.toThrow('out of sync')
     await vi.runAllTimersAsync()
     await waiting
     expect(write).not.toHaveBeenCalled()
+  })
+
+  it('accepts a reset without a marker only after the cleared address book reaches this tab', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem('contacts.revision', '1')
+    await saveContact(alice, 'Alice')
+    const ready = vi.fn()
+    const pending = waitForContactRevision(2, 2).then(ready)
+    localStorage.removeItem('contacts.revision')
+    window.dispatchEvent(new StorageEvent('storage'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ready).not.toHaveBeenCalled()
+    localStorage.clear()
+    window.dispatchEvent(new StorageEvent('storage'))
+    await pending
+    expect(ready).toHaveBeenCalledOnce()
+    expect(localStorage.getItem('contacts.revision')).toBe('2')
+  })
+
+  it('refuses the first edit after reset until it can restore the revision', async () => {
+    const write = vi.fn()
+    const fail = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    await expect(waitForContactRevision(2, 2).then(write)).rejects.toThrow('Storage full')
+    expect(write).not.toHaveBeenCalled()
+    fail.mockRestore()
+    await waitForContactRevision(2, 2).then(write)
+    expect(write).toHaveBeenCalledOnce()
+    expect(localStorage.getItem('contacts.revision')).toBe('2')
   })
 
   it('withholds both permissions when an older version saved a duplicate key', async () => {
@@ -335,6 +383,16 @@ describe('contacts', () => {
     expect(sendDestination({ recipient: undefined, address: bitcoin, invoice })).toBe(bitcoin)
   })
 
+  it('reports a quota failure without logging the storage key, contact or browser error', async () => {
+    await saveContact(alice, 'Alice')
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key) => {
+      throw new DOMException(key + alice, 'QuotaExceededError')
+    })
+    expect(await saveContact(alice, 'New')).toBe(false)
+    expect(vi.mocked(console.error).mock.calls).toEqual([['Contact storage quota exceeded']])
+    expect(readContacts()[0].name).toBe('Alice')
+  })
+
   it('ignores malformed stored records and storage failures', async () => {
     localStorage.setItem('contacts', '{bad json')
     expect(readContacts()).toEqual([])
@@ -345,6 +403,7 @@ describe('contacts', () => {
       throw new Error('storage unavailable')
     })
     await expect(recordSentRecent(alice, 0)).resolves.toBe(false)
+    expect(vi.mocked(console.error).mock.calls).toEqual([['Failed to update contact storage']])
   })
 
   it('migrates pre-split unnamed contacts into recents', async () => {

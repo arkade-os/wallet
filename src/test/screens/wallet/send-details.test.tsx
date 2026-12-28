@@ -227,18 +227,18 @@ describe('Send details refresh', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('holds the shared lock until the worker replies to an ordinary send', async () => {
-    let held = false
+  it.each(['shared', 'exclusive'])('holds the %s payment lock until the worker replies', async (mode) => {
+    let held: LockMode | undefined
     const request = async (
       name: string,
       ...args: [LockGrantedCallback<unknown>] | [LockOptions, LockGrantedCallback<unknown>]
     ) => {
       if (args.length === 1) return args[0]({ name, mode: 'exclusive' })
-      held = true
+      if (name === 'wallet.send') held = args[0].mode
       try {
-        return await args[1]({ name, mode: 'shared' })
+        return await args[1]({ name, mode: args[0].mode ?? 'exclusive' })
       } finally {
-        held = false
+        if (name === 'wallet.send') held = undefined
       }
     }
     vi.stubGlobal('navigator', { locks: { request } })
@@ -247,15 +247,20 @@ describe('Send details refresh', () => {
       done = resolve
     })
     const send = vi.fn(() => pending)
-    renderArkSend(
-      vi.fn(async () => {}),
-      send,
-    )
+    const pay = vi.spyOn(requests, 'payRequest').mockImplementationOnce(() => pending)
+    const reload = vi.fn(async () => {})
+    renderArkSend(reload, send, {
+      arkAddress: ark,
+      satoshis: 1000,
+      contactRequest: mode === 'exclusive' ? payment : undefined,
+    })
     fireEvent.click(await screen.findByText('Tap to Sign'))
-    await waitFor(() => expect(send).toHaveBeenCalledOnce())
-    expect(held).toBe(true)
+    await waitFor(() => expect(mode === 'exclusive' ? pay : send).toHaveBeenCalledOnce())
+    expect(mode === 'exclusive' ? send : pay).not.toHaveBeenCalled()
+    expect(held).toBe(mode)
     done('txid')
-    await waitFor(() => expect(held).toBe(false))
+    await waitFor(() => expect(held).toBeUndefined())
+    expect(reload).toHaveBeenCalledOnce()
   })
 
   const sendWithTick = async (saveAsContact: SendInfo['saveAsContact']) => {
