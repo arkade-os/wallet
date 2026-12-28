@@ -42,11 +42,16 @@ export const clearLnurlPaymentsForReset = (
         await repository.clear()
         guard.validate(true)
       } catch (error) {
-        if (guard.current() && payments.length) {
-          repository.reopenWrites()
-          await repository.upsert(payments)
+        try {
+          if (guard.current() && payments.length) {
+            repository.reopenWrites()
+            await repository.upsert(payments)
+          }
+          // Advancing the cursor without its rows would make sync skip the missing payments.
+          if (guard.current() && watermarks !== null) localStorage.setItem(LNURL_WATERMARKS_STORAGE_KEY, watermarks)
+        } catch (restoreError) {
+          console.error('Failed to restore LNURL history after reset was blocked', restoreError)
         }
-        if (guard.current() && watermarks !== null) localStorage.setItem(LNURL_WATERMARKS_STORAGE_KEY, watermarks)
         throw error
       }
     },

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { LNURL_WATERMARKS_STORAGE_KEY } from '../../lib/storageKeys'
 import { readWalletFromStorage, saveWalletToStorage } from '../../lib/storage'
-import type { LnurlPaymentStore, StoredPayment } from '@arkade-os/lnurl-client'
+import { syncPayments, type LnurlPaymentStore, type StoredPayment } from '@arkade-os/lnurl-client'
 import { TxType, type ArkTransaction } from '@arkade-os/sdk'
 import {
   clearLnurlPaymentsForReset,
@@ -106,6 +106,54 @@ describe('lnurl watermarks', () => {
       expect(await repository.all()).toEqual([old, makePayment('new')])
     },
   )
+
+  it.each(['payments', 'cursor'])('keeps the veto and resyncs when restoring the %s fails', async (part) => {
+    const repository = createLnurlPaymentRepository(createMemoryStore())
+    saveWalletToStorage({ nextRollover: 1, pubkey: 'original' })
+    const owner = readWalletFromStorage()
+    const old = makePayment('old')
+    await repository.upsert([old])
+    await repository.writeWatermark(SERVER_A, ALICE, old.createdAt + 1)
+    const veto = new Error('pending payment')
+    const failure = new Error('storage full')
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const write = Storage.prototype.setItem
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (part === 'cursor' && key === LNURL_WATERMARKS_STORAGE_KEY) throw failure
+      write.call(this, key, value)
+    })
+    if (part === 'payments') vi.spyOn(repository, 'upsert').mockRejectedValueOnce(failure)
+    try {
+      await expect(
+        clearLnurlPaymentsForReset(repository, () => {
+          if (localStorage.getItem(LNURL_WATERMARKS_STORAGE_KEY) === null) throw veto
+        }),
+      ).rejects.toBe(veto)
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('LNURL'), failure)
+    } finally {
+      spy.mockRestore()
+      log.mockRestore()
+    }
+    expect(readWalletFromStorage()).toEqual(owner)
+    expect(repository.writesClosed()).toBe(false)
+    expect(await repository.all()).toEqual(part === 'payments' ? [] : [old])
+    expect(await repository.readWatermark(SERVER_A, ALICE)).toBeUndefined()
+    const source = { handle: old.handle, domain: old.domain, lightningAddress: ALICE }
+    const entry = { ...old, kind: 'bolt11' as const, paymentHash: old.identifier, pr: 'invoice' }
+    const result = await syncPayments([{ ...source, baseUrl: SERVER_A, token: 'test' }], {
+      store: repository,
+      client: () => ({
+        listPayments: async (_, __, opts) => ({
+          source,
+          payments: (opts?.since ?? 0) <= old.createdAt ? [entry] : [],
+          nextSince: old.createdAt + 1,
+        }),
+      }),
+    })
+    expect(result).toEqual({ synced: 1, failures: [] })
+    expect(await repository.all()).toEqual([old])
+    expect(await repository.readWatermark(SERVER_A, ALICE)).toBe(old.createdAt + 1)
+  })
 
   it('restores the installation ID if the wallet write fails after the purge', async () => {
     const repository = createLnurlPaymentRepository(createMemoryStore())
