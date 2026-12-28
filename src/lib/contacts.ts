@@ -21,6 +21,7 @@ export type Recent = Omit<Contact, 'name' | 'requestKey'>
 
 export const CONTACTS_KEY = 'contacts'
 export const REQUEST_KEY_PREFIX = 'contacts.requestKey.v1.'
+const GRANT_PREFIX = 'contacts.requestGrant.v1.'
 const RECENTS_KEY = 'recents'
 const SPLIT_KEY = 'contacts.split.v1'
 
@@ -28,19 +29,23 @@ export const validRequestKey = (key: unknown): key is string => typeof key === '
 
 type ContactRecord = Contact & { requestGrant?: string }
 
-// Forgetting and re-adding the same address can race the second write of a code exchange.
-function requestKeyFor({ address, requestGrant }: ContactRecord): string | undefined {
+// The address binding exists before the list write. Forget can cancel it even while the key write is pending.
+function permissionFor({ address, requestGrant }: ContactRecord) {
   if (!requestGrant || typeof requestGrant !== 'string') return
+  if (getStorageItem(GRANT_PREFIX + requestGrant, undefined, (value) => value) === address) {
+    const key = getStorageItem(REQUEST_KEY_PREFIX + requestGrant, undefined, (value) => value)
+    return { requestGrant, requestKey: validRequestKey(key) ? key : undefined }
+  }
+  // Earlier previews kept the matching ID and key in one per-address slot.
   const grant = getStorageItem<{ id: unknown; key: unknown } | undefined>(
     REQUEST_KEY_PREFIX + address,
     undefined,
     JSON.parse,
   )
-  if (grant?.id === requestGrant && validRequestKey(grant.key)) return grant.key
+  if (grant?.id === requestGrant && validRequestKey(grant.key)) return { requestGrant, requestKey: grant.key }
 }
 
-function setRequestKey(address: string, value: string | null): boolean {
-  const key = REQUEST_KEY_PREFIX + address
+function writePermission(key: string, value: string | null): boolean {
   try {
     if (value === null) localStorage.removeItem(key)
     else localStorage.setItem(key, value)
@@ -50,9 +55,20 @@ function setRequestKey(address: string, value: string | null): boolean {
   }
 }
 
+function removeGrant(id: string) {
+  return writePermission(GRANT_PREFIX + id, null) && writePermission(REQUEST_KEY_PREFIX + id, null)
+}
+
+function revokeGrant({ address, requestGrant }: ContactRecord) {
+  if (requestGrant && !removeGrant(requestGrant)) return false
+  return writePermission(REQUEST_KEY_PREFIX + address, null)
+}
+
 function clearRequestKeys(): boolean {
   try {
-    for (const key of Object.keys(localStorage)) if (key.startsWith(REQUEST_KEY_PREFIX)) localStorage.removeItem(key)
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(REQUEST_KEY_PREFIX) || key.startsWith(GRANT_PREFIX)) localStorage.removeItem(key)
+    }
     return true
   } catch {
     return false
@@ -72,8 +88,8 @@ const readList = (key: string): ContactRecord[] => {
         Number.isFinite(item.lastSentAt),
     )
     .map((item) => {
-      const requestKey = key === CONTACTS_KEY ? requestKeyFor(item) : undefined
-      return { ...item, requestKey, requestGrant: requestKey ? item.requestGrant : undefined }
+      const permission = key === CONTACTS_KEY ? permissionFor(item) : undefined
+      return { ...item, requestKey: permission?.requestKey, requestGrant: permission?.requestGrant }
     })
     .sort((a, b) => b.lastSentAt - a.lastSentAt || a.address.localeCompare(b.address))
 }
@@ -142,6 +158,7 @@ export function readContacts(): Contact[] {
   }))
 }
 
+/** Replaces the address book without request permissions. Use saveContact for edits. */
 export function saveContacts(contacts: Contact[]): boolean {
   return writeList(CONTACTS_KEY, withoutRequestKeys(contacts))
 }
@@ -213,11 +230,10 @@ export function saveContact(
   const previous = contacts.find((contact) => contact.address === (previousAddress ?? target))
   if (requestKey && contacts.some((c) => c.requestKey === requestKey && c.address !== target)) return false
   if (requestKey && previous?.requestKey && previous.requestKey !== requestKey) return false
-  if (previousAddress && previousAddress !== target && !setRequestKey(previousAddress, null)) return false
-  if (requestKey === null && !setRequestKey(target, null)) return false
+  const keepGrant = previous?.address === target && (requestKey === undefined || requestKey === previous.requestKey)
+  if (previous && !keepGrant && !revokeGrant(previous)) return false
   const seen = [...readRecents(), ...contacts].find((item) => item.address === target)
   const remaining = contacts.filter((contact) => ![target, previousAddress].includes(contact.address))
-  const keepGrant = requestKey === undefined && previous?.address === target
   const requestGrant = keepGrant ? previous.requestGrant : requestKey ? newRequestId() : undefined
   const next = [
     ...remaining,
@@ -231,17 +247,25 @@ export function saveContact(
       lastSentAt: previous?.lastSentAt ?? seen?.lastSentAt ?? 0,
     },
   ]
-  if (!writeList(CONTACTS_KEY, next)) return false
-  if (!requestKey) return true
-  if (!setRequestKey(target, JSON.stringify({ id: requestGrant, key: requestKey }))) return false
-  return readContactRecords().some((c) => c.address === target && c.requestGrant === requestGrant)
+  if (!requestKey || !requestGrant || keepGrant) return writeList(CONTACTS_KEY, next)
+  if (!writePermission(GRANT_PREFIX + requestGrant, target)) return false
+  const saved =
+    writeList(CONTACTS_KEY, next) &&
+    writePermission(REQUEST_KEY_PREFIX + requestGrant, requestKey) &&
+    readContactRecords().some(
+      (c) => c.address === target && c.requestGrant === requestGrant && c.requestKey === requestKey,
+    )
+  if (!saved) removeGrant(requestGrant)
+  return saved
 }
 
 export function forgetContact(address: string): boolean {
-  if (!setRequestKey(address, null)) return false
+  const contacts = readContactRecords()
+  const target = contacts.find((contact) => contact.address === address)
+  if (target && !revokeGrant(target)) return false
   return writeList(
     CONTACTS_KEY,
-    readContactRecords().filter((contact) => contact.address !== address),
+    contacts.filter((contact) => contact.address !== address),
   )
 }
 

@@ -398,7 +398,7 @@ export default function SendDetails() {
   }
 
   const handleContinue = async () => {
-    if (!details || !svcWallet || pricing || operatorError) return
+    if (!details || !svcWallet || sending || pricing || operatorError) return
     if (!isAssetSend && (!details.total || !details.satoshis)) return
     if (isAssetSend && !arkAddress) {
       setError(t('send.assetsOnlyToArkade'))
@@ -408,6 +408,21 @@ export default function SendDetails() {
     setNotice('')
     setSending(true)
 
+    try {
+      if (!navigator.locks) return await submit(details, svcWallet)
+      // Other sends can run together, but cannot spend a request's inputs between preflight and worker selection.
+      const mode = sendInfo.contactRequest ? 'exclusive' : 'shared'
+      await navigator.locks.request('wallet.send', { mode, ifAvailable: true }, (lock) => {
+        if (lock) return submit(details, svcWallet)
+        setNotice(t('send.paymentInProgress'))
+        setSending(false)
+      })
+    } catch (error) {
+      handleError(error)
+    }
+  }
+
+  const submit = async (details: DetailsProps, wallet: NonNullable<typeof svcWallet>) => {
     const request = sendInfo.contactRequest
     if (request) {
       try {
@@ -425,7 +440,7 @@ export default function SendDetails() {
           request.amount !== satoshis
         )
           throw new RequestUnavailableError()
-        const txid = await payRequest(request, contactSession, svcWallet, operatorInfo)
+        const txid = await payRequest(request, contactSession, wallet, operatorInfo)
         if (!txid) return handleError(t('requests.submitted'))
         return handleTxid(txid)
       } catch (error) {
@@ -440,25 +455,25 @@ export default function SendDetails() {
 
     if (isAssetSend && arkAddress) {
       if (!sendInfo.assets || sendInfo.assets.length === 0) return handleError('Missing assets list')
-      payAssets(arkAddress, sendInfo.assets).catch(handleError)
+      return payAssets(arkAddress, sendInfo.assets)
     } else if (lnurlRoute && details.destination === lnUrl) {
-      payLnurl(pendingLnSend!, lnUrl!).catch(handleError)
+      return payLnurl(pendingLnSend!, lnUrl!)
     } else if (lnurlRoute && !address) {
       return handleError(t('send.sendingOffchainNotAllowed'))
     } else if (arkAddress) {
       if (!details.total) return handleError(t('send.missingTotalAmount'))
-      sendOffChain(svcWallet, details.total, arkAddress).then(handleTxid).catch(handleError)
+      return sendOffChain(wallet, details.total, arkAddress).then(handleTxid)
     } else if (invoice && pendingLnSend) {
       // RFQ Lightning send. The address the rail funds is the wallet's OWN
       // derivation of the lockup covenant (the client refuses a mismatched
       // quote), so funding it IS the acceptance — no further message exists.
-      payLightning(pendingLnSend, invoice).catch(handleError)
+      return payLightning(pendingLnSend, invoice)
     } else if (address) {
       if (!details.total) return handleError(t('send.missingTotalAmount'))
       if (!details.satoshis) return handleError(t('send.missingSatoshisAmount'))
       // Blanked by the limit, not by routing: every rail fails `quoteIsForThisSend`.
       if (!details.destination) return handleError('On-chain sends are not permitted on this account')
-      payOnchain(address, details).catch(handleError)
+      return payOnchain(address, details)
     }
   }
 

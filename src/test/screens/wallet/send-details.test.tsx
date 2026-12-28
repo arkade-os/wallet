@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 import { Currencies } from '../../../lib/types'
@@ -99,6 +99,10 @@ describe('Send details amount hierarchy', () => {
 })
 
 describe('Send details refresh', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   const renderArkSend = (
     reloadWallet: () => Promise<void>,
     send: () => Promise<string>,
@@ -160,6 +164,51 @@ describe('Send details refresh', () => {
   })
 
   const ark = fixtures.lib.address.ark[0].address
+  it.each(['shared', 'exclusive'])('keeps signing available when the %s payment lock is busy', async (mode) => {
+    const request = vi.fn(async (_: string, _options: LockOptions, run: LockGrantedCallback<unknown>) => run(null))
+    vi.stubGlobal('navigator', { locks: { request } })
+    const peer = { address: ark, key: 'aa'.repeat(32) }
+    const payment = { id: 'ticket', amount: 1000, created: 1, from: peer, to: peer, note: 'Ticket' }
+    const send = vi.fn(async () => 'txid')
+    renderArkSend(
+      vi.fn(async () => {}),
+      send,
+      { arkAddress: ark, satoshis: 1000, contactRequest: mode === 'exclusive' ? payment : undefined },
+    )
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+    expect(request).toHaveBeenCalledWith('wallet.send', { mode, ifAvailable: true }, expect.any(Function))
+    expect(await screen.findByText('Another payment is in progress. Try again when it finishes.')).toBeVisible()
+    expect(screen.getByText('Tap to Sign')).toBeEnabled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('holds the shared lock until the worker replies to an ordinary send', async () => {
+    let held = false
+    const request = async (_: string, _options: LockOptions, run: LockGrantedCallback<unknown>) => {
+      held = true
+      try {
+        await run({ name: 'wallet.send', mode: 'shared' })
+      } finally {
+        held = false
+      }
+    }
+    vi.stubGlobal('navigator', { locks: { request } })
+    let done!: (id: string) => void
+    const pending = new Promise<string>((resolve) => {
+      done = resolve
+    })
+    const send = vi.fn(() => pending)
+    renderArkSend(
+      vi.fn(async () => {}),
+      send,
+    )
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(held).toBe(true)
+    done('txid')
+    await waitFor(() => expect(held).toBe(false))
+  })
+
   const sendWithTick = async (saveAsContact: SendInfo['saveAsContact']) => {
     localStorage.clear()
     const reloadWallet = vi.fn(() => Promise.resolve())

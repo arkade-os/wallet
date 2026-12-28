@@ -32,6 +32,18 @@ const baseTx = {
   type: 'sent' as const,
 }
 
+function beforePermissionWrite(run: () => void) {
+  const setItem = Storage.prototype.setItem
+  const hook = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, name, value) {
+    if (name.startsWith(REQUEST_KEY_PREFIX)) {
+      hook.mockRestore()
+      run()
+    }
+    setItem.call(this, name, value)
+  })
+  return hook
+}
+
 describe('contacts', () => {
   beforeEach(() => localStorage.clear())
   afterEach(() => localStorage.clear())
@@ -75,14 +87,9 @@ describe('contacts', () => {
   it.each(['during', 'after'])('does not grant requests to a plain contact re-added %s a delayed code save', (when) => {
     const key = 'aa'.repeat(32)
     expect(saveContact(ark, 'Old')).toBe(true)
-    const setItem = Storage.prototype.setItem
-    const hook = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, name, value) {
-      if (name.startsWith(REQUEST_KEY_PREFIX)) {
-        hook.mockRestore()
-        forgetContact(ark)
-        if (when === 'during') saveRecentAsContact(ark, 'New')
-      }
-      setItem.call(this, name, value)
+    beforePermissionWrite(() => {
+      forgetContact(ark)
+      if (when === 'during') saveRecentAsContact(ark, 'New')
     })
     const saved = saveContact(ark, 'Old', ark, key)
     if (when === 'after') expect(saveRecentAsContact(ark, 'New')).toBe(true)
@@ -94,6 +101,63 @@ describe('contacts', () => {
     expect(readContacts()[0].requestKey).toBe(key)
   })
 
+  it('keeps a pending verification through an unrelated contact edit', () => {
+    const key = 'aa'.repeat(32)
+    saveContact(alice, 'Alice')
+    beforePermissionWrite(() => {
+      saveContact(alice, 'Alicia')
+      recordSentRecent(alice)
+    })
+    expect(saveContact(ark, 'Alex', undefined, key)).toBe(true)
+    expect(readContacts()).toMatchObject([
+      { name: 'Alicia', sendCount: 1 },
+      { name: 'Alex', requestKey: key },
+    ])
+  })
+
+  it('cannot reactivate a forgotten grant when a third tab restores the pending row', () => {
+    let stale = ''
+    beforePermissionWrite(() => {
+      saveContact(alice, 'Alice')
+      stale = localStorage.getItem(CONTACTS_KEY)!
+      forgetContact(ark)
+      saveRecentAsContact(ark, 'New')
+      localStorage.setItem(CONTACTS_KEY, stale)
+    })
+    const saved = saveContact(ark, 'Old', undefined, 'aa'.repeat(32))
+    expect(stale).toBeTruthy()
+    expect(readContacts().find((c) => c.address === ark)?.requestKey).toBeUndefined()
+    expect(saved).toBe(false)
+  })
+
+  it('keeps the existing permission when verifying the same code under a storage quota', () => {
+    const key = 'aa'.repeat(32)
+    expect(saveContact(ark, 'Alex', undefined, key)).toBe(true)
+    const fail = vi.fn(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    const hook = beforePermissionWrite(fail)
+    const saved = saveContact(ark, 'Alexandra', ark, key)
+    hook.mockRestore()
+    expect(readContacts()).toMatchObject([{ name: 'Alexandra', requestKey: key }])
+    expect(saved).toBe(true)
+    expect(fail).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('a late save cannot revoke a successful verification, reconnected = %s', (reconnect) => {
+    const key = 'aa'.repeat(32)
+    const newerKey = reconnect ? 'bb'.repeat(32) : key
+    let newerSaved = false
+    beforePermissionWrite(() => {
+      if (reconnect) forgetContact(ark)
+      newerSaved = saveContact(ark, 'New', undefined, newerKey)
+    })
+    const olderSaved = saveContact(ark, 'Old', undefined, key)
+    expect(newerSaved).toBe(true)
+    expect(olderSaved).toBe(false)
+    expect(readContacts()).toMatchObject([{ name: 'New', requestKey: newerKey }])
+  })
+
   it('ignores a permission from an older preview with no matching contact binding', () => {
     localStorage.setItem(REQUEST_KEY_PREFIX + ark, 'aa'.repeat(32))
     localStorage.setItem(CONTACTS_KEY, JSON.stringify([{ address: ark, name: 'Alex', sendCount: 0, lastSentAt: 0 }]))
@@ -102,10 +166,20 @@ describe('contacts', () => {
 
   it('keeps the saved contact but rejects a malformed key even when its grant ID matches', () => {
     expect(saveContact(ark, 'Alex', undefined, 'aa'.repeat(32))).toBe(true)
-    const grant = REQUEST_KEY_PREFIX + ark
-    const { id } = JSON.parse(localStorage.getItem(grant)!)
-    localStorage.setItem(grant, JSON.stringify({ id, key: 'invalid' }))
+    const grant = Object.keys(localStorage).find((key) => key.startsWith(REQUEST_KEY_PREFIX))!
+    localStorage.setItem(grant, 'invalid')
     expect(readContacts()).toMatchObject([{ address: ark, name: 'Alex', requestKey: undefined }])
+  })
+
+  it('can use and revoke a matching permission from the previous preview', () => {
+    const key = 'aa'.repeat(32)
+    const contact = { address: ark, name: 'Alex', lastSentAt: 0, sendCount: 0, requestGrant: 'previous' }
+    localStorage.setItem(CONTACTS_KEY, JSON.stringify([contact]))
+    localStorage.setItem(REQUEST_KEY_PREFIX + ark, JSON.stringify({ id: contact.requestGrant, key }))
+    expect(readContacts()[0].requestKey).toBe(key)
+    expect(saveContact(ark, 'Alex', ark, null)).toBe(true)
+    localStorage.setItem(CONTACTS_KEY, JSON.stringify([contact]))
+    expect(readContacts()[0].requestKey).toBeUndefined()
   })
 
   it('refuses to save a destination that cannot be reused', () => {

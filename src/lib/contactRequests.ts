@@ -378,8 +378,9 @@ type RequestLimits = Pick<OperatorInfo, 'dust' | 'vtxoMinAmount' | 'vtxoMaxAmoun
 // Bitcoin-only outputs can be below dust. The operator sets their allowed range separately.
 export function requestAmountError(amount: number, limits: RequestLimits) {
   if (limits.vtxoMaxAmount === 0n) return 'send.sendingOffchainNotAllowed'
-  if (amount < limits.vtxoMinAmount) return 'send.amountBelowMin'
-  if (limits.vtxoMaxAmount >= 0n && amount > limits.vtxoMaxAmount) return 'send.amountAboveMax'
+  const sats = BigInt(amount)
+  if (sats < limits.vtxoMinAmount) return 'send.amountBelowMin'
+  if (limits.vtxoMaxAmount >= 0n && sats > limits.vtxoMaxAmount) return 'send.amountAboveMax'
 }
 
 // The worker reports an impossible change output as a generic send error. Check before reserving,
