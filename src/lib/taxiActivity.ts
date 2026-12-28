@@ -1,8 +1,6 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import {
   type HeldEntry,
-  isTaxiActivity,
-  isTaxiActivityUnresolved,
   type PendingTaxiRecord,
   releaseTxidOf,
   type TaxiActivity,
@@ -12,7 +10,6 @@ import { atomicToUnits } from './assets'
 import { pluralSats } from './carrierActivity'
 import { prettyHide } from './format'
 import { translate, type TranslationDict } from './i18n'
-import { browserStorage } from './storage'
 import { taxiWallet } from './taxi'
 import type { CarrierReceiptRows } from './swapDisplay'
 import { Language, type Tx } from './types'
@@ -31,11 +28,57 @@ export interface TaxiActivityView {
 const { activity } = taxiWallet
 export const forgetTaxiActivity = activity.forget
 
-export const hasUnresolvedTaxiActivity = (network: string) => {
-  // The display reader silently drops unreadable rows. Switching operators erases them.
-  const rows: unknown = JSON.parse(browserStorage.getItem('taxiActivity') ?? '[]')
-  if (!Array.isArray(rows) || !rows.every(isTaxiActivity)) throw new Error('Unreadable Taxi activity')
-  return rows.some((r) => r.network === network && isTaxiActivityUnresolved(r))
+export const unverifiedRefundCopy = (records: TaxiActivity[]): string | undefined => {
+  if (
+    !records.length ||
+    records.some(
+      (r) =>
+        r.role !== 'sender' ||
+        r.state !== 'refunded' ||
+        r.returnsTo === 'receiver' ||
+        r.expectedReleaseTxid ||
+        r.releaseTxid,
+    )
+  )
+    return
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (
+      !key ||
+      /^(directTaxiPending|pending-asset-payment|taxi-input-reservations|taxi-collect-reservations):/.test(key)
+    )
+      return
+  }
+  return JSON.stringify(
+    { status: 'unverified', refunds: records },
+    [
+      'status',
+      'refunds',
+      'role',
+      'network',
+      'taxiUrl',
+      'transferId',
+      'mode',
+      'assetId',
+      'units',
+      'carrierSats',
+      'fare',
+      'currency',
+      'destination',
+      'returnsTo',
+      'lockupTxid',
+      'claimTxid',
+      'spentTxid',
+      'reportedReleaseTxid',
+      'state',
+      'submissionPhase',
+      'failureCode',
+      'failureDetail',
+      'updatedAt',
+      'createdAt',
+    ],
+    2,
+  )
 }
 
 export const useTaxiActivity = (network: string): TaxiActivity[] => {

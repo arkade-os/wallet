@@ -771,6 +771,14 @@ export const translations = {
       security: 'Security',
       operator: 'Operator',
       operatorActivityPending: 'Check your pending Taxi payment or return in Activity before switching operators.',
+      refundArchiveWarning: 'We can’t verify some older Taxi refunds. Only archive them if you received the funds.',
+      refundCopyInstructions: 'Save a copy and select it here. The wallet checks the file locally.',
+      refundCopyChecked: 'Your copy matches. The refunds remain unverified.',
+      refundSaveCopy: 'Save a private copy',
+      refundSelectCopy: 'Select saved copy',
+      refundCopyMismatch: 'This file is unreadable or does not match your refunds. Select the saved copy.',
+      refundSaveFailed: 'Could not save your copy. Try again.',
+      refundArchiveSwitch: 'Archive and switch',
       operatorBackupFailed: 'Backup to Nostr failed. Reload to use the operator saved on this device.',
       operatorFound: 'Operator found',
       operatorPaymentCheckFailed: "Couldn't check your payments. Review Send and Activity, then try again.",
@@ -1962,6 +1970,17 @@ export const translations = {
       operator: 'Operador',
       operatorActivityPending:
         'Revisa tu pago o devolución pendiente de Taxi en Actividad antes de cambiar de operador.',
+      refundArchiveWarning:
+        'No podemos verificar algunas devoluciones antiguas de Taxi. Archívalas solo si recibiste los fondos.',
+      refundCopyInstructions:
+        'Guarda una copia y selecciónala aquí. La billetera comprueba el archivo en tu dispositivo.',
+      refundCopyChecked: 'La copia coincide. Las devoluciones siguen sin verificar.',
+      refundSaveCopy: 'Guardar una copia privada',
+      refundSelectCopy: 'Seleccionar la copia guardada',
+      refundCopyMismatch:
+        'No se puede leer el archivo o no coincide con tus devoluciones. Selecciona la copia guardada.',
+      refundSaveFailed: 'No se pudo guardar la copia. Inténtalo de nuevo.',
+      refundArchiveSwitch: 'Archivar y cambiar de operador',
       operatorBackupFailed: 'El respaldo a Nostr falló. Recarga para usar el operador guardado en este dispositivo.',
       operatorFound: 'Operador encontrado',
       operatorPaymentCheckFailed: 'No se pudieron comprobar tus pagos. Revisa Enviar y Actividad e inténtalo de nuevo.',
@@ -3157,6 +3176,17 @@ export const translations = {
       operator: 'Operador',
       operatorActivityPending:
         'Confira o pagamento ou reembolso pendente do Taxi em Atividade antes de trocar de operador.',
+      refundArchiveWarning:
+        'Não conseguimos verificar alguns reembolsos antigos do Taxi. Só arquive se já recebeu os fundos.',
+      refundCopyInstructions:
+        'Salve uma cópia e selecione o arquivo aqui. A carteira confere o arquivo no dispositivo.',
+      refundCopyChecked: 'A cópia confere. Os reembolsos continuam sem verificação.',
+      refundSaveCopy: 'Salvar uma cópia privada',
+      refundSelectCopy: 'Selecionar cópia salva',
+      refundCopyMismatch:
+        'Não foi possível ler o arquivo ou ele não corresponde aos reembolsos. Selecione a cópia salva.',
+      refundSaveFailed: 'Não foi possível salvar a cópia. Tente de novo.',
+      refundArchiveSwitch: 'Arquivar e trocar de operador',
       operatorBackupFailed: 'Falha no backup do Nostr. Recarregue para usar o operador salvo neste dispositivo.',
       operatorFound: 'Operador encontrado',
       operatorPaymentCheckFailed:

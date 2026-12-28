@@ -2,13 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { translate } from '../../lib/i18n'
 import { taxiWallet } from '../../lib/taxi'
-import {
-  hasUnresolvedTaxiActivity,
-  taxiActivityTxids,
-  taxiActivityView,
-  useTaxiActivity,
-  type TaxiActivity,
-} from '../../lib/taxiActivity'
+import { taxiActivityTxids, taxiActivityView, useTaxiActivity, type TaxiActivity } from '../../lib/taxiActivity'
 import { Language } from '../../lib/types'
 
 const record = (over: Partial<TaxiActivity>): TaxiActivity => ({
@@ -55,8 +49,8 @@ it.for([
   onTestFinished(activity.forget)
   activity.record(record(fields))
   expect(activity.read('regtest')).toHaveLength(1)
-  expect(hasUnresolvedTaxiActivity('regtest')).toBe(pending)
-  expect(hasUnresolvedTaxiActivity('signet')).toBe(false)
+  expect(activity.unresolved('regtest')).toHaveLength(pending ? 1 : 0)
+  expect(activity.unresolved('signet')).toHaveLength(0)
 })
 
 describe('taxiActivityView', () => {

@@ -39,6 +39,7 @@ const emptySnapshot = () => EMPTY_SNAPSHOT
 const noSubscribe = () => () => {}
 
 interface ReceiverClaimsContextProps {
+  claimsClear: () => boolean
   /** Record a Taxi this wallet named in a request, so its claims are watched from now on. */
   remember: (taxi: RememberedTaxi) => void
   /** The `offerKey` of every verified delivery waiting to be claimed. */
@@ -52,6 +53,7 @@ interface ReceiverClaimsContextProps {
 }
 
 export const ReceiverClaimsContext = createContext<ReceiverClaimsContextProps>({
+  claimsClear: () => false,
   remember: (taxi) => void rememberReceiverTaxi(taxi),
   claimable: new Set(),
   openClaim: () => {},
@@ -200,9 +202,13 @@ export const ReceiverClaimsProvider = ({ children }: { children: ReactNode }) =>
   }
 
   const claimable = useMemo(() => new Set(offers.map(offerKey)), [offers])
+  const claimsClear = useCallback(() => {
+    const live = session?.snapshot()
+    return Boolean(live && !live.claims.busy && !live.claims.offers.length && !live.held.held.size)
+  }, [session])
   const value = useMemo(
-    () => ({ remember, claimable, openClaim, held, collect }),
-    [remember, claimable, openClaim, held, collect],
+    () => ({ remember, claimable, openClaim, held, collect, claimsClear }),
+    [remember, claimable, openClaim, held, collect, claimsClear],
   )
 
   return (

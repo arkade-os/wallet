@@ -122,7 +122,7 @@ pnpm install
 
 ### Taxi packages
 
-[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/7923a8df365d04d467dcd893b495b7b9044060df/packages/client/WALLET.md)
+[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/e4746b8c88c74a68422544fdb12b750d3c23cb6f/packages/client/WALLET.md)
 handles payment planning, reservation recovery, claim streams and returns.
 `src/lib/taxi.ts` binds it to browser storage, the network's configured service
 and chain height. Before writing payment state, the client checks the stored
@@ -149,6 +149,13 @@ someone else's refund can age out of your history. The wallet checks for
 pending payments again during the switch.
 If a delivery arrives during cleanup or the records are unreadable, it keeps
 the current operator.
+
+If you already received an older Taxi refund but the wallet lacks its signed
+payout ID, Settings can archive the unverified record during the switch.
+Save the private JSON file and select it again. The wallet checks it locally.
+Choose **Archive and switch** only if you received the funds. This removes
+the local history without confirming the refund. A new claim, pending
+payment or changed refund stops the switch.
 
 Close or reload older tabs before using Taxi after an upgrade. A tab still
 running the old Settings screen can erase shared payment records when it

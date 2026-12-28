@@ -11,7 +11,6 @@ import { forgetLnurlSends, lnurlSends, recordLnurlSend } from '../../lib/lnurlSe
 import { lnurlPaymentRepository } from '../../lib/lnurlPaymentRepository'
 import { readWalletFromStorage } from '../../lib/storage'
 import { taxiWallet } from '../../lib/taxi'
-import { hasUnresolvedTaxiActivity } from '../../lib/taxiActivity'
 import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
 import { assetSwapRepository } from '../../lib/swapRepository'
 
@@ -261,7 +260,7 @@ describe('wallet reset LNURL boundary', () => {
     await act(async () => {
       await expect(
         wallet.resetWallet(() => {
-          if (hasUnresolvedTaxiActivity('regtest')) {
+          if (taxiWallet.activity.unresolved('regtest').length) {
             expect(readWalletFromStorage()?.instanceId).not.toBe(owner?.instanceId)
             throw new Error('check Activity')
           }

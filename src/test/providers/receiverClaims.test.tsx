@@ -139,11 +139,12 @@ const offered = () => screen.queryByTestId('claim-sheet')
 const claimButton = () => screen.getByRole('button', { name: 'Claim' })
 
 function Probe() {
-  const { claimable, held, collect, remember, openClaim } = useContext(ReceiverClaimsContext)
+  const { claimable, held, collect, remember, openClaim, claimsClear } = useContext(ReceiverClaimsContext)
   const firstHeld = held.values().next().value as HeldView | undefined
   return (
     <>
       <output data-testid='claimable'>{[...claimable].join('|')}</output>
+      <output data-testid='clear'>{String(claimsClear())}</output>
       <output data-testid='held'>{[...held.keys()].join('|')}</output>
       <button onClick={() => remember(REMEMBERED)}>remember</button>
       <button onClick={() => firstHeld && collect([...held.keys()][0], firstHeld.entry)}>collect</button>
@@ -216,6 +217,20 @@ afterEach(() => {
 })
 
 describe('ReceiverClaimsProvider', () => {
+  it('keeps the archive closed while an offer, a claim or a collection is active', async () => {
+    renderClaims()
+    const clear = screen.getByTestId('clear')
+    expect(clear).toHaveTextContent('true')
+    act(() => current.set({ claims: { ...SNAPSHOT.claims, offers: [OFFER] } }))
+    expect(clear).toHaveTextContent('false')
+    act(() => current.set({ claims: { ...SNAPSHOT.claims, busy: offerKey(OFFER) } }))
+    expect(clear).toHaveTextContent('false')
+    act(() => current.set({ claims: SNAPSHOT.claims, held: { held: new Map([[HELD_KEY, HELD_VIEW]]) } }))
+    expect(clear).toHaveTextContent('false')
+    act(() => current.set(SNAPSHOT))
+    expect(clear).toHaveTextContent('true')
+  })
+
   it('shows the claim sheet when automatic claims are unavailable', async () => {
     current.set({
       claims: { ...SNAPSHOT.claims, offers: [OFFER], plans: new Map([[offerKey(OFFER), PLAN]]) },

@@ -40,6 +40,7 @@ vi.mock('../../../components/SheetModal', () => ({
 }))
 
 const mockClaims = {
+  claimsClear: () => true,
   remember: vi.fn(),
   claimable: new Set<string>(),
   openClaim: vi.fn(),

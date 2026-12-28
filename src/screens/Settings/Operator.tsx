@@ -7,12 +7,16 @@ import ButtonsOnBottom from '../../components/ButtonsOnBottom'
 import Content from '../../components/Content'
 import Padded from '../../components/Padded'
 import ErrorMessage from '../../components/Error'
+import Text from '../../components/Text'
 import { toast } from '../../components/Toast'
 import { ConfigContext } from '../../providers/config'
 import { getOperatorInfo, operatorErrorText } from '../../lib/operator'
 import { withTaxiPaymentLock } from '../../lib/directTaxiSend'
 import { taxiWallet } from '../../lib/taxi'
-import { hasUnresolvedTaxiActivity } from '../../lib/taxiActivity'
+import { unverifiedRefundCopy } from '../../lib/taxiActivity'
+import { readWalletFromStorage } from '../../lib/storage'
+import { ReceiverClaimsContext } from '../../providers/receiverClaims'
+import RefundArchive from './RefundArchive'
 import { WalletContext } from '../../providers/wallet'
 import Header from './Header'
 import WarningBox from '../../components/Warning'
@@ -26,17 +30,21 @@ import { isMainnet } from '../../lib/constants'
 import { useTranslation } from '../../providers/language'
 import { isValidUrl } from '@/lib/validators'
 
+type Archive = { copy: string; scope: string }
+
 export default function Operator() {
   const { operatorInfo } = useContext(OperatorContext)
   const { backupConfig } = useContext(BackupContext)
   const { config, updateConfig } = useContext(ConfigContext)
   const { svcWallet, resetWallet, wallet } = useContext(WalletContext)
+  const { claimsClear } = useContext(ReceiverClaimsContext)
   const { t } = useTranslation()
 
   const [operatorUrl, setOperatorUrl] = useState('')
   const [error, setError] = useState('')
   const [info, setInfo] = useState<OperatorInfo>()
   const [switchError, setSwitchError] = useState('')
+  const [archive, setArchive] = useState<Archive>()
   const switching = useRef<OperatorInfo>()
   const [scan, setScan] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -59,7 +67,10 @@ export default function Operator() {
   const network = wallet?.network || operatorInfo.network
   const blocked = (isMainnet(operatorInfo.network) || isMainnet(network)) && !operatorInfo.unreachable
 
-  useEffect(() => setSwitchError(''), [operatorUrl, scan])
+  useEffect(() => {
+    setSwitchError('')
+    setArchive(undefined)
+  }, [operatorUrl, config.operatorUrl, network, wallet?.pubkey, svcWallet, scan, claimsClear])
 
   useEffect(() => {
     setInfo(undefined)
@@ -75,14 +86,16 @@ export default function Operator() {
       cancelled = true
       switching.current = undefined
     }
-  }, [operatorUrl, config.operatorUrl, network, blocked, scan, svcWallet, t])
+  }, [operatorUrl, config.operatorUrl, network, blocked, scan, svcWallet, t, wallet?.pubkey, claimsClear])
 
   if (!svcWallet) return <LoadingLogo text={t('common.loading')} />
 
-  const handleConnect = async () => {
+  const handleConnect = async (approved?: Archive) => {
     if (blocked || !info || info.url !== operatorUrl || info.unreachable || error || loading || switching.current)
       return
+    if (archive !== approved) return
     switching.current = info
+    setArchive(undefined)
     setLoading(true)
     setSwitchError('')
     let failureMessage = ''
@@ -90,14 +103,24 @@ export default function Operator() {
     let resetComplete = false
     const switchOperator = async (senderKey: string) => {
       if (switching.current !== info) return
+      const owner = readWalletFromStorage()
+      const scope =
+        owner?.pubkey && owner.pubkey === wallet.pubkey
+          ? JSON.stringify([senderKey, owner.pubkey, owner.instanceId, network, config.operatorUrl, info.url])
+          : undefined
       const checkPayments = () => {
         if (switching.current !== info) throw new Error('Operator switch cancelled')
         paymentWarning = t('settings.operatorPaymentCheckFailed')
         const direct = localStorage.getItem(taxiPaymentKey(network, senderKey))
-        if (direct !== null || taxiWallet.journal.readAssetPayment(senderKey, network))
+        if (direct !== null || taxiWallet.journal.readAssetPayment(senderKey, network)) {
           paymentWarning = t('settings.operatorPaymentPending')
-        else if (hasUnresolvedTaxiActivity(network)) paymentWarning = t('settings.operatorActivityPending')
-        else paymentWarning = ''
+        } else {
+          const records = taxiWallet.activity.unresolved(network)
+          const copy = records.length && scope && claimsClear() ? unverifiedRefundCopy(records) : undefined
+          const matches = approved && copy && approved.copy === copy && approved.scope === scope
+          if (copy && scope && !approved) setArchive({ copy, scope })
+          paymentWarning = (records.length || approved) && !matches ? t('settings.operatorActivityPending') : ''
+        }
         if (paymentWarning) throw new Error(paymentWarning)
       }
       checkPayments()
@@ -166,27 +189,53 @@ export default function Operator() {
       <Content>
         <Padded>
           <FlexCol>
-            <InputUrl
-              focus
-              label={t('settings.operatorUrl')}
-              onChange={setOperatorUrl}
-              onEnter={handleConnect}
-              openScan={() => setScan(true)}
-              placeholder={config.operatorUrl}
-            />
-            <ErrorMessage error={Boolean(error || switchError)} text={switchError || error} />
+            {archive ? (
+              <>
+                <div>
+                  <Text small>{t('settings.operatorUrl')}</Text>
+                  <Text medium wrap>
+                    {operatorUrl}
+                  </Text>
+                </div>
+                <Text wrap>{t('settings.refundArchiveWarning')}</Text>
+              </>
+            ) : (
+              <>
+                <InputUrl
+                  focus={!loading}
+                  label={t('settings.operatorUrl')}
+                  onChange={setOperatorUrl}
+                  onEnter={() => void handleConnect()}
+                  openScan={() => setScan(true)}
+                  placeholder={config.operatorUrl}
+                  value={operatorUrl}
+                />
+                <ErrorMessage error={Boolean(error || switchError)} text={switchError || error} />
+              </>
+            )}
             {info && !error && !switchError ? <WarningBox green text={t('settings.operatorFound')} /> : null}
             <WarningBox text={t('settings.operatorResetWarning')} />
           </FlexCol>
         </Padded>
       </Content>
       <ButtonsOnBottom>
-        <Button
-          onClick={handleConnect}
-          label={t('settings.connectToOperator')}
-          disabled={!info || Boolean(error) || loading}
-          loading={loading}
-        />
+        {archive ? (
+          <RefundArchive
+            copy={archive.copy}
+            onCancel={() => {
+              setArchive(undefined)
+              setSwitchError('')
+            }}
+            onConfirm={() => void handleConnect(archive)}
+          />
+        ) : (
+          <Button
+            onClick={() => void handleConnect()}
+            label={t('settings.connectToOperator')}
+            disabled={!info || Boolean(error) || loading}
+            loading={loading}
+          />
+        )}
       </ButtonsOnBottom>
     </>
   )

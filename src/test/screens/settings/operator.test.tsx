@@ -12,6 +12,7 @@ import { BackupContext } from '../../../providers/backup'
 import { ConfigProvider } from '../../../providers/config'
 import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
+import { ReceiverClaimsContext } from '../../../providers/receiverClaims'
 import {
   mockBackupContextValue,
   mockNavigationContextValue,
@@ -24,6 +25,7 @@ vi.mock('../../../lib/jsCapabilities', () => ({ detectJSCapabilities: async () =
 vi.mock('../../../hooks/useReducedMotion', () => ({ useReducedMotion: () => true }))
 
 const sender = '11'.repeat(32)
+const url = 'https://other.test'
 const direct = 'directTaxiPending:regtest:' + sender
 const asset = 'pending-asset-payment:regtest:' + sender
 const payment = JSON.stringify({
@@ -40,7 +42,7 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'locks')
 })
 
-const setup = async (beforeLock?: () => Promise<void>) => {
+const setup = async (beforeLock?: () => Promise<void>, claimsClear = () => true) => {
   const request = vi.fn(async (_: string, run: () => Promise<void>) => {
     await beforeLock?.()
     return run()
@@ -49,10 +51,17 @@ const setup = async (beforeLock?: () => Promise<void>) => {
   const svcWallet = { identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(17) } }
   const resetWallet = vi.fn().mockRejectedValue(new Error('stop before reload'))
   const backupConfig = vi.fn().mockRejectedValue(new Error('backup failed'))
-  const url = 'https://other.test'
   vi.spyOn(operator, 'getOperatorInfo').mockResolvedValue({ ...operator.emptyOperatorInfo, network: 'signet', url })
   const wallet = { ...mockWalletContextValue.wallet, pubkey: 'stored-pubkey', network: 'regtest' }
   const context = { ...mockWalletContextValue, wallet, resetWallet, svcWallet, walletLoaded: true, initialized: true }
+  const claims = {
+    claimsClear,
+    claimable: new Set<string>(),
+    held: new Map(),
+    openClaim: vi.fn(),
+    collect: vi.fn(),
+    remember: vi.fn(),
+  }
   const app = (dataReady: boolean) => (
     <NavigationContext.Provider value={{ ...mockNavigationContextValue, screen: Pages.Settings }}>
       <OptionsContext.Provider value={{ ...mockOptionsContextValue, option: SettingsOptions.Operator }}>
@@ -61,7 +70,9 @@ const setup = async (beforeLock?: () => Promise<void>) => {
             <ConfigProvider>
               <BackupContext.Provider value={{ ...mockBackupContextValue, backupConfig }}>
                 <ToastProvider>
-                  <App />
+                  <ReceiverClaimsContext.Provider value={claims}>
+                    <App />
+                  </ReceiverClaimsContext.Provider>
                 </ToastProvider>
               </BackupContext.Provider>
             </ConfigProvider>
@@ -159,6 +170,124 @@ it('blocks an operator switch after 200 newer payments when a refund is only rep
   expect(retained?.releaseTxid).toBeUndefined()
   expect(resetWallet).not.toHaveBeenCalled()
   expect(screen.getByTestId('error-message')).toHaveTextContent(/Activity/)
+})
+
+it.each([false, true])('checks activity missing from an older tab’s list (damaged %s)', async (damaged) => {
+  const { button, resetWallet } = await setup()
+  taxiWallet.activity.record(refund)
+  const key = Object.keys(localStorage).find((key) => key.startsWith('taxiActivity:'))!
+  expect(key).toBeDefined()
+  localStorage.setItem('taxiActivity', '[]')
+  if (damaged) localStorage.setItem(key, '{')
+  await act(async () => fireEvent.click(button))
+  expect(resetWallet).not.toHaveBeenCalled()
+  expect(screen.getByTestId('error-message')).toHaveTextContent(damaged ? /Couldn't check/ : /Activity/)
+  expect(localStorage.getItem(key)).toBeTruthy()
+})
+
+const legacy = { ...refund, expectedReleaseTxid: undefined, releaseTxid: '44'.repeat(32) }
+const archiveAction = () => screen.queryByRole('button', { name: 'Archive and switch' })
+const downloadAction = () => screen.queryByRole('button', { name: 'Save a private copy' })
+
+const startArchive = async (claimsClear = () => true) => {
+  localStorage.setItem('wallet', JSON.stringify({ pubkey: 'stored-pubkey', instanceId: 'original' }))
+  localStorage.setItem('taxiActivity', JSON.stringify([{ ...legacy, secret: 'private-key' }]))
+  const view = await setup(undefined, claimsClear)
+  await act(async () => fireEvent.click(view.button))
+  return view
+}
+
+const saveCopy = async () => {
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await act(async () => fireEvent.click(downloadAction()!))
+  const link = download.mock.contexts[0]
+  if (!(link instanceof HTMLAnchorElement)) throw new Error('Expected an archive download')
+  expect(link.download).toMatch(/\.json$/)
+  return decodeURIComponent(link.href.split(',')[1])
+}
+
+const chooseCopy = async (contents: string) => {
+  const file = new File([contents], 'refunds.json')
+  Object.defineProperty(file, 'text', { value: async () => contents })
+  const input = screen.getByLabelText('Select saved copy', { selector: 'input' })
+  await act(async () => fireEvent.change(input, { target: { files: [file] } }))
+}
+
+it('requires a matching saved copy and an explicit switch without verifying the refund', async () => {
+  const { resetWallet } = await startArchive()
+  expect(archiveAction()).toBeNull()
+  expect(screen.getByText(/checks the file locally/)).toBeVisible()
+  const copy = await saveCopy()
+  expect(copy).not.toContain('private-key')
+  const saved = JSON.parse(copy)
+  expect(saved).toMatchObject({
+    status: 'unverified',
+    refunds: [{ transferId: legacy.transferId, reportedReleaseTxid: legacy.releaseTxid }],
+  })
+  expect(saved.refunds[0].releaseTxid).toBeUndefined()
+  await chooseCopy(copy.replace('old-payment', 'new-payment'))
+  expect(archiveAction()).toBeNull()
+  expect(screen.getByText(/does not match/)).toBeVisible()
+  await chooseCopy(copy)
+  expect(screen.getByText(/The refunds remain unverified/)).toBeVisible()
+  expect(screen.queryByText(/checks the file locally/)).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.getByText(url)).toBeVisible()
+  await act(async () => fireEvent.keyUp(document.body, { key: 'Enter' }))
+  expect(resetWallet).not.toHaveBeenCalled()
+  await act(async () => fireEvent.click(archiveAction()!))
+  expect(resetWallet).toHaveBeenCalledOnce()
+  expect(taxiWallet.activity.unresolved('regtest')).toMatchObject([{ transferId: legacy.transferId }])
+})
+
+it('keeps the destination editable after cancellation and asks for a fresh copy', async () => {
+  const { resetWallet } = await startArchive()
+  await chooseCopy(await saveCopy())
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })))
+  expect(screen.getByRole('textbox')).toHaveValue(url)
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Connect to operator' })))
+  expect(downloadAction()).toBeVisible()
+  expect(archiveAction()).toBeNull()
+  expect(resetWallet).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['direct send', () => localStorage.setItem(direct, '{}')],
+  ['asset payment', () => localStorage.setItem(asset, payment)],
+  ['input reservation', () => localStorage.setItem('taxi-input-reservations:regtest:taxi:' + sender, '[]')],
+  ['collection', () => localStorage.setItem('taxi-collect-reservations:regtest:taxi:' + sender, '[]')],
+  ['changed refund', () => localStorage.setItem('taxiActivity', JSON.stringify([{ ...legacy, units: '200' }]))],
+  ['signed payout', () => taxiWallet.activity.record(refund)],
+  ['new delivery', () => taxiWallet.activity.record({ ...refund, role: 'receiver', state: 'locked' })],
+  ['new wallet', () => localStorage.setItem('wallet', JSON.stringify({ pubkey: 'stored-pubkey', instanceId: 'new' }))],
+] as const)('rejects the saved exception after a %s arrives while waiting for the lock', async (_label, change) => {
+  const { resetWallet, request } = await startArchive()
+  await chooseCopy(await saveCopy())
+  request.mockImplementationOnce(async (_key, run) => {
+    change()
+    await run()
+  })
+  await act(async () => fireEvent.click(archiveAction()!))
+  expect(resetWallet).not.toHaveBeenCalled()
+  expect(archiveAction()).toBeNull()
+  expect(localStorage.getItem('taxiActivity')).toBeTruthy()
+})
+
+it('refuses active claims both before export and during reset', async () => {
+  let clear = false
+  const view = await startArchive(() => clear)
+  expect(downloadAction()).toBeNull()
+  clear = true
+  await act(async () => fireEvent.click(view.button))
+  await chooseCopy(await saveCopy())
+  view.resetWallet.mockImplementationOnce(async (check) => {
+    clear = false
+    check()
+  })
+  await act(async () => fireEvent.click(archiveAction()!))
+  expect(view.backupConfig).not.toHaveBeenCalled()
+  expect(screen.getByTestId('error-message')).toHaveTextContent(/Activity/)
+  expect(localStorage.getItem('taxiActivity')).toBeTruthy()
 })
 
 it('protects a signed return recorded under the lock until the wallet sees the payout', async () => {
