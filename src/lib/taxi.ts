@@ -3,10 +3,11 @@ import { createTaxiWallet, type ProbeRefusal } from '@arkade-taxi/client/wallet'
 import { getReceiverTaxiUrlForNetwork } from './constants'
 import { electrumProvider } from './electrum'
 import { consoleError } from './logs'
-import { browserStorage } from './storage'
+import { browserStorage, readWalletFromStorage } from './storage'
 
 export const taxiWallet = createTaxiWallet({
   storage: browserStorage,
+  getWalletId: () => readWalletFromStorage()?.pubkey,
   urlForNetwork: (network) => getReceiverTaxiUrlForNetwork(network as NetworkName),
   tipHeight: async (network) => (await electrumProvider(network as NetworkName).getChainTip()).height,
   onError: (error, message) => consoleError(error, message),

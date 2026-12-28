@@ -16,6 +16,7 @@ import {
 } from '@arkade-os/sdk'
 import type { RecyclePlan, VerifiedClaim } from '@arkade-taxi/client/wallet'
 import { sendOffChain } from '../../lib/operator'
+import { saveWalletToStorage } from '../../lib/storage'
 import { taxiWallet } from '../../lib/taxi'
 
 const { reconcile: reconcileTaxiInputReservations, reserveClaim: reserveTaxiClaim } = taxiWallet.reservations
@@ -208,4 +209,16 @@ describe.each(['recycle claim', 'direct send'])('a Taxi %s and an ordinary send'
     expect(submits).toHaveLength(0)
     await wallet.dispose()
   })
+})
+
+it('drops a pending read if shared wallet storage clears before the event arrives', async () => {
+  const { wallet } = await fundedWallet()
+  saveWalletToStorage({ pubkey: SERVER_KEY, nextRollover: 1 })
+  try {
+    const read = taxiWallet.getPendingDirectTaxi(wallet, 'mutinynet', SERVER)
+    localStorage.clear()
+    await expect(read).rejects.toThrow('Taxi wallet changed')
+  } finally {
+    await wallet.dispose()
+  }
 })
