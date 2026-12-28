@@ -80,12 +80,35 @@ describe('taxiActivityView', () => {
     })
   })
 
-  it('still reads a refunded send as returned', () => {
-    expect(read(record({ state: 'refunded' }))).toEqual({
+  it('distinguishes a reported refund from a payout to the wallet', ({ onTestFinished }) => {
+    const { activity } = taxiWallet
+    onTestFinished(activity.forget)
+    const spentTxid = 'aa'.repeat(32)
+    const txid = 'ee'.repeat(32)
+    const current = () => read(activity.read('regtest')[0])
+    activity.record(record({ state: 'refunded', spentTxid, expectedReleaseTxid: txid }))
+    expect(current()).toEqual({
+      label: 'Refund reported',
+      tone: 'pending',
+      explanation: 'The Taxi reports a refund. This wallet hasn’t confirmed the payout.',
+    })
+    activity.confirmSenderReleases('regtest', [
+      { txid: spentTxid, vout: 1 },
+      { txid, vout: 0 },
+    ])
+    expect(current().label).toBe('Refund reported')
+    activity.confirmSenderReleases('regtest', [{ txid, vout: 1 }])
+    expect(current()).toEqual({
       label: 'Returned',
       tone: 'void',
       explanation: 'The Taxi returned this payment to you.',
     })
+  })
+
+  it('does not confirm a refund to either party from a receiver status alone', () => {
+    const refund = record({ role: 'receiver', state: 'refunded' })
+    expect(read(refund)).toMatchObject({ label: 'Refund reported', tone: 'void' })
+    expect(read({ ...refund, returnsTo: 'receiver' })).toMatchObject({ label: 'Refund reported', tone: 'pending' })
   })
 })
 

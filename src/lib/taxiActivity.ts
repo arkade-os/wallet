@@ -1,5 +1,11 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import { type HeldEntry, releaseTxidOf, type TaxiActivity } from '@arkade-taxi/client/wallet'
+import {
+  type HeldEntry,
+  type PendingTaxiRecord,
+  releaseTxidOf,
+  type TaxiActivity,
+  taxiActivityKey,
+} from '@arkade-taxi/client/wallet'
 import { atomicToUnits } from './assets'
 import { pluralSats } from './carrierActivity'
 import { prettyHide } from './format'
@@ -85,15 +91,22 @@ const stateView = (r: TaxiActivity, { claimable = false, pending = false } = {})
           : 'transaction.taxiExplainTakingBackForSender',
         'check',
       )
-    case 'recovered':
-      if (releaseTxidOf(r) && (sender || r.returnsTo === 'receiver'))
+    case 'refunded':
+    case 'recovered': {
+      const owner = sender || r.returnsTo === 'receiver'
+      if (owner && releaseTxidOf(r))
         return sender
           ? view('transaction.taxiReturned', 'void', 'transaction.taxiExplainReturnedToYou')
           : view('transaction.completed', 'done', 'transaction.taxiExplainReturnedToYou')
+      if (r.state === 'refunded')
+        return owner
+          ? view('transaction.taxiRefundReported', 'pending', 'transaction.taxiExplainRefundReported')
+          : view('transaction.taxiRefundReported', 'void', 'transaction.taxiExplainReturnedToSender')
       // The reclaim pays the Taxi alone: the owner is owed a custody row, not a coin.
-      return sender || r.returnsTo === 'receiver'
+      return owner
         ? view('transaction.taxiHeld', 'pending', 'transaction.taxiExplainHeldForYou')
         : view('transaction.taxiNotClaimed', 'void', 'transaction.taxiExplainHeldForSender')
+    }
     case 'recycled':
     case 'purchased':
       return view(
@@ -103,14 +116,17 @@ const stateView = (r: TaxiActivity, { claimable = false, pending = false } = {})
       )
     case 'expired':
       return view('transaction.taxiNotSent', 'void', 'transaction.taxiExplainNotSent')
-    case 'refunded':
-      if (sender) return view('transaction.taxiReturned', 'void', 'transaction.taxiExplainReturnedToYou')
-      return r.returnsTo === 'receiver'
-        ? view('transaction.completed', 'done', 'transaction.taxiExplainReturnedToYou')
-        : view('transaction.taxiReturned', 'void', 'transaction.taxiExplainReturnedToSender')
     default:
       return view('common.unknown', 'void', 'transaction.taxiExplainUnknownState')
   }
+}
+
+export const taxiReturnNotice = (record: PendingTaxiRecord): string | undefined => {
+  const key = taxiActivityKey({ ...record, role: 'sender' })
+  const last = activity.read(record.network).find((r) => taxiActivityKey(r) === key)
+  return last?.lockupTxid === record.expectedTxid && ['expired', 'recovered', 'refunded'].includes(last.state)
+    ? stateView(last).explanation
+    : undefined
 }
 
 /** What a record means to its owner, as i18n keys, and what they can do about it. */

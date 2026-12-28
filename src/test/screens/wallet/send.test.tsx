@@ -33,7 +33,8 @@ vi.mock('../../../lib/assetRfqSend', async () => {
 })
 import { payAssetRequest, PaymentDeclined } from '../../../lib/assetRfqSend'
 import { encodeBip21Asset, encodeBitcoinLink } from '../../../lib/bip21'
-import { UnreadableAssetPayment } from '@arkade-taxi/client/wallet'
+import { taxiActivityFromPending, UnreadableAssetPayment } from '@arkade-taxi/client/wallet'
+import { taxiWallet } from '../../../lib/taxi'
 import {
   FailedDirectTaxi,
   PendingDirectTaxi,
@@ -917,8 +918,10 @@ describe('Send screen', () => {
     fireEvent.click(button)
   }
 
-  it('restores a returned bitcoin Taxi payment amount', async () => {
+  it('restores the bitcoin amount without confirming an unverified Taxi refund', async ({ onTestFinished }) => {
     const { payment, resume, forget } = pendingPayment()
+    onTestFinished(taxiWallet.activity.forget)
+    taxiWallet.activity.record({ ...taxiActivityFromPending(payment.record, 1_700_000_000), state: 'refunded' })
     resume.mockRejectedValue(new ReturnedDirectTaxi(payment.record))
     vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
     const { setSendInfo } = appSendSetup(false)
@@ -926,6 +929,7 @@ describe('Send screen', () => {
     await waitFor(() => expect(document.querySelector('input[name="send-amount"]')).toHaveValue(100))
     expect(await screen.findByText('0.00000100 BTC')).toBeInTheDocument()
     expect(setSendInfo).toHaveBeenCalledWith({ arkAddress: 'old-taxi-recipient', satoshis: 100 })
+    expect(screen.getByText('The Taxi reports a refund. This wallet hasn’t confirmed the payout.')).toBeInTheDocument()
     expect(forget).not.toHaveBeenCalled()
     expect(sendDirectTaxi).not.toHaveBeenCalled()
   })
@@ -963,6 +967,7 @@ describe('Send screen', () => {
     fireEvent.click(await screen.findByText('Check Taxi payment'))
     await waitFor(() => expect(document.querySelector('input[name="send-amount"]')).toHaveValue(123.45))
     expect(screen.getByTestId('asset-selector')).toHaveTextContent('REC')
+    expect(screen.getByText('No new payment was sent. Check Activity before trying again.')).toBeInTheDocument()
     expect(setSendInfo).toHaveBeenCalledWith({
       arkAddress: 'old-taxi-recipient',
       assets: [{ assetId: 'recorded-asset', amount: 12345n }],

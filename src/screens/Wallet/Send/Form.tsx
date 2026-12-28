@@ -92,6 +92,7 @@ import {
   type PendingAssetPayment,
 } from '@arkade-taxi/client/wallet'
 import { TAXI_REFUSAL_TEXT, taxiWallet } from '../../../lib/taxi'
+import { taxiReturnNotice } from '../../../lib/taxiActivity'
 import UnverifiedBadge from '../../../components/UnverifiedBadge'
 import { useTranslation } from '../../../providers/language'
 import {
@@ -1335,7 +1336,8 @@ export default function SendForm() {
       if (error instanceof ReturnedDirectTaxi) {
         pendingDirectTaxi.current = undefined
         restoreTaxiSend(pendingSendInfo(error))
-        setReturnedTaxiNotice(error.message)
+        const notice = taxiReturnNotice(error.record)
+        setReturnedTaxiNotice(notice ? t(notice) : t('send.taxiPaymentStopped'))
         setError('')
         setProcessing(false)
         reloadWallet().catch(consoleError)

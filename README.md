@@ -133,6 +133,9 @@ its full URL and must approve it for that payment before the wallet contacts it.
 Changing the payment, wallet or operator clears that approval. A free delivery
 uses the normal send flow. A charge requires a separate confirmation.
 
+“Refund reported” means the Taxi reported a refund. The sender sees “Returned”
+only after the wallet observes the expected payout in its own outputs.
+
 To review payment recovery, open `packages/client/src/wallet/paymentJournal.ts`
 at the linked revision. Before discarding an unreadable payment, the client
 compares the stored value with the original snapshot, verifies a backup, then
