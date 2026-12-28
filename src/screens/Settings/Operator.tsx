@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { BackupContext } from '../../providers/backup'
 import Button from '../../components/Button'
 import ButtonsOnBottom from '../../components/ButtonsOnBottom'
@@ -7,6 +7,7 @@ import Padded from '../../components/Padded'
 import ErrorMessage from '../../components/Error'
 import { ConfigContext } from '../../providers/config'
 import { getOperatorInfo, operatorErrorText } from '../../lib/operator'
+import { getPendingAssetPayment, getPendingDirectTaxi, withTaxiPaymentLock } from '../../lib/directTaxiSend'
 import { WalletContext } from '../../providers/wallet'
 import Header from './Header'
 import WarningBox from '../../components/Warning'
@@ -24,12 +25,14 @@ export default function Operator() {
   const { operatorInfo } = useContext(OperatorContext)
   const { backupConfig } = useContext(BackupContext)
   const { config, updateConfig } = useContext(ConfigContext)
-  const { svcWallet, resetWallet } = useContext(WalletContext)
+  const { svcWallet, resetWallet, wallet } = useContext(WalletContext)
   const { t } = useTranslation()
 
   const [operatorUrl, setOperatorUrl] = useState('')
   const [error, setError] = useState('')
   const [info, setInfo] = useState<OperatorInfo>()
+  const [switchError, setSwitchError] = useState('')
+  const switching = useRef<OperatorInfo>()
   const [scan, setScan] = useState(false)
   const [loading, setLoading] = useState(false)
 
@@ -48,42 +51,63 @@ export default function Operator() {
     )
   }, [operatorInfo.unreachable, operatorInfo.outdated, t])
 
+  const network = wallet?.network || operatorInfo.network
+  const blocked = (isMainnet(operatorInfo.network) || isMainnet(network)) && !operatorInfo.unreachable
+
   useEffect(() => {
-    if (!operatorUrl || !isValidOperatorUrl(operatorUrl)) return
-    // don't do anything if same operator
+    setSwitchError('')
+    setInfo(undefined)
+    if (scan || !operatorUrl || !isValidOperatorUrl(operatorUrl)) return
     if (operatorUrl === config.operatorUrl) return setError(t('settings.sameOperator'))
-    // test connection
+    let cancelled = false
     getOperatorInfo(operatorUrl).then((info) => {
+      if (cancelled) return
       setError(info.unreachable ? t('settings.unableToConnect') : '')
       setInfo(info)
     })
-  }, [operatorUrl, t])
+    return () => {
+      cancelled = true
+      switching.current = undefined
+    }
+  }, [operatorUrl, config.operatorUrl, network, blocked, scan, svcWallet, t])
 
   if (!svcWallet) return <LoadingLogo text={t('common.loading')} />
 
-  // Mirrors the Advanced menu filter: block direct navigation to this screen too,
-  // but still allow recovery if the current mainnet operator is unreachable.
-  const blocked = isMainnet(operatorInfo.network) && !operatorInfo.unreachable
-
   const handleConnect = async () => {
-    if (blocked) return
+    if (blocked || !info || info.url !== operatorUrl || info.unreachable || error || loading || switching.current)
+      return
+    switching.current = info
     setLoading(true)
-    try {
-      if (!info) return
+    setSwitchError('')
+    let resetting = false
+    const switchOperator = async () => {
+      if (switching.current !== info) return
+      const [direct, asset] = await Promise.all([
+        getPendingDirectTaxi(svcWallet, network, operatorInfo.url),
+        getPendingAssetPayment(svcWallet, network),
+      ])
+      if (switching.current !== info) return
+      if (direct || asset) return setSwitchError(t('settings.operatorPaymentPending'))
+      resetting = true
       await resetWallet()
-      updateConfig({ ...config, operatorUrl: info.url })
-      await backupConfig({ ...config, operatorUrl: info.url })
-      location.reload() // reload app or else weird things happen
+      const next = { ...config, operatorUrl: info.url }
+      updateConfig(next)
+      await backupConfig(next)
+      location.reload()
+    }
+    try {
+      if (!network) return setSwitchError(t('settings.operatorPaymentCheckFailed'))
+      // Without Web Locks the SDK cannot start a send. Existing records still need checking.
+      if (navigator.locks) await withTaxiPaymentLock(svcWallet, network, switchOperator)
+      else await switchOperator()
     } catch (err) {
-      consoleError(err)
+      if (switching.current !== info) return
+      if (resetting) consoleError(err)
+      setSwitchError(t(resetting ? 'settings.resetFailed' : 'settings.operatorPaymentCheckFailed'))
     } finally {
+      switching.current = undefined
       setLoading(false)
     }
-  }
-
-  const handleEnter = () => {
-    if (!info || Boolean(error)) return
-    handleConnect()
   }
 
   if (scan)
@@ -122,12 +146,12 @@ export default function Operator() {
               focus
               label={t('settings.operatorUrl')}
               onChange={setOperatorUrl}
-              onEnter={handleEnter}
+              onEnter={handleConnect}
               openScan={() => setScan(true)}
               placeholder={config.operatorUrl}
             />
-            <ErrorMessage error={Boolean(error)} text={error} />
-            {info && !error ? <WarningBox green text={t('settings.operatorFound')} /> : null}
+            <ErrorMessage error={Boolean(error || switchError)} text={error || switchError} />
+            {info && !error && !switchError ? <WarningBox green text={t('settings.operatorFound')} /> : null}
             <WarningBox text={t('settings.operatorResetWarning')} />
           </FlexCol>
         </Padded>
@@ -136,7 +160,7 @@ export default function Operator() {
         <Button
           onClick={handleConnect}
           label={t('settings.connectToOperator')}
-          disabled={!info || Boolean(error)}
+          disabled={!info || Boolean(error) || loading}
           loading={loading}
         />
       </ButtonsOnBottom>
