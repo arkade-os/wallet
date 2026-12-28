@@ -68,6 +68,7 @@ test('encrypted contact requests can be declined or reviewed and signed individu
       await expect(page.locator('input[name="send-amount"]')).not.toBeEditable()
       await expect(page.locator('input[name="send-amount"]')).toHaveValue(String(sats))
       await expect(page.getByText(note, { exact: true })).toBeVisible()
+      await expect(page.getByText(tr.requests.checkActivity, { exact: true })).toBeVisible()
       await page.getByText(tr.common.continue, { exact: true }).click()
       await expect(page.getByTestId('primary-amount')).toHaveText(sats === 1 ? '1 sat' : `${sats} sats`)
       await page.getByText(tr.send.tapToSign).click()

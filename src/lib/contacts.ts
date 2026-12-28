@@ -3,6 +3,7 @@ import { isValidLnUrl } from '@arkade-os/lnurl-client'
 import { isBTCAddress } from './address'
 import { decodeBip21 } from './bip21'
 import { consoleError } from './logs'
+import { newRequestId } from './requestId'
 import { getStorageItem, setStorageItemSafely } from './storage'
 import type { SendInfo } from '../providers/flow'
 import type { Tx } from './types'
@@ -25,11 +26,17 @@ const SPLIT_KEY = 'contacts.split.v1'
 
 export const validRequestKey = (key: unknown): key is string => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)
 
-// Only an explicit code exchange can grant permission. A stale address book write in another tab cannot.
-function requestKeyFor(address: string) {
-  return getStorageItem(REQUEST_KEY_PREFIX + address, undefined, (value) =>
-    validRequestKey(value) ? value : undefined,
+type ContactRecord = Contact & { requestGrant?: string }
+
+// Forgetting and re-adding the same address can race the second write of a code exchange.
+function requestKeyFor({ address, requestGrant }: ContactRecord): string | undefined {
+  if (!requestGrant || typeof requestGrant !== 'string') return
+  const grant = getStorageItem<{ id: unknown; key: unknown } | undefined>(
+    REQUEST_KEY_PREFIX + address,
+    undefined,
+    JSON.parse,
   )
+  if (grant?.id === requestGrant && validRequestKey(grant.key)) return grant.key
 }
 
 function setRequestKey(address: string, value: string | null): boolean {
@@ -52,7 +59,7 @@ function clearRequestKeys(): boolean {
   }
 }
 
-const readList = (key: string): Contact[] => {
+const readList = (key: string): ContactRecord[] => {
   const stored = getStorageItem<unknown>(key, [], JSON.parse)
   if (!Array.isArray(stored)) return []
   return stored
@@ -64,12 +71,15 @@ const readList = (key: string): Contact[] => {
         Number.isFinite(item.sendCount) &&
         Number.isFinite(item.lastSentAt),
     )
-    .map((item) => ({ ...item, requestKey: key === CONTACTS_KEY ? requestKeyFor(item.address) : undefined }))
+    .map((item) => {
+      const requestKey = key === CONTACTS_KEY ? requestKeyFor(item) : undefined
+      return { ...item, requestKey, requestGrant: requestKey ? item.requestGrant : undefined }
+    })
     .sort((a, b) => b.lastSentAt - a.lastSentAt || a.address.localeCompare(b.address))
 }
 
-const writeList = (key: string, list: Contact[]): boolean => {
-  const data = JSON.stringify(withoutRequestKeys(list))
+const writeList = (key: string, list: ContactRecord[]): boolean => {
+  const data = JSON.stringify(list.map((item) => ({ ...item, requestKey: undefined })))
   setStorageItemSafely(key, data, 'Failed to save contact')
   try {
     return localStorage.getItem(key) === data
@@ -110,7 +120,7 @@ export function contactDisplayName(contact: Contact | undefined): string {
   return contact ? contact.name || contact.address : ''
 }
 
-export function readContacts(): Contact[] {
+function readContactRecords(): ContactRecord[] {
   // Before the split, every automatic send entry was written straight into
   // contacts. Migrate those unnamed entries once; after the marker is set an
   // unnamed contact is something the user chose to save and must stay put.
@@ -122,13 +132,23 @@ export function readContacts(): Contact[] {
   return readList(CONTACTS_KEY)
 }
 
+export function readContacts(): Contact[] {
+  return readContactRecords().map(({ address, name, sendCount, lastSentAt, requestKey }) => ({
+    address,
+    name,
+    sendCount,
+    lastSentAt,
+    requestKey,
+  }))
+}
+
 export function saveContacts(contacts: Contact[]): boolean {
-  return writeList(CONTACTS_KEY, contacts)
+  return writeList(CONTACTS_KEY, withoutRequestKeys(contacts))
 }
 
 // Backups can outlive a revocation. Only a locally verified code enables requests.
 export function withoutRequestKeys(contacts: Contact[]) {
-  return contacts.map((contact) => ({ ...contact, requestKey: undefined }))
+  return contacts.map((contact) => ({ ...contact, requestKey: undefined, requestGrant: undefined }))
 }
 
 export function restoreContacts(contacts: Contact[], split: boolean): boolean {
@@ -189,7 +209,7 @@ export function saveContact(
 ): boolean {
   const target = address.trim()
   if (!isReusableContact(target) || (requestKey != null && !validRequestKey(requestKey))) return false
-  const contacts = readContacts()
+  const contacts = readContactRecords()
   const previous = contacts.find((contact) => contact.address === (previousAddress ?? target))
   if (requestKey && contacts.some((c) => c.requestKey === requestKey && c.address !== target)) return false
   if (requestKey && previous?.requestKey && previous.requestKey !== requestKey) return false
@@ -197,11 +217,14 @@ export function saveContact(
   if (requestKey === null && !setRequestKey(target, null)) return false
   const seen = [...readRecents(), ...contacts].find((item) => item.address === target)
   const remaining = contacts.filter((contact) => ![target, previousAddress].includes(contact.address))
+  const keepGrant = requestKey === undefined && previous?.address === target
+  const requestGrant = keepGrant ? previous.requestGrant : requestKey ? newRequestId() : undefined
   const next = [
     ...remaining,
     {
       ...previous,
       address: target,
+      requestGrant,
       // An unnamed contact still falls back to its address on screen.
       name: name.trim() || undefined,
       sendCount: previous?.sendCount ?? seen?.sendCount ?? 0,
@@ -209,14 +232,16 @@ export function saveContact(
     },
   ]
   if (!writeList(CONTACTS_KEY, next)) return false
-  return !requestKey || setRequestKey(target, requestKey)
+  if (!requestKey) return true
+  if (!setRequestKey(target, JSON.stringify({ id: requestGrant, key: requestKey }))) return false
+  return readContactRecords().some((c) => c.address === target && c.requestGrant === requestGrant)
 }
 
 export function forgetContact(address: string): boolean {
   if (!setRequestKey(address, null)) return false
   return writeList(
     CONTACTS_KEY,
-    readContacts().filter((contact) => contact.address !== address),
+    readContactRecords().filter((contact) => contact.address !== address),
   )
 }
 

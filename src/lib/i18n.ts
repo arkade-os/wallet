@@ -281,6 +281,8 @@ export const translations = {
       unavailable: 'Request unavailable or changed. Check your payment history.',
       paid: 'Paid',
       submitted: 'Payment unconfirmed. Check Activity before paying again.',
+      checkActivity:
+        'Paid requests can reappear after you restore your wallet or switch devices. Check Activity before paying.',
       historyUnavailable: 'Request history is unavailable on this device. Check Activity before paying.',
       cooldown: 'Wait a few seconds before sending another request to this contact.',
       change: 'The wallet cannot make change for this payment. Add funds and try again.',
@@ -1390,6 +1392,8 @@ export const translations = {
       unavailable: 'Solicitud no disponible o modificada. Revisa tu historial de pagos.',
       paid: 'Pagado',
       submitted: 'Pago sin confirmar. Revisa la actividad antes de volver a pagar.',
+      checkActivity:
+        'Las solicitudes ya pagadas pueden reaparecer al restaurar la cartera o cambiar de dispositivo. Revisa la actividad antes de pagar.',
       historyUnavailable:
         'El historial de solicitudes no está disponible en este dispositivo. Revisa la actividad antes de pagar.',
       cooldown: 'Espera unos segundos antes de enviar otra solicitud a este contacto.',
@@ -2509,6 +2513,8 @@ export const translations = {
       unavailable: 'Pedido indisponível ou alterado. Verifica o teu histórico de pagamentos.',
       paid: 'Pago',
       submitted: 'Pagamento por confirmar. Verifica a atividade antes de pagares novamente.',
+      checkActivity:
+        'Os pedidos já pagos podem reaparecer ao restaurar a carteira ou mudar de dispositivo. Verifica a atividade antes de pagar.',
       historyUnavailable:
         'O histórico de pedidos não está disponível neste dispositivo. Verifica a atividade antes de pagar.',
       cooldown: 'Aguarda alguns segundos antes de enviares outro pedido a este contacto.',

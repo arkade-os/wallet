@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  CONTACTS_KEY,
+  REQUEST_KEY_PREFIX,
   contactDisplayName,
   forgetContact,
   readContacts,
@@ -68,6 +70,42 @@ describe('contacts', () => {
     expect(readContacts()).toContainEqual({ address: alice, name: 'Coffee shop', sendCount: 0, lastSentAt: 0 })
     saveContact(alice, '')
     expect(readContacts()).toContainEqual({ address: alice, name: undefined, sendCount: 0, lastSentAt: 0 })
+  })
+
+  it.each(['during', 'after'])('does not grant requests to a plain contact re-added %s a delayed code save', (when) => {
+    const key = 'aa'.repeat(32)
+    expect(saveContact(ark, 'Old')).toBe(true)
+    const setItem = Storage.prototype.setItem
+    const hook = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, name, value) {
+      if (name.startsWith(REQUEST_KEY_PREFIX)) {
+        hook.mockRestore()
+        forgetContact(ark)
+        if (when === 'during') saveRecentAsContact(ark, 'New')
+      }
+      setItem.call(this, name, value)
+    })
+    const saved = saveContact(ark, 'Old', ark, key)
+    if (when === 'after') expect(saveRecentAsContact(ark, 'New')).toBe(true)
+    expect(readContacts()).toMatchObject([{ name: 'New', address: ark }])
+    expect(readContacts()[0].requestKey).toBeUndefined()
+    expect(saved).toBe(false)
+    expect(saveContact(ark, 'New', ark, key)).toBe(true)
+    recordSentRecent(ark)
+    expect(readContacts()[0].requestKey).toBe(key)
+  })
+
+  it('ignores a permission from an older preview with no matching contact binding', () => {
+    localStorage.setItem(REQUEST_KEY_PREFIX + ark, 'aa'.repeat(32))
+    localStorage.setItem(CONTACTS_KEY, JSON.stringify([{ address: ark, name: 'Alex', sendCount: 0, lastSentAt: 0 }]))
+    expect(readContacts()[0].requestKey).toBeUndefined()
+  })
+
+  it('keeps the saved contact but rejects a malformed key even when its grant ID matches', () => {
+    expect(saveContact(ark, 'Alex', undefined, 'aa'.repeat(32))).toBe(true)
+    const grant = REQUEST_KEY_PREFIX + ark
+    const { id } = JSON.parse(localStorage.getItem(grant)!)
+    localStorage.setItem(grant, JSON.stringify({ id, key: 'invalid' }))
+    expect(readContacts()).toMatchObject([{ address: ark, name: 'Alex', requestKey: undefined }])
   })
 
   it('refuses to save a destination that cannot be reused', () => {

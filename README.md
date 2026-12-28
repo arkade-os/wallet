@@ -205,17 +205,15 @@ The wallet reads requests while Contacts is open and the wallet is unlocked. It 
 
 The inbox reads up to five pages of 200 envelopes per relay and displays up to 200 recent requests. If history is incomplete, the inbox offers a retry. When older requests are hidden by the display limit, decline unwanted requests and tap **Retry** to load more. Live delivery continues on connected relays.
 
-Request permissions stay on this device, separate from the address book. Turning requests off in one tab updates the other tabs. Saving an older copy of the contact list cannot turn requests back on. Backups preserve the address book and omit request keys. After a restore, exchange and verify codes again, even if an old backup included a key.
+Request permissions stay on this device, separate from the address book. Turning requests off in one tab updates the other tabs. Saving an older copy of the contact list cannot turn requests back on. Forgetting a contact ends its permission, even if you later save the same address. Backups preserve the address book and omit permissions. Exchange and verify codes again after a restore or when upgrading from a preview that tied permission only to the address.
 
-Web Locks coordinate payment attempts across tabs. The operator's offchain minimum and maximum apply when requesting and signing. A Bitcoin payment can be below the dust threshold if the operator allows it.
+Web Locks coordinate payment attempts across tabs. The operator's offchain minimum and maximum apply when requesting and signing. A Bitcoin payment can be below the dust threshold if the operator allows it. The SDK still needs spendable inputs totaling at least the dust threshold, even for a 1-sat payment.
 
 At signing the wallet checks spendable funds and whether it can return change, including any assets on the inputs. A contact payment cannot spend extra sats as a change fee. If you need more funds to make change, you can top up and reopen the same request.
 
-You can reopen a request after a failed check or an explicit refusal before submission. If the wallet cannot read the local request history, it blocks payment and shows a storage warning. If it cannot tell whether a payment went through, the request stays blocked. Check Activity before paying again. A confirmed payment stays paid even if you disable requests during the send.
+You can reopen a request after a failed check or an explicit refusal before submission. If the wallet cannot read the local request history, it blocks payment and shows a storage warning. If the wallet closes during signing, it may have recorded the attempt without receiving a result from the service worker. The request stays blocked as **Payment unconfirmed** to prevent a duplicate payment. Check Activity before paying again. A confirmed payment stays paid even if you disable requests during the send.
 
-Reset removes local declines and payment status. After restoring or switching devices and exchanging codes again, unexpired requests can reappear. Check Activity before paying one of them.
-
-Declines and payment status are recorded on this device only. Always check payment history after restoring the wallet or switching devices.
+Reset removes local declines and payment status. After restoring or switching devices and exchanging codes again, even a paid request can reappear until it expires. The request review screen reminds you to check Activity before paying.
 
 ## App links
 

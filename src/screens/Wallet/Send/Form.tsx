@@ -1265,6 +1265,9 @@ export default function SendForm() {
                   </InputContainer>
                   <bdi className='wrap-anywhere'>{contactForAddress(recipient)?.name}</bdi>
                   <bdi className='wrap-anywhere'>{sendInfo.contactRequest.note}</bdi>
+                  <Text color='neutral-500' small wrap>
+                    {t('requests.checkActivity')}
+                  </Text>
                 </FlexCol>
               ) : (
                 <>

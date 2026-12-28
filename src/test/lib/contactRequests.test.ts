@@ -213,6 +213,20 @@ describe('contact requests', () => {
     })
   })
 
+  it.each([
+    [300, 1],
+    [100, 100],
+  ])('leaves a request retryable when %i sats cannot fund a %i-sat SDK send', async (balance, amount) => {
+    const { request, wallet, session } = payment(amount)
+    const pay = () => payRequest(request, session, wallet, { ...limits, dust: 330n })
+    wallet.getSpendableVtxos.mockResolvedValueOnce([{ value: balance }])
+    await expect(pay()).rejects.toThrow('Insufficient funds')
+    expect(wallet.send).not.toHaveBeenCalled()
+    expect(decision(request)).toBeUndefined()
+    wallet.getSpendableVtxos.mockResolvedValueOnce([{ value: 330 }])
+    await expect(pay()).resolves.toBe('txid')
+  })
+
   it('refuses amounts above the current operator maximum before reserving a request', async () => {
     const { request, wallet, session } = payment()
     await expect(payRequest(request, session, wallet, { ...limits, vtxoMaxAmount: 599n })).rejects.toMatchObject({
