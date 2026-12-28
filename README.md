@@ -122,7 +122,7 @@ pnpm install
 
 ### Taxi packages
 
-[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/e2822853f3177c71fa2b59b06dd496825e14d67d/packages/client/WALLET.md)
+[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/7923a8df365d04d467dcd893b495b7b9044060df/packages/client/WALLET.md)
 handles payment planning, reservation recovery, claim streams and returns.
 `src/lib/taxi.ts` binds it to browser storage, the network's configured service
 and chain height. Before writing payment state, the client checks the stored

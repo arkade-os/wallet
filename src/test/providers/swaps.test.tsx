@@ -1029,6 +1029,24 @@ describe('SwapsProvider', () => {
     expect(mocks.accept).toHaveBeenCalledOnce()
   })
 
+  it('checks the original offer after a refusal for a different amount', async () => {
+    mocks.quote.mockResolvedValue(paymentQuote('original', { give: { asset: 'btc', amount: 1000n } }))
+    mocks.accept.mockRejectedValue(new InsufficientFunds('btc' as never, 1001n, 0n))
+    mocks.getSwapRecord.mockResolvedValue(ambiguousRecord())
+    const payer = await renderReady({}, <Payer />)
+    fireEvent.click(screen.getByText('pay asset'))
+    await screen.findByText(/funding needs/)
+    expect(readAssetPayment('00'.repeat(32), 'regtest')?.quoteId).toBe('original')
+    payer.unmount()
+    mocks.getSwapRecord.mockResolvedValue(unsentRecord())
+    await renderReady({}, <Payer check />)
+    fireEvent.click(screen.getByText('check'))
+    await screen.findByText('The payment was not sent. Please try again.')
+    expect(readAssetPayment('00'.repeat(32), 'regtest')).toBeUndefined()
+    expect(mocks.quote).toHaveBeenCalledOnce()
+    expect(mocks.accept).toHaveBeenCalledOnce()
+  })
+
   it('clears the journal when acceptance is refused before any swap record exists', async () => {
     mocks.quote.mockResolvedValue(paymentQuote('expired'))
     mocks.accept.mockRejectedValueOnce(new QuoteExpired('expired', 100, 200))
