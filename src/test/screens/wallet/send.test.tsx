@@ -150,12 +150,15 @@ const heldCallback = () => {
   return { held: new Promise<void>((resolve) => (release = resolve)), release: () => release() }
 }
 
+beforeEach(() => {
+  vi.useRealTimers()
+  vi.mocked(getPendingAssetPayment).mockReset().mockResolvedValue(undefined)
+  vi.mocked(getPendingDirectTaxi).mockReset().mockResolvedValue(undefined)
+})
+
 describe('Send screen', () => {
   const sendForm = sendFormTree
   beforeEach(() => {
-    vi.useRealTimers()
-    vi.mocked(getPendingAssetPayment).mockReset().mockResolvedValue(undefined)
-    vi.mocked(getPendingDirectTaxi).mockReset().mockResolvedValue(undefined)
     // Mirrors the lib: it reads the journal under the payment lock and resumes the transfer it names.
     vi.mocked(resumePendingDirectTaxi)
       .mockReset()
@@ -2830,24 +2833,18 @@ describe('a changed recipient', () => {
   it('blocks every send when the asset journal at Continue cannot be read after the amount changed', async () => {
     const refusal = new UnreadableAssetPayment('pending-asset-payment:regtest:11', undefined)
     let fail: (error: unknown) => void = () => {}
-    vi.mocked(getPendingDirectTaxi).mockReset().mockResolvedValue(undefined)
     vi.mocked(getPendingAssetPayment)
-      .mockReset()
       .mockResolvedValueOnce(undefined)
       .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
       .mockRejectedValue(refusal)
-    try {
-      const { type } = renderStateful()
-      type(ARK)
-      await waitFor(() => expect(current.arkAddress).toBe(ARK), settle)
-      await clickContinue()
-      act(() => setFlow((prev) => ({ ...prev, satoshis: SATS + 1 })))
-      await act(async () => fail(refusal))
-      await screen.findByText("An unfinished payment record can't be read.")
-      expect(continueButton()).toBeDisabled()
-    } finally {
-      vi.mocked(getPendingAssetPayment).mockReset().mockResolvedValue(undefined)
-    }
+    const { type } = renderStateful()
+    type(ARK)
+    await waitFor(() => expect(current.arkAddress).toBe(ARK), settle)
+    await clickContinue()
+    act(() => setFlow((prev) => ({ ...prev, satoshis: SATS + 1 })))
+    await act(async () => fail(refusal))
+    await screen.findByText("An unfinished payment record can't be read.")
+    expect(continueButton()).toBeDisabled()
   })
 })
 

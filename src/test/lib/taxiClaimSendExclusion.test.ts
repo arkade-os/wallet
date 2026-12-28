@@ -133,17 +133,29 @@ const offer = {
   claim: { transferId: 'delivery', claim: { outpoint: { txid: 'dd'.repeat(32), vout: 0 } } },
 } as unknown as VerifiedClaim
 const asReservationWallet = (wallet: Wallet) => wallet as unknown as Parameters<typeof reserveTaxiClaim>[0]
-const claim = (wallet: Wallet, coin: ExtendedVirtualCoin) =>
-  reserveTaxiClaim(asReservationWallet(wallet), 'regtest', SERVER, offer, { kind: 'recycle', coin } as RecyclePlan)
 
-describe('a Taxi recycle claim and an ordinary send never select the same coin', () => {
+describe.each(['recycle claim', 'direct send'])('a Taxi %s and an ordinary send', (kind) => {
+  const reserve = (wallet: Wallet, coin: ExtendedVirtualCoin) =>
+    kind === 'recycle claim'
+      ? reserveTaxiClaim(asReservationWallet(wallet), 'regtest', SERVER, offer, {
+          kind: 'recycle',
+          coin,
+        } as RecyclePlan)
+      : taxiWallet.reservations.reserve(
+          asReservationWallet(wallet),
+          'regtest',
+          SERVER,
+          'taxi-send:https://taxi.test:delivery',
+          [coin],
+        )
+
   beforeEach(() => localStorage.clear())
 
-  it('keeps a send off the coin a claim holds', async () => {
+  it('keeps an ordinary send off the coin Taxi holds', async () => {
     const { wallet, coins, submits, to } = await fundedWallet()
     const held = coins[0]
     const picked = key(held)
-    await claim(wallet, held)
+    await reserve(wallet, held)
     // A 25,000 sat send needs all three 10,000 sat coins regardless of selection order.
     await expect(sendOffChain(wallet, 25_000, to)).rejects.toThrow()
     expect(submits).toHaveLength(0)
@@ -155,12 +167,12 @@ describe('a Taxi recycle claim and an ordinary send never select the same coin',
     await wallet.dispose()
   })
 
-  it('refuses a claim on the coin a send is submitting, and leaves no hold behind', async () => {
+  it('refuses a Taxi hold on a coin being sent and leaves no reservation behind', async () => {
     const { wallet, coins, submits, to } = await fundedWallet()
     const sending = sendOffChain(wallet, 2_000, to)
     const submitted = await nextSubmit(submits)
     const coin = coins.find((candidate) => key(candidate) === submitted.inputs[0])!
-    await expect(claim(wallet, coin)).rejects.toMatchObject({ name: 'VtxoReservedError', holder: 'in-flight' })
+    await expect(reserve(wallet, coin)).rejects.toMatchObject({ name: 'VtxoReservedError', holder: 'in-flight' })
     submitted.finish()
     await sending
     await reconcileTaxiInputReservations(asReservationWallet(wallet), 'regtest', SERVER)
@@ -170,7 +182,7 @@ describe('a Taxi recycle claim and an ordinary send never select the same coin',
     await wallet.dispose()
   })
 
-  it('refuses a send whose picked coin a claim holds before the send marks it', async () => {
+  it('refuses an ordinary send if Taxi reserves an input after coin selection', async () => {
     const intents = new InMemoryBatchRegistrationRepository()
     const { wallet, coins, submits, to } = await fundedWallet(intents)
     let open!: () => void
@@ -188,11 +200,11 @@ describe('a Taxi recycle claim and an ordinary send never select the same coin',
     const sending = sendOffChain(wallet, 2_000, to)
     const selected = key(await picked)
     const coin = coins.find((candidate) => key(candidate) === selected)!
-    const claiming = claim(wallet, coin)
+    const reserving = reserve(wallet, coin)
     await vi.waitFor(() => expect(wallet.isVtxoReserved(coin)).toBe(true), LOADED)
     open()
     await expect(sending).rejects.toMatchObject({ name: 'VtxoReservedError', holder: 'held' })
-    await claiming
+    await reserving
     expect(submits).toHaveLength(0)
     await wallet.dispose()
   })
