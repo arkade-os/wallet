@@ -61,6 +61,7 @@ export const readConfigFromStorage = (): Config | undefined => {
 
 export const saveWalletToStorage = (wallet: Wallet): void => {
   const previous = readWalletFromStorage()
+  // Giving a legacy wallet an ID on a settings save would invalidate its active Taxi session.
   const instanceId = previous?.pubkey === wallet.pubkey ? previous?.instanceId : newRequestId()
   setStorageItem('wallet', JSON.stringify({ ...wallet, instanceId }))
 }

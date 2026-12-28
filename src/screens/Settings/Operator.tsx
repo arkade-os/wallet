@@ -54,8 +54,9 @@ export default function Operator() {
   const network = wallet?.network || operatorInfo.network
   const blocked = (isMainnet(operatorInfo.network) || isMainnet(network)) && !operatorInfo.unreachable
 
+  useEffect(() => setSwitchError(''), [operatorUrl, scan])
+
   useEffect(() => {
-    setSwitchError('')
     setInfo(undefined)
     if (scan || !operatorUrl || !isValidOperatorUrl(operatorUrl)) return
     if (operatorUrl === config.operatorUrl) return setError(t('settings.sameOperator'))
@@ -79,7 +80,7 @@ export default function Operator() {
     switching.current = info
     setLoading(true)
     setSwitchError('')
-    let resetting = false
+    let failureMessage = ''
     const switchOperator = async () => {
       if (switching.current !== info) return
       const [direct, asset] = await Promise.all([
@@ -88,10 +89,12 @@ export default function Operator() {
       ])
       if (switching.current !== info) return
       if (direct || asset) return setSwitchError(t('settings.operatorPaymentPending'))
-      resetting = true
+      failureMessage = t('settings.resetFailed')
       await resetWallet()
       const next = { ...config, operatorUrl: info.url }
-      updateConfig(next)
+      failureMessage = t('settings.operatorSaveFailed')
+      await updateConfig(next)
+      failureMessage = t('settings.operatorBackupFailed')
       await backupConfig(next)
       location.reload()
     }
@@ -101,9 +104,9 @@ export default function Operator() {
       if (navigator.locks) await withTaxiPaymentLock(svcWallet, network, switchOperator)
       else await switchOperator()
     } catch (err) {
-      if (switching.current !== info) return
-      if (resetting) consoleError(err)
-      setSwitchError(t(resetting ? 'settings.resetFailed' : 'settings.operatorPaymentCheckFailed'))
+      if (failureMessage) consoleError(err)
+      else if (switching.current !== info) return
+      setSwitchError(failureMessage || t('settings.operatorPaymentCheckFailed'))
     } finally {
       switching.current = undefined
       setLoading(false)
@@ -150,7 +153,7 @@ export default function Operator() {
               openScan={() => setScan(true)}
               placeholder={config.operatorUrl}
             />
-            <ErrorMessage error={Boolean(error || switchError)} text={error || switchError} />
+            <ErrorMessage error={Boolean(error || switchError)} text={switchError || error} />
             {info && !error && !switchError ? <WarningBox green text={t('settings.operatorFound')} /> : null}
             <WarningBox text={t('settings.operatorResetWarning')} />
           </FlexCol>

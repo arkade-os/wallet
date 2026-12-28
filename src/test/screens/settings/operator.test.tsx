@@ -1,10 +1,13 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as operator from '../../../lib/operator'
+import { readConfigFromStorage } from '../../../lib/storage'
+import { BackupContext } from '../../../providers/backup'
+import { ConfigProvider } from '../../../providers/config'
 import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import Operator from '../../../screens/Settings/Operator'
-import { mockOperatorContextValue, mockWalletContextValue } from '../mocks'
+import { mockBackupContextValue, mockOperatorContextValue, mockWalletContextValue } from '../mocks'
 
 const sender = '11'.repeat(32)
 const direct = 'directTaxiPending:regtest:' + sender
@@ -31,19 +34,25 @@ const setup = async (beforeLock?: () => Promise<void>) => {
   vi.stubGlobal('navigator', Object.create(navigator, { locks: { value: { request } } }))
   const svcWallet = { identity: { xOnlyPublicKey: async () => new Uint8Array(32).fill(17) } }
   const resetWallet = vi.fn().mockRejectedValue(new Error('stop before reload'))
+  const backupConfig = vi.fn().mockRejectedValue(new Error('backup failed'))
   const url = 'https://other.test'
   vi.spyOn(operator, 'getOperatorInfo').mockResolvedValue({ ...operator.emptyOperatorInfo, network: 'signet', url })
   const { unmount } = render(
     <OperatorContext.Provider value={mockOperatorContextValue}>
       <WalletContext.Provider value={{ ...mockWalletContextValue, resetWallet, svcWallet } as any}>
-        <Operator />
+        <ConfigProvider>
+          <BackupContext.Provider value={{ ...mockBackupContextValue, backupConfig }}>
+            <Operator />
+          </BackupContext.Provider>
+        </ConfigProvider>
       </WalletContext.Provider>
     </OperatorContext.Provider>,
   )
   const input = screen.getByRole('textbox')
   fireEvent.change(input, { target: { value: url } })
   await screen.findByText('Operator found')
-  return { input, button: screen.getByRole('button', { name: 'Connect to operator' }), resetWallet, request, unmount }
+  const button = screen.getByRole('button', { name: 'Connect to operator' })
+  return { input, button, resetWallet, backupConfig, request, unmount }
 }
 
 it.each([
@@ -88,6 +97,38 @@ it('keeps the wallet when lock acquisition fails', async () => {
   await act(async () => fireEvent.click(button))
   expect(resetWallet).not.toHaveBeenCalled()
   expect(screen.getByTestId('error-message')).toHaveTextContent(/Couldn't check/)
+})
+
+it('shows a reset failure even if the user edits the address during reset', async () => {
+  const { button, input, resetWallet } = await setup()
+  const reset = Promise.withResolvers<void>()
+  resetWallet.mockReturnValueOnce(reset.promise)
+  await act(async () => fireEvent.click(button))
+  expect(resetWallet).toHaveBeenCalledOnce()
+  await act(async () => fireEvent.change(input, { target: { value: 'https://edited.test' } }))
+  await act(async () => reset.reject(new Error('reset failed')))
+  expect(screen.getByTestId('error-message')).toHaveTextContent(/Could not reset the wallet/)
+})
+
+it('reports a local save failure before attempting a backup', async () => {
+  const { button, resetWallet, backupConfig } = await setup()
+  resetWallet.mockResolvedValueOnce(undefined)
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new Error('storage full')
+  })
+  await act(async () => fireEvent.click(button))
+  expect(backupConfig).not.toHaveBeenCalled()
+  expect(readConfigFromStorage()?.operatorUrl).not.toBe('https://other.test')
+  expect(screen.getByTestId('error-message')).toHaveTextContent(/could not save the operator/i)
+})
+
+it('shows a backup failure after the new operator is saved locally', async () => {
+  const { button, resetWallet, backupConfig } = await setup()
+  resetWallet.mockResolvedValueOnce(undefined)
+  await act(async () => fireEvent.click(button))
+  expect(readConfigFromStorage()?.operatorUrl).toBe('https://other.test')
+  expect(backupConfig).toHaveBeenCalledOnce()
+  expect(screen.getByTestId('error-message')).toHaveTextContent(/Backup to Nostr failed/)
 })
 
 it('drops a queued change when the user leaves', async () => {
