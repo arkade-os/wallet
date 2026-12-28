@@ -1,6 +1,7 @@
 import { act, render } from '@testing-library/react'
 import { useContext } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { makeHandle } from '@arkade-os/sdk'
 import { LNURL_LIGHTNING_RAIL } from '@arkade-os/lnurl-client/arkade'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
@@ -153,6 +154,57 @@ describe('wallet LNURL destination refresh', () => {
 })
 
 describe('wallet reset LNURL boundary', () => {
+  it('checks contact storage before purging preimages or stopping the inbox', async () => {
+    await renderWallet()
+    act(() => wallet.dismissLoadError())
+    const session = wallet.contactSession!
+    const request = async (_name: string, run: () => void) => run()
+    vi.stubGlobal('navigator', { serviceWorker: navigator.serviceWorker, locks: { request } })
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        throw new Error('revision database unavailable')
+      },
+    })
+    await expect(wallet.resetWallet()).rejects.toThrow('revision database unavailable')
+    expect(mocks.purge).not.toHaveBeenCalled()
+    expect(session.signal.aborted).toBe(false)
+    expect(navigator.serviceWorker.removeEventListener).not.toHaveBeenCalled()
+    expect(mocks.service.clear).not.toHaveBeenCalled()
+  })
+
+  it('finishes service cleanup and allows retry if the revision commit fails after the purge', async () => {
+    await renderWallet()
+    localStorage.setItem('reset-marker', 'to be removed')
+    const request = async (_name: string, run: () => void) => run()
+    vi.stubGlobal('navigator', { serviceWorker: navigator.serviceWorker, locks: { request } })
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    mocks.purge.mockImplementationOnce(async () => {
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+        throw new Error('post-clear failure')
+      })
+    })
+    await act(async () => {
+      await expect(wallet.resetWallet()).rejects.toThrow('post-clear failure')
+    })
+    expect(localStorage.getItem('reset-marker')).toBeNull()
+    expect(mocks.service.clear).toHaveBeenCalledOnce()
+    expect(mocks.service.walletRepository.clear).toHaveBeenCalledOnce()
+    expect(mocks.service.contractRepository.clear).toHaveBeenCalledOnce()
+    await act(() => wallet.resetWallet())
+    expect(mocks.service.contractRepository.clear).toHaveBeenCalledTimes(2)
+  })
+
+  it('attempts both repository clears if the worker fails and preserves the failure for retry', async () => {
+    await renderWallet()
+    mocks.service.clear.mockRejectedValueOnce(new Error('worker clear failed'))
+    await act(async () => {
+      await expect(wallet.resetWallet()).rejects.toThrow('worker clear failed')
+    })
+    expect(mocks.service.walletRepository.clear).toHaveBeenCalledOnce()
+    expect(mocks.service.contractRepository.clear).toHaveBeenCalledOnce()
+    await act(() => wallet.resetWallet())
+    expect(mocks.service.clear).toHaveBeenCalledTimes(2)
+  })
   it('leaves persisted wallet and service repositories intact when the preimage purge fails', async () => {
     await renderWallet()
     localStorage.setItem('reset-marker', 'wallet intact')

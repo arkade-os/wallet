@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { IDBFactory } from 'fake-indexeddb'
 import { ArkAddress, networks, SendDeadlineExceededError, ServiceWorkerWallet } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
@@ -29,6 +30,7 @@ function person() {
 }
 
 async function payment(amount = 600) {
+  vi.stubGlobal('indexedDB', new IDBFactory())
   vi.stubGlobal('navigator', { locks: { request: async (_: string, fn: () => void) => fn() } })
   const sender = person()
   const { session, peer } = person()
@@ -189,6 +191,15 @@ describe('contact requests', () => {
     expect(wallet.send).not.toHaveBeenCalled()
   })
 
+  it('refuses to decide a request without the shared revision database', async () => {
+    const { request, wallet, pay, session } = await payment()
+    vi.stubGlobal('indexedDB', undefined)
+    await expect(pay()).rejects.toBeInstanceOf(RequestHistoryError)
+    await expect(declineRequest(request, session)).rejects.toBeInstanceOf(RequestHistoryError)
+    expect(wallet.send).not.toHaveBeenCalled()
+    expect(decision(request)).toBeUndefined()
+  })
+
   it('distinguishes unreadable history from an attempted payment and never overwrites it', async () => {
     const { request, wallet, pay, session } = await payment()
     const key = 'contacts.requests.v1.' + request.to.key
@@ -295,6 +306,32 @@ describe('contact requests', () => {
     expect(wallet.send).not.toHaveBeenCalled()
     expect(decision(request)).toBeUndefined()
     await expect(pay()).resolves.toBe('txid')
+  })
+
+  it.each(['decline', 'pay'])('waits for a paid receipt from the preceding tab before %s', async (action) => {
+    const { request, session, pay, wallet } = await payment()
+    const previous = localStorage.getItem('contacts.revision')!
+    await pay()
+    const key = 'contacts.requests.v1.' + request.to.key
+    const latest = localStorage.getItem(key)!
+    const revision = localStorage.getItem('contacts.revision')!
+    localStorage.removeItem(key)
+    localStorage.setItem('contacts.revision', previous)
+    const listen = vi.spyOn(window, 'addEventListener')
+    const other = { ...request, id: 'another' }
+    const pending = action === 'pay' ? pay() : declineRequest(other, session)
+    await vi.waitFor(() => expect(listen).toHaveBeenCalledWith('storage', expect.any(Function)))
+    expect(localStorage.getItem(key)).toBeNull()
+    localStorage.setItem(key, latest)
+    localStorage.setItem('contacts.revision', revision)
+    window.dispatchEvent(new StorageEvent('storage', { key: 'contacts.revision' }))
+    if (action === 'pay') await expect(pending).rejects.toBeInstanceOf(RequestUnavailableError)
+    else {
+      await pending
+      expect(decision(other)).toBe('declined')
+    }
+    expect(wallet.send).toHaveBeenCalledOnce()
+    expect(decision(request)).toBe('paid')
   })
 
   it('rechecks the session and address after asynchronous checks, before reserving', async () => {

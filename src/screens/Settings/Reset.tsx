@@ -8,7 +8,6 @@ import ErrorMessage from '../../components/Error'
 import Header from './Header'
 import Text, { TextSecondary } from '../../components/Text'
 import Checkbox from '../../components/Checkbox'
-import { consoleError } from '../../lib/logs'
 import Wallet from '../../icons/Wallet'
 import CenterScreen from '../../components/CenterScreen'
 import FlexCol from '../../components/FlexCol'
@@ -32,9 +31,8 @@ export default function Reset() {
     try {
       await resetWallet()
       location.reload()
-    } catch (err) {
-      consoleError(err, 'error resetting wallet')
-      // A fixed message: the underlying error can name stored payment data.
+    } catch {
+      console.error('Could not reset the wallet')
       setError(t('settings.resetFailed'))
       setLoading(false)
     }

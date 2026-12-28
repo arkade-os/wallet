@@ -1552,37 +1552,49 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const resetWallet = async () => {
-    setCashRecords([])
-    // Aborting the session stops the LNURL history sync writing, so the purge below has nothing racing it.
-    abortInitSession()
-    lnurlResyncRef.current?.cancel()
     if (!svcWallet) throw new Error('Service worker not initialized')
-    // Before anything destructive, and fatal: these records hold preimages, so a
-    // reset that completed without them gone would hand the next wallet the
-    // previous one's payment history. Rejecting here leaves the wallet intact,
-    // and still showing balance updates, as the listeners stop only after it.
-    await clearLnurlPaymentsForReset()
-    closeInbox()
-    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
-    statusPingInterval.current = undefined
-    clearTimeout(reloadTimerRef.current)
-    reloadTimerRef.current = undefined
-    removeServiceWorkerMessageHandler()
-    forgetLnurlSends()
-    // clearStorage() wipes every key, so contacts and recents go with it.
-    await clearStorage()
-    await cashStoreRef.current?.clear()
-    cashStoreRef.current = undefined
-    cashRecordsRef.current = []
+    let purged = false
+    const failures: unknown[] = []
+    const clear = async (operation: () => Promise<unknown> | undefined) => {
+      try {
+        await operation()
+      } catch (error) {
+        if (!purged) throw error
+        failures.push(error)
+      }
+    }
+
+    // Check contact storage first. After purging preimages, finish the other stores even if one fails.
+    await clear(() =>
+      clearStorage(async () => {
+        abortInitSession()
+        lnurlResyncRef.current?.cancel()
+        await clearLnurlPaymentsForReset()
+        purged = true
+        closeInbox()
+        if (statusPingInterval.current) clearInterval(statusPingInterval.current)
+        statusPingInterval.current = undefined
+        clearTimeout(reloadTimerRef.current)
+        reloadTimerRef.current = undefined
+        removeServiceWorkerMessageHandler()
+        forgetLnurlSends()
+      }),
+    )
+    await clear(async () => {
+      await cashStoreRef.current?.clear()
+      cashStoreRef.current = undefined
+      cashRecordsRef.current = []
+      setCashRecords([])
+    })
     // swap records outlive localStorage now: without this a reset leaves the
     // previous wallet's swaps in the activity list. Never fatal — a reset that
     // aborted here would leave the wallet itself half-cleared, which is worse
     // than stale swap rows.
-    await assetSwapRepository.clear().catch((err) => consoleError(err, 'failed to clear swap records'))
+    await assetSwapRepository.clear().catch(() => console.error('Failed to clear swap records'))
     setAssetSwaps([])
-    await svcWallet.clear()
-    await svcWallet.walletRepository.clear()
-    await svcWallet.contractRepository.clear()
+    await clear(() => svcWallet.clear())
+    await clear(() => svcWallet.walletRepository.clear())
+    await clear(() => svcWallet.contractRepository.clear())
     openedThisSession.current = undefined
     setDataReady(false)
     setBooting(false)
@@ -1590,6 +1602,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     assetMetadataFailures.current = new Map()
     assetMetadataFetches.current = new Set()
     assetMetadataPrefetchRunning.current = null
+    if (failures.length) throw failures[0]
   }
 
   const settlePreconfirmed = async () => {

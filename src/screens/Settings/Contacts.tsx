@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BackupContext } from '../../providers/backup'
 import './Contacts.css'
 import ArrowIcon from '../../icons/Arrow'
@@ -58,6 +58,11 @@ export default function Contacts() {
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
   const contact = contacts.find(({ address }) => address === selected)
+  const editorVersion = useRef(0)
+
+  useLayoutEffect(() => {
+    editorVersion.current++
+  }, [selected, editing, address, name, unlink])
 
   const refresh = () => {
     setContacts(readContacts())
@@ -110,7 +115,21 @@ export default function Contacts() {
     setError('')
   }
 
-  const save = async () => {
+  const finishChange = async (change: Promise<boolean>, target?: string) => {
+    const version = ++editorVersion.current
+    const saved = await change
+    if (saved) {
+      backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
+      refresh()
+    }
+    if (version !== editorVersion.current) return
+    if (!saved) return setError(t('contacts.saveFailed'))
+    setSelected(target)
+    setDeleting(false)
+    closeEditor()
+  }
+
+  const save = () => {
     setError('')
     const input = address.trim()
     const code = identity && parseContactCode(input, identity.own, identity.session.network)
@@ -132,19 +151,11 @@ export default function Contacts() {
       return setError(t('contacts.addressTaken'))
     }
     const requestKey = mode === 'edit' && unlink && target === editTarget && !code ? null : code?.key
-    if (!(await saveContact(target, name, editTarget, requestKey))) return setError(t('contacts.saveFailed'))
-    backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
-    refresh()
-    setSelected(target)
-    closeEditor()
+    return finishChange(saveContact(target, name, editTarget, requestKey), target)
   }
 
-  const remove = async () => {
-    if (!selected || !(await forgetContact(selected))) return setError(t('contacts.saveFailed'))
-    backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
-    refresh()
-    setSelected(undefined)
-    setDeleting(false)
+  const remove = () => {
+    if (selected) return finishChange(forgetContact(selected))
   }
 
   const send = () => {

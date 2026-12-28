@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { waitForContactRevision } from '../../lib/contactLock'
 import {
   CONTACTS_KEY,
@@ -51,6 +52,7 @@ describe('contacts', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    sessionStorage.clear()
     localStorage.clear()
   })
 
@@ -251,6 +253,75 @@ describe('contacts', () => {
     expect(localStorage.getItem('contacts.revision')).toBe('2')
   })
 
+  it.each(['local', 'database'])('does not save an edit when the %s revision cannot be reserved', async (failure) => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => void) => run() } })
+    expect(await saveContact(alice, 'Alice')).toBe(true)
+    const fail = () => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    }
+    const set = Storage.prototype.setItem
+    const blocked =
+      failure === 'local'
+        ? vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+            if (key === 'contacts.revision') fail()
+            set.call(this, key, value)
+          })
+        : vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(fail)
+    expect(await saveContact(alice, 'Changed')).toBe(false)
+    expect(readContacts()[0].name).toBe('Alice')
+    blocked.mockRestore()
+    expect(await saveContact(alice, 'Changed')).toBe(true)
+  })
+
+  it('recovers an older wallet reset only after reloading the same tab with empty contact storage', async () => {
+    vi.useFakeTimers()
+    const stale = expect(waitForContactRevision(3)).rejects.toThrow('out of sync')
+    await vi.runAllTimersAsync()
+    await stale
+    const repeated = expect(waitForContactRevision(3)).rejects.toThrow('out of sync')
+    await vi.runAllTimersAsync()
+    await repeated
+    sessionStorage.setItem('contacts.retryRevision', '3:1')
+    await waitForContactRevision(3)
+    expect(localStorage.getItem('contacts.revision')).toBe('3')
+  })
+
+  it('keeps plain contacts created by a previous wallet after reset', async () => {
+    vi.useFakeTimers()
+    sessionStorage.setItem('contacts.retryRevision', '3:1')
+    localStorage.setItem('contacts.split.v1', '1')
+    localStorage.setItem(CONTACTS_KEY, JSON.stringify([{ address: alice, name: 'Alice', sendCount: 0, lastSentAt: 0 }]))
+    const pending = waitForContactRevision(3)
+    await vi.runAllTimersAsync()
+    await pending
+    expect(readContacts()[0].name).toBe('Alice')
+    expect(localStorage.getItem('contacts.revision')).toBe('3')
+  })
+
+  it('never treats a remaining decision journal as an older wallet reset', async () => {
+    vi.useFakeTimers()
+    sessionStorage.setItem('contacts.retryRevision', '3:1')
+    localStorage.setItem('contacts.requests.v1.inbox', '{}')
+    const pending = expect(waitForContactRevision(3)).rejects.toThrow('out of sync')
+    await vi.runAllTimersAsync()
+    await pending
+    expect(localStorage.getItem('contacts.revision')).toBeNull()
+  })
+
+  it('reports the stored edit if the marker becomes unavailable only after the list write', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => void) => run() } })
+    const set = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (key === 'contacts.revision' && this.getItem(CONTACTS_KEY)) throw new Error('storage unavailable')
+      set.call(this, key, value)
+    })
+    expect(await saveContact(alice, 'Alice')).toBe(true)
+    expect(readContacts()[0].name).toBe('Alice')
+    expect(console.error).toHaveBeenCalled()
+  })
+
   it('withholds both permissions when an older version saved a duplicate key', async () => {
     const key = 'aa'.repeat(32)
     await saveContact(ark, 'Alex', undefined, key)
@@ -404,6 +475,15 @@ describe('contacts', () => {
     })
     await expect(recordSentRecent(alice, 0)).resolves.toBe(false)
     expect(vi.mocked(console.error).mock.calls).toEqual([['Failed to update contact storage']])
+  })
+
+  it('orders merged recents by latest send then address before migration', () => {
+    const older = { address: ark, sendCount: 1, lastSentAt: 100 }
+    const duplicate = { address: bitcoin, sendCount: 4, lastSentAt: 50 }
+    const newest = { address: alice, sendCount: 2, lastSentAt: 200 }
+    localStorage.setItem('recents', JSON.stringify([older, duplicate]))
+    localStorage.setItem(CONTACTS_KEY, JSON.stringify([newest, { ...newest, address: bitcoin }]))
+    expect(readRecents()).toEqual([newest, { ...duplicate, lastSentAt: 200 }, older])
   })
 
   it('migrates pre-split unnamed contacts into recents', async () => {

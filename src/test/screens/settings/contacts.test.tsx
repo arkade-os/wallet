@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import Contacts from '../../../screens/Settings/Contacts'
 import * as inbox from '../../../screens/Settings/ContactRequests'
 import * as requests from '../../../lib/contactRequests'
@@ -177,6 +177,52 @@ describe('Contacts', () => {
     fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'wrong' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save contact' }))
     await waitFor(() => expect(screen.getByText('Enter a valid address')).toBeInTheDocument())
+  })
+
+  it.each(['save', 'failure', 'delete'])('keeps a newer draft intact after a delayed %s', async (action) => {
+    await saveContact(alice, 'Alice')
+    await saveContact(coffee, 'Bob')
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => (release = resolve))
+    const request = async (_: string, run: () => boolean) => {
+      await pending
+      if (action === 'failure') throw new Error('Storage unavailable')
+      return run()
+    }
+    vi.stubGlobal('navigator', { locks: { request } })
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const backupContacts = vi.fn(async () => {})
+    renderPage({ backupContacts })
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    const typeName = (value: string) =>
+      fireEvent.change(screen.getByLabelText('Name (optional)'), { target: { value } })
+    click('Alice')
+    if (action === 'delete') {
+      click('Delete contact')
+      click('Confirm delete')
+    } else {
+      click('Edit contact')
+      typeName('Alex')
+      click('Save contact')
+      click('Cancel')
+    }
+    click('Contacts')
+    click('Bob')
+    click('Edit contact')
+    typeName('Robert')
+    await act(async () => release())
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('Robert')
+    expect(screen.getByLabelText('Address')).toHaveValue(coffee)
+    expect(screen.getByRole('heading', { name: 'Bob' })).toBeVisible()
+    expect(screen.queryAllByText(/Could not save contact/)).toHaveLength(0)
+    if (action === 'failure') expect(backupContacts).not.toHaveBeenCalled()
+    else expect(backupContacts).toHaveBeenCalledWith(readContacts())
+    click('Cancel')
+    click('Contacts')
+    if (action === 'delete') expect(screen.queryByRole('button', { name: 'Alice' })).not.toBeInTheDocument()
+    else expect(screen.getByRole('button', { name: action === 'save' ? 'Alex' : 'Alice' })).toBeVisible()
   })
 
   it('reports backup failures while saving and deleting contacts locally', async () => {

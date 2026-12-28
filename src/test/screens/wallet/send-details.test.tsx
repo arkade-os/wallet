@@ -176,7 +176,7 @@ describe('Send details refresh', () => {
   const to = { address: fixtures.lib.address.ark[1].address, key: contactSession.pubkey }
   const payment = { id: 'ticket', amount: 1000, created: Math.floor(Date.now() / 1000), from, to, note: 'Ticket' }
 
-  it('does not repopulate activity and recents after reset during a contact payment', async () => {
+  it.each([false, true])('discards late contact replies after reset, same wallet restored = %s', async (restore) => {
     localStorage.setItem('wallet', JSON.stringify({ pubkey: 'original' }))
     const request = vi.fn(
       async (_: string, options: LockOptions | (() => boolean), run?: LockGrantedCallback<unknown>) =>
@@ -186,6 +186,7 @@ describe('Send details refresh', () => {
     const reload = vi.fn(async () => {})
     const pay = vi.spyOn(requests, 'payRequest').mockImplementationOnce(async () => {
       localStorage.clear()
+      if (restore) localStorage.setItem('wallet', JSON.stringify({ pubkey: 'original' }))
       return 'late-payment'
     })
     renderArkSend(reload, vi.fn(), { arkAddress: ark, satoshis: 1000, contactRequest: payment })

@@ -6,6 +6,7 @@ import {
   RequestUnavailableError,
 } from '../../../lib/contactRequests'
 import { withSendLock } from '../../../lib/sendLock'
+import { trackContactPayment } from '../../../lib/contactLock'
 import { useContext, useEffect, useState } from 'react'
 import Button from '../../../components/Button'
 import { NavigationContext, Pages } from '../../../providers/navigation'
@@ -443,14 +444,19 @@ export default function SendDetails() {
         )
           throw new RequestUnavailableError()
         const owner = readWalletFromStorage()?.pubkey
+        const current = trackContactPayment()
+        if (!current) throw new RequestHistoryError()
         const txid = await payRequest(request, contactSession, wallet, operatorInfo)
-        if (contactSession.signal.aborted || owner !== readWalletFromStorage()?.pubkey) return setSending(false)
+        if (contactSession.signal.aborted || !current() || owner !== readWalletFromStorage()?.pubkey)
+          return setSending(false)
         if (!txid) return handleError(t('requests.submitted'))
         return handleTxid(txid)
       } catch (error) {
         const state = decision(request)
-        if (state === 'historyUnavailable' || error instanceof RequestHistoryError)
-          return handleError(t('requests.historyUnavailable'))
+        if (state === 'historyUnavailable' || error instanceof RequestHistoryError) {
+          setNotice(t('requests.historyUnavailable'))
+          return setSending(false)
+        }
         if (error instanceof RequestChangeError) return handleError(t('requests.change'))
         if (error instanceof RequestUnavailableError) return handleError(t(error.reason))
         return handleError(state === 'submitted' ? t('requests.submitted') : error)

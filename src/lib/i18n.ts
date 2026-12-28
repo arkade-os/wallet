@@ -311,7 +311,7 @@ export const translations = {
       recentsEmpty: 'Payees you send to appear here, ready to be saved.',
       save: 'Save contact',
       saveAsContact: 'Save this payee as a contact',
-      saveFailed: 'Could not save contact. Storage is full or unavailable.',
+      saveFailed: 'Could not save contact. Check available storage, reload this tab and try again.',
       saved: 'Saved contacts',
       sendTo: 'Send to a contact',
       sendToName: 'Send to {name}',
@@ -1424,7 +1424,8 @@ export const translations = {
       recentsEmpty: 'Los destinatarios a quienes envíes aparecerán aquí, listos para guardarlos.',
       save: 'Guardar contacto',
       saveAsContact: 'Guardar este destinatario como contacto',
-      saveFailed: 'No se pudo guardar el contacto. El almacenamiento está lleno o no disponible.',
+      saveFailed:
+        'No se pudo guardar el contacto. Comprueba el espacio disponible, recarga esta pestaña e inténtalo de nuevo.',
       saved: 'Contactos guardados',
       sendTo: 'Enviar a un contacto',
       sendToName: 'Enviar a {name}',
@@ -2546,7 +2547,8 @@ export const translations = {
       recentsEmpty: 'Os destinatários para quem enviar aparecerão aqui, prontos a guardar.',
       save: 'Guardar contacto',
       saveAsContact: 'Guardar este destinatário como contacto',
-      saveFailed: 'Não foi possível guardar o contacto. O armazenamento está cheio ou indisponível.',
+      saveFailed:
+        'Não foi possível guardar o contacto. Verifique o espaço disponível, recarregue este separador e tente novamente.',
       saved: 'Contactos guardados',
       sendTo: 'Enviar para um contacto',
       sendToName: 'Enviar para {name}',

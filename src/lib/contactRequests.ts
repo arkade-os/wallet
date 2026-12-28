@@ -15,6 +15,7 @@ import { hex } from '@scure/base'
 import { getEventHash, getPublicKey, verifyEvent, type Event, type UnsignedEvent } from 'nostr-tools/pure'
 import { wrapEvent } from 'nostr-tools/nip59'
 import { v2 as nip44 } from 'nostr-tools/nip44'
+import { contactGeneration, withContactsLock } from './contactLock'
 import { readContacts, validRequestKey, type Contact } from './contacts'
 import { nostrRelayUrls, sharedNostrPool } from './nostr'
 
@@ -360,9 +361,33 @@ function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', sess
   }
 }
 
-export async function declineRequest(r: PaymentRequest, session: ContactSession) {
+function journalGeneration() {
   if (!navigator.locks?.request) throw new RequestUnavailableError()
-  return navigator.locks.request(journal(r), () => recordDecision(r, 'declined', session))
+  try {
+    if (window.indexedDB) return contactGeneration()
+  } catch {
+    throw new RequestHistoryError()
+  }
+  throw new RequestHistoryError()
+}
+
+async function updateJournal(generation: string | null, write: () => void) {
+  try {
+    await withContactsLock(() => {
+      if (generation !== contactGeneration()) throw new RequestUnavailableError()
+      write()
+    })
+  } catch (error) {
+    if (error instanceof RequestUnavailableError) throw error
+    throw new RequestHistoryError()
+  }
+}
+
+export async function declineRequest(r: PaymentRequest, session: ContactSession) {
+  const generation = journalGeneration()
+  return navigator.locks.request(journal(r), () =>
+    updateJournal(generation, () => recordDecision(r, 'declined', session)),
+  )
 }
 
 function finishSubmission(r: PaymentRequest, paid: boolean) {
@@ -415,7 +440,7 @@ export async function payRequest(
   wallet: Pick<IWallet, 'getAddress' | 'getSpendableVtxos' | 'send'>,
   limits: RequestLimits,
 ): Promise<string> {
-  if (!navigator.locks?.request) throw new RequestUnavailableError()
+  const generation = journalGeneration()
   return navigator.locks.request(journal(r), async () => {
     if (session.signal.aborted || session.pubkey !== r.to.key || decision(r)) throw new RequestUnavailableError()
     const amountError = requestAmountError(r.amount, limits)
@@ -427,7 +452,7 @@ export async function payRequest(
     })
     checkRequestFunds(coins, r.amount, limits)
     if (r.to.address !== (await wallet.getAddress())) throw new RequestUnavailableError()
-    recordDecision(r, 'submitted', session)
+    await updateJournal(generation, () => recordDecision(r, 'submitted', session))
     let txid: string
     try {
       txid = await wallet.send({
@@ -438,12 +463,12 @@ export async function payRequest(
     } catch (error) {
       // Generic worker errors can follow a successful submission. Only these refusals precede it.
       if (error instanceof SendDeadlineExceededError || (error instanceof Error && error.name === 'VtxoReservedError'))
-        finishSubmission(r, false)
+        await updateJournal(generation, () => finishSubmission(r, false))
       throw error
     }
     if (txid) {
       try {
-        finishSubmission(r, true)
+        await updateJournal(generation, () => finishSubmission(r, true))
       } catch {
         console.error('Payment succeeded but its contact request status could not be saved')
       }

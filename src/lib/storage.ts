@@ -5,19 +5,16 @@ import { consoleError } from './logs'
 import { isValidUrl } from './validators'
 
 // clear localStorage but persist config (with asset data reset)
-export async function clearStorage(): Promise<void> {
-  await withContactsLock(
-    () => {
-      const config = readConfigFromStorage()
-      localStorage.clear()
-      if (config) {
-        config.importedAssets = []
-        config.apps.assets.enabled = false
-        saveConfigToStorage(config)
-      }
-    },
-    { reset: true },
-  )
+export async function clearStorage(beforeReset: () => Promise<void> = async () => {}): Promise<void> {
+  await withContactsLock(() => {
+    const config = readConfigFromStorage()
+    localStorage.clear()
+    if (config) {
+      config.importedAssets = []
+      config.apps.assets.enabled = false
+      saveConfigToStorage(config)
+    }
+  }, beforeReset)
 }
 
 export const getStorageItem = <T>(key: string, fallback: T, parser: (val: string) => T): T => {

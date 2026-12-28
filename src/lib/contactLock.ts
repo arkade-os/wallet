@@ -1,4 +1,42 @@
+import { newRequestId } from './requestId'
+
 const revisionKey = 'contacts.revision'
+const retryKey = 'contacts.retryRevision'
+const pageStarted = performance.timeOrigin
+const generationKey = 'wallet.contactGeneration'
+
+export function contactGeneration() {
+  return localStorage.getItem(generationKey)
+}
+
+export function trackContactPayment() {
+  try {
+    const previous = contactGeneration()
+    const generation = previous ?? newRequestId()
+    if (!previous) localStorage.setItem(generationKey, generation)
+    if (contactGeneration() === generation) return () => contactGeneration() === generation
+  } catch {
+    return undefined
+  }
+}
+
+function retryAfterReload(required: number) {
+  try {
+    const [revision, page] = sessionStorage.getItem(retryKey)?.split(':') ?? []
+    return Number(revision) === required && Number(page) < pageStarted
+  } catch {
+    return false
+  }
+}
+
+function allowReload(required: number) {
+  try {
+    sessionStorage.setItem(retryKey, required + ':' + pageStarted)
+  } catch {
+    // Keep refusing the edit if storage is unavailable.
+  }
+}
+
 function localRevision() {
   const value = Number(localStorage.getItem(revisionKey))
   return Number.isSafeInteger(value) && value >= 0 ? value : 0
@@ -19,29 +57,48 @@ function contactsCleared() {
   )
 }
 
+function canRetryRevision(required: number) {
+  const marker = localStorage.getItem(revisionKey)
+  if (marker !== null) return marker === '+' + (required - 1)
+  return (
+    !contactGeneration() &&
+    !Object.keys(localStorage).some((key) => key.startsWith('contacts.') && key !== 'contacts.split.v1')
+  )
+}
+
 // Chrome can grant the next Web Lock before it delivers the previous writer's localStorage changes.
 export async function waitForContactRevision(required: number, cleared?: number): Promise<void> {
   if (localRevision() >= required) return
-  const resetVisible = () => cleared === required && contactsCleared()
-  await new Promise<void>((resolve, reject) => {
+  const reloaded = retryAfterReload(required)
+  const canRepair = () => (cleared === required && contactsCleared()) || (reloaded && canRetryRevision(required))
+  const ready = await new Promise<boolean>((resolve, reject) => {
     const stop = () => {
       clearTimeout(timer)
       window.removeEventListener('storage', check)
     }
     const check = () => {
-      if (localRevision() >= required || resetVisible()) {
+      try {
+        if (localRevision() < required && !canRepair()) return
         stop()
-        resolve()
+        resolve(true)
+      } catch (error) {
+        stop()
+        reject(error)
       }
     }
     const timer = setTimeout(() => {
       stop()
-      reject(new Error('Contact storage is out of sync'))
+      resolve(false)
     }, 3000)
     window.addEventListener('storage', check)
     check()
   })
-  if (resetVisible()) localStorage.setItem(revisionKey, String(required))
+  if (!ready) {
+    // Earlier wallets cleared localStorage without recording a reset. Never infer one in the stale document.
+    if (canRetryRevision(required)) allowReload(required)
+    throw new Error('Contact storage is out of sync')
+  }
+  if (canRepair()) localStorage.setItem(revisionKey, String(required))
 }
 
 function commitRevision(db: IDBDatabase, next: number, cleared: boolean) {
@@ -55,10 +112,34 @@ function commitRevision(db: IDBDatabase, next: number, cleared: boolean) {
   })
 }
 
-export async function withContactsLock<T>(write: () => T, { reset = false } = {}): Promise<T> {
-  if (!navigator.locks?.request) return write()
+async function applyEdit<T>(db: IDBDatabase, write: () => T) {
+  const current = localRevision()
+  const next = current + 1
+  // The plus reserves a digit and identifies an interrupted edit. Older tabs still parse the old number.
+  const pending = '+' + current
+  localStorage.setItem(revisionKey, pending)
+  if (localStorage.getItem(revisionKey) !== pending) throw new Error('Contact storage is unavailable')
+  await commitRevision(db, next, false)
+  try {
+    return write()
+  } finally {
+    try {
+      localStorage.setItem(revisionKey, String(next))
+    } catch {
+      allowReload(next)
+      console.error('Contact storage changed but its revision could not be published')
+    }
+  }
+}
+
+export async function withContactsLock<T>(write: () => T, beforeReset?: () => Promise<void>): Promise<T> {
+  const run = async () => {
+    if (beforeReset) await beforeReset()
+    return write()
+  }
+  if (!navigator.locks?.request) return run()
   return navigator.locks.request('wallet.contacts', async () => {
-    if (!window.indexedDB) return write()
+    if (!window.indexedDB) return run()
     const db = await openRevisions()
     try {
       const [required, cleared] = await new Promise<[number, number?]>((resolve, reject) => {
@@ -69,19 +150,24 @@ export async function withContactsLock<T>(write: () => T, { reset = false } = {}
         tx.onabort = () => reject(tx.error)
         tx.oncomplete = () => resolve([current.result ?? 0, resetRevision.result])
       })
-      if (!reset) await waitForContactRevision(required, cleared)
+      if (!beforeReset) {
+        await waitForContactRevision(required, cleared)
+        return await applyEdit(db, write)
+      }
+      await commitRevision(db, required, false)
+      await beforeReset()
       const next = Math.max(required, localRevision()) + 1
       let result: T
       try {
         result = write()
       } catch (error) {
-        if (reset && contactsCleared()) await commitRevision(db, next, true)
+        if (contactsCleared()) await commitRevision(db, next, true)
         throw error
       }
       try {
         localStorage.setItem(revisionKey, String(next))
       } catch (error) {
-        if (!reset || !contactsCleared()) throw error
+        if (!contactsCleared()) throw error
         // The clear succeeded. Only this revision can be acknowledged by an empty address book.
         await commitRevision(db, next, true)
         console.error('Unable to write the local contact revision after reset')

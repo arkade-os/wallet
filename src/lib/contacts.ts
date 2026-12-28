@@ -2,7 +2,7 @@ import { isValidArkAddress } from '@arkade-os/sdk'
 import { isValidLnUrl } from '@arkade-os/lnurl-client'
 import { isBTCAddress } from './address'
 import { decodeBip21 } from './bip21'
-import { withContactsLock } from './contactLock'
+import { contactGeneration, withContactsLock } from './contactLock'
 import { newRequestId } from './requestId'
 import { getStorageItem, readWalletFromStorage } from './storage'
 import type { SendInfo } from '../providers/flow'
@@ -86,6 +86,8 @@ function clearRequestKeys(): boolean {
   return cleared
 }
 
+const byLastSent = (a: Recent, b: Recent) => b.lastSentAt - a.lastSentAt || a.address.localeCompare(b.address)
+
 const readList = (key: string): ContactRecord[] => {
   const stored = getStorageItem<unknown>(key, [], JSON.parse)
   if (!Array.isArray(stored)) return []
@@ -102,7 +104,7 @@ const readList = (key: string): ContactRecord[] => {
       const permission = key === CONTACTS_KEY ? permissionFor(item) : undefined
       return { ...item, requestKey: permission?.requestKey, requestGrant: permission?.requestGrant }
     })
-    .sort((a, b) => b.lastSentAt - a.lastSentAt || a.address.localeCompare(b.address))
+    .sort(byLastSent)
 }
 
 const writeList = (key: string, list: ContactRecord[]): boolean =>
@@ -144,8 +146,10 @@ function contactWriter<Args extends unknown[]>(write: (...args: Args) => boolean
   return async (...args: Args): Promise<boolean> => {
     const owner = readWalletFromStorage()?.pubkey
     try {
+      const generation = contactGeneration()
       return await withContactsLock(() => {
         if (owner !== readWalletFromStorage()?.pubkey) return false
+        if (generation && generation !== contactGeneration()) return false
         if (!splitMigrated()) {
           if (!migrateUnnamed(legacyRecents())) return false
           localStorage.setItem(SPLIT_KEY, '1')
@@ -215,7 +219,7 @@ const mergeRecents = (unnamed: Contact[]): Recent[] => {
       merged.push({ address, sendCount, lastSentAt })
     }
   }
-  return merged
+  return merged.sort(byLastSent)
 }
 
 const migrateUnnamed = (unnamed: Contact[]): boolean => {
