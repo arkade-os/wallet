@@ -149,7 +149,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
     if (data.config) {
       updateConfig({ ...data.config, operatorUrl: configRef.current.operatorUrl, executor: isExecutorEnabled() })
     }
-    if (data.contacts && !restoreContacts(data.contacts, data.contactsSplitVersion === 1)) {
+    if (data.contacts && !(await restoreContacts(data.contacts, data.contactsSplitVersion === 1))) {
       consoleError(new Error('Failed to save contacts'), 'failed to restore contacts')
     }
     if (data.solverCards) {

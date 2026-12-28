@@ -28,11 +28,11 @@ function person() {
   return { session, peer, contact }
 }
 
-function payment(amount = 600) {
+async function payment(amount = 600) {
   vi.stubGlobal('navigator', { locks: { request: async (_: string, fn: () => void) => fn() } })
   const sender = person()
   const { session, peer } = person()
-  saveContact(sender.peer.address, 'Alex', undefined, sender.peer.key)
+  await saveContact(sender.peer.address, 'Alex', undefined, sender.peer.key)
   const event = sender.session.encode(sender.peer.address, peer, amount, 'Coffee')
   const request = session.decode(event, peer.address, readContacts())!
   const wallet = {
@@ -66,7 +66,7 @@ describe('contact requests', () => {
       parse(requestCode({ ...b.peer, address: address(hex.decode(getPublicKey(generateSecretKey()))) }, 'regtest')),
     ).toBeUndefined()
   })
-  it('ignores malformed request keys without losing the saved address or name', () => {
+  it('ignores malformed request keys without losing the saved address or name', async () => {
     const { contact } = person()
     for (const requestKey of ['no-key', 'zz'.repeat(32), [contact.requestKey], null]) {
       localStorage.setItem(CONTACTS_KEY, JSON.stringify([{ ...contact, requestKey }]))
@@ -75,7 +75,7 @@ describe('contact requests', () => {
       expect(saved).toMatchObject({ name: contact.name, address: contact.address })
       expect(saved.requestKey).toBeUndefined()
     }
-    expect(saveContact(contact.address, 'Pat', undefined, 'no-key')).toBe(false)
+    expect(await saveContact(contact.address, 'Pat', undefined, 'no-key')).toBe(false)
   })
 
   it('limits publication per recipient in the unlocked session, including concurrent attempts', async () => {
@@ -108,32 +108,32 @@ describe('contact requests', () => {
   })
 
   it('never restores consent from an address book snapshot saved by a stale tab', async () => {
-    const { request, wallet, pay } = payment()
+    const { request, wallet, pay } = await payment()
     const stale = readContacts()
     expect(stale[0].requestKey).toBe(request.from.key)
     expect(localStorage.getItem(CONTACTS_KEY)).not.toContain(request.from.key)
-    expect(saveContact(request.from.address, 'Alex', request.from.address, null)).toBe(true)
+    expect(await saveContact(request.from.address, 'Alex', request.from.address, null)).toBe(true)
     localStorage.setItem(CONTACTS_KEY, JSON.stringify([...stale, person().contact]))
     expect(readContacts().every((c) => c.requestKey === undefined)).toBe(true)
     await expect(pay()).rejects.toThrow()
     expect(wallet.send).not.toHaveBeenCalled()
   })
 
-  it('retains the request key on rename but drops it on address change', () => {
+  it('retains the request key on rename but drops it on address change', async () => {
     const { peer } = person()
-    expect(saveContact(peer.address, 'Pat', undefined, peer.key)).toBe(true)
-    expect(saveContact(peer.address, 'Sam')).toBe(true)
+    expect(await saveContact(peer.address, 'Pat', undefined, peer.key)).toBe(true)
+    expect(await saveContact(peer.address, 'Sam')).toBe(true)
     expect(readContacts()[0]).toMatchObject({ name: 'Sam', requestKey: peer.key })
-    expect(saveContact(peer.address, 'Alex', peer.address)).toBe(true)
+    expect(await saveContact(peer.address, 'Alex', peer.address)).toBe(true)
     expect(readContacts()[0].requestKey).toBe(peer.key)
-    expect(saveContact(address(), 'Sam', undefined, peer.key)).toBe(false)
-    expect(saveContact(peer.address, 'Alex', peer.address, null)).toBe(true)
+    expect(await saveContact(address(), 'Sam', undefined, peer.key)).toBe(false)
+    expect(await saveContact(peer.address, 'Alex', peer.address, null)).toBe(true)
     expect(readContacts()[0]).toMatchObject({ name: 'Alex', address: peer.address })
     expect(readContacts()[0].requestKey).toBeUndefined()
-    expect(saveContact(peer.address, 'Alex', peer.address, peer.key)).toBe(true)
-    expect(saveContact(address(), 'Alex', peer.address)).toBe(true)
+    expect(await saveContact(peer.address, 'Alex', peer.address, peer.key)).toBe(true)
+    expect(await saveContact(address(), 'Alex', peer.address)).toBe(true)
     expect(readContacts()[0].requestKey).toBeUndefined()
-    expect(saveContact(peer.address, 'Pat')).toBe(true)
+    expect(await saveContact(peer.address, 'Pat')).toBe(true)
     expect(readContacts().every((c) => c.requestKey === undefined)).toBe(true)
   })
   it('opens signed encrypted requests only for both pinned addresses and the intended wallet', () => {
@@ -166,21 +166,31 @@ describe('contact requests', () => {
     expect(b.session.decode(event, b.peer.address, [a.contact])).toBeUndefined()
   })
   it('persists declines and refuses a different session or removed sender at signing', async () => {
-    const { request, session, wallet, pay } = payment()
+    const { request, session, wallet, pay } = await payment()
     await expect(payRequest(request, person().session, wallet, limits)).rejects.toThrow()
     await declineRequest(request, session)
     await expect(pay()).rejects.toThrow()
     expect(decision(request)).toBe('declined')
     expect(JSON.stringify(localStorage)).not.toContain('Coffee')
-    const next = payment()
-    forgetContact(next.request.from.address)
+    const next = await payment()
+    await forgetContact(next.request.from.address)
     await expect(next.pay()).rejects.toThrow()
     expect(next.wallet.send).not.toHaveBeenCalled()
     expect(wallet.send).not.toHaveBeenCalled()
   })
 
+  it('rejects request decisions without Web Locks before funding or recording a decision', async () => {
+    const { request, wallet, pay, session } = await payment()
+    vi.stubGlobal('navigator', {})
+    await expect(pay()).rejects.toBeInstanceOf(RequestUnavailableError)
+    await expect(declineRequest(request, session)).rejects.toBeInstanceOf(RequestUnavailableError)
+    expect(decision(request)).toBeUndefined()
+    expect(wallet.getSpendableVtxos).not.toHaveBeenCalled()
+    expect(wallet.send).not.toHaveBeenCalled()
+  })
+
   it('distinguishes unreadable history from an attempted payment and never overwrites it', async () => {
-    const { request, wallet, pay, session } = payment()
+    const { request, wallet, pay, session } = await payment()
     const key = 'contacts.requests.v1.' + request.to.key
     vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
       throw new Error('Storage unavailable')
@@ -197,7 +207,7 @@ describe('contact requests', () => {
   })
 
   it('uses the operator output limits before reserving and allows a supported sub-dust payment', async () => {
-    const { request, wallet, session } = payment(1)
+    const { request, wallet, session } = await payment(1)
     const pay = (min: bigint, max: bigint) =>
       payRequest(request, session, wallet, { ...limits, vtxoMinAmount: min, vtxoMaxAmount: max })
     await expect(pay(2n, -1n)).rejects.toBeInstanceOf(RequestUnavailableError)
@@ -217,7 +227,7 @@ describe('contact requests', () => {
     [300, 1],
     [100, 100],
   ])('leaves a request retryable when %i sats cannot fund a %i-sat SDK send', async (balance, amount) => {
-    const { request, wallet, session } = payment(amount)
+    const { request, wallet, session } = await payment(amount)
     const pay = () => payRequest(request, session, wallet, { ...limits, dust: 330n })
     wallet.getSpendableVtxos.mockResolvedValueOnce([{ value: balance }])
     await expect(pay()).rejects.toThrow('Insufficient funds')
@@ -228,7 +238,7 @@ describe('contact requests', () => {
   })
 
   it('refuses amounts above the current operator maximum before reserving a request', async () => {
-    const { request, wallet, session } = payment()
+    const { request, wallet, session } = await payment()
     await expect(payRequest(request, session, wallet, { ...limits, vtxoMaxAmount: 599n })).rejects.toMatchObject({
       reason: 'send.amountAboveMax',
     })
@@ -238,7 +248,7 @@ describe('contact requests', () => {
   })
 
   it('leaves a request reviewable if another tab spent the funds before signing', async () => {
-    const { request, wallet, pay } = payment()
+    const { request, wallet, pay } = await payment()
     wallet.getSpendableVtxos.mockResolvedValueOnce([{ value: 500 }])
     await expect(pay()).rejects.toThrow()
     expect(wallet.getSpendableVtxos).toHaveBeenCalledWith({
@@ -254,7 +264,7 @@ describe('contact requests', () => {
   })
 
   it('keeps an asset-bearing request retryable until there are enough sats to return the assets', async () => {
-    const { request, wallet, pay } = payment()
+    const { request, wallet, pay } = await payment()
     const assetCoin = { value: 700, assets: [{ assetId: 'asset', amount: 1n }] }
     wallet.getSpendableVtxos.mockResolvedValueOnce([assetCoin])
     await expect(pay()).rejects.toBeInstanceOf(RequestChangeError)
@@ -265,7 +275,7 @@ describe('contact requests', () => {
   })
 
   it('requires fee-free change and allows the SDK fallback to an exact pair of ordinary inputs', async () => {
-    const { request, wallet, session } = payment()
+    const { request, wallet, session } = await payment()
     const pay = () => payRequest(request, session, wallet, { ...limits, vtxoMinAmount: 333n })
     wallet.getSpendableVtxos.mockResolvedValueOnce([{ value: 650 }])
     await expect(pay()).rejects.toBeInstanceOf(RequestChangeError)
@@ -277,7 +287,7 @@ describe('contact requests', () => {
   })
 
   it('does not send if the local reservation cannot be saved', async () => {
-    const { request, wallet, pay } = payment()
+    const { request, wallet, pay } = await payment()
     vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
       throw new Error('Storage unavailable')
     })
@@ -288,7 +298,7 @@ describe('contact requests', () => {
   })
 
   it('rechecks the session and address after asynchronous checks, before reserving', async () => {
-    const { request, wallet, session, pay } = payment()
+    const { request, wallet, session, pay } = await payment()
     wallet.getAddress.mockResolvedValueOnce(address())
     await expect(pay()).rejects.toThrow()
     wallet.getAddress.mockImplementationOnce(async () => {
@@ -301,15 +311,15 @@ describe('contact requests', () => {
   })
 
   it('records a confirmed send even if another tab unlinks the contact during submission', async () => {
-    const { request, wallet, pay } = payment()
+    const { request, wallet, pay } = await payment()
     wallet.send.mockImplementationOnce(async () => {
       expect(decision(request)).toBe('submitted')
-      saveContact(request.from.address, 'Alex', request.from.address, null)
+      await saveContact(request.from.address, 'Alex', request.from.address, null)
       return 'paid-tx'
     })
     await expect(pay()).resolves.toBe('paid-tx')
     expect(decision(request)).toBe('paid')
-    saveContact(request.from.address, 'Alex', request.from.address, request.from.key)
+    await saveContact(request.from.address, 'Alex', request.from.address, request.from.key)
     await expect(pay()).rejects.toThrow()
     expect(wallet.send).toHaveBeenCalledExactlyOnceWith({
       recipients: [{ address: request.from.address, amount: 600 }],
@@ -319,7 +329,7 @@ describe('contact requests', () => {
   })
 
   it('releases only definite SDK refusals before submission', async () => {
-    const { request, wallet, pay } = payment()
+    const { request, wallet, pay } = await payment()
     for (const error of [
       new SendDeadlineExceededError(request.created + 7 * 86400),
       Object.assign(new Error(), { name: 'VtxoReservedError' }),
@@ -332,7 +342,7 @@ describe('contact requests', () => {
   })
 
   it('releases the scoped service worker deadline refusal but not the same text in a generic error', async () => {
-    const { request, wallet, session } = payment()
+    const { request, wallet, session } = await payment()
     const bus = new EventTarget()
     Object.assign(navigator, { serviceWorker: bus })
     let refused = true
@@ -363,7 +373,7 @@ describe('contact requests', () => {
   })
 
   it('does not recreate a cleared journal on a late success after reset', async () => {
-    const { request, wallet, session, pay } = payment()
+    const { request, wallet, session, pay } = await payment()
     wallet.send.mockImplementationOnce(async () => {
       session.close()
       localStorage.clear()
@@ -375,7 +385,7 @@ describe('contact requests', () => {
   })
 
   it('keeps the transaction ID and blocks resubmission when recording the receipt fails', async () => {
-    const { request, wallet, pay } = payment()
+    const { request, wallet, pay } = await payment()
     wallet.send.mockImplementationOnce(async () => {
       vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
         throw new Error('Storage unavailable')
@@ -389,9 +399,9 @@ describe('contact requests', () => {
   })
 
   it('does not dispatch if the request changes while the worker is preparing to send', async () => {
-    const { request, wallet, pay } = payment()
+    const { request, wallet, pay } = await payment()
     wallet.getAddress.mockImplementationOnce(async () => {
-      saveContact(request.from.address, 'Alex', request.from.address, null)
+      await saveContact(request.from.address, 'Alex', request.from.address, null)
       return request.to.address
     })
     await expect(pay()).rejects.toThrow()
@@ -400,7 +410,7 @@ describe('contact requests', () => {
   })
 
   it('does not release an attempt without a transaction ID', async () => {
-    const { request, wallet, pay } = payment()
+    const { request, wallet, pay } = await payment()
     wallet.send.mockResolvedValueOnce('')
     await expect(pay()).resolves.toBe('')
     expect(decision(request)).toBe('submitted')
@@ -411,7 +421,7 @@ describe('contact requests', () => {
   it.each(['Insufficient funds', 'Timed out'])(
     'keeps an ambiguous failure blocked even if the message is "%s"',
     async (message) => {
-      const { request, wallet, pay } = payment()
+      const { request, wallet, pay } = await payment()
       wallet.send.mockRejectedValueOnce(new Error(message))
       await expect(pay()).rejects.toThrow(message)
       expect(decision(request)).toBe('submitted')

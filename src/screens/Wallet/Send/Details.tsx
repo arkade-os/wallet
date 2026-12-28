@@ -5,6 +5,7 @@ import {
   RequestHistoryError,
   RequestUnavailableError,
 } from '../../../lib/contactRequests'
+import { withSendLock } from '../../../lib/sendLock'
 import { useContext, useEffect, useState } from 'react'
 import Button from '../../../components/Button'
 import { NavigationContext, Pages } from '../../../providers/navigation'
@@ -45,7 +46,7 @@ import { FeesContext } from '../../../providers/fees'
 import { buildTransactionAmountDisplay } from '../../../lib/transactionAmountDisplay'
 import { useAmountDisplayContext } from '../../../hooks/useTransactionAmountDisplay'
 import TransactionAmountSummary from '../../../components/TransactionAmountSummary'
-import { saveTransactionActivityMetadata } from '../../../lib/storage'
+import { readWalletFromStorage, saveTransactionActivityMetadata } from '../../../lib/storage'
 import { lnurlSends, recordLnurlSend, watchLnurlConfirmation } from '../../../lib/lnurlSends'
 import { useTranslation } from '../../../providers/language'
 import { readContacts, rememberSentDestination } from '../../../lib/contacts'
@@ -260,8 +261,8 @@ export default function SendDetails() {
 
   /** Every reusable destination becomes a recent; only the opt-in tick makes
    *  it a contact, so the list stays a choice rather than a side effect. */
-  const rememberDestination = () => {
-    if (!rememberSentDestination(sendInfo)) return
+  const rememberDestination = async () => {
+    if (!(await rememberSentDestination(sendInfo))) return
     backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
   }
 
@@ -409,14 +410,15 @@ export default function SendDetails() {
     setSending(true)
 
     try {
-      if (!navigator.locks) return await submit(details, svcWallet)
-      // Other sends can run together, but cannot spend a request's inputs between preflight and worker selection.
       const mode = sendInfo.contactRequest ? 'exclusive' : 'shared'
-      await navigator.locks.request('wallet.send', { mode, ifAvailable: true }, (lock) => {
-        if (lock) return submit(details, svcWallet)
-        setNotice(t('send.paymentInProgress'))
-        setSending(false)
-      })
+      await withSendLock(
+        mode,
+        () => submit(details, svcWallet),
+        (reason) => {
+          setNotice(reason === 'busy' ? t('send.paymentInProgress') : t('requests.unavailable'))
+          setSending(false)
+        },
+      )
     } catch (error) {
       handleError(error)
     }
@@ -440,7 +442,9 @@ export default function SendDetails() {
           request.amount !== satoshis
         )
           throw new RequestUnavailableError()
+        const owner = readWalletFromStorage()?.pubkey
         const txid = await payRequest(request, contactSession, wallet, operatorInfo)
+        if (contactSession.signal.aborted || owner !== readWalletFromStorage()?.pubkey) return setSending(false)
         if (!txid) return handleError(t('requests.submitted'))
         return handleTxid(txid)
       } catch (error) {

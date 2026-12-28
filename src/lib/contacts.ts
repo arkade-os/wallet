@@ -2,9 +2,9 @@ import { isValidArkAddress } from '@arkade-os/sdk'
 import { isValidLnUrl } from '@arkade-os/lnurl-client'
 import { isBTCAddress } from './address'
 import { decodeBip21 } from './bip21'
-import { consoleError } from './logs'
+import { withContactsLock } from './contactLock'
 import { newRequestId } from './requestId'
-import { getStorageItem, setStorageItemSafely } from './storage'
+import { getStorageItem, readWalletFromStorage } from './storage'
 import type { SendInfo } from '../providers/flow'
 import type { Tx } from './types'
 
@@ -21,7 +21,7 @@ export type Recent = Omit<Contact, 'name' | 'requestKey'>
 
 export const CONTACTS_KEY = 'contacts'
 export const REQUEST_KEY_PREFIX = 'contacts.requestKey.v1.'
-const GRANT_PREFIX = 'contacts.requestGrant.v1.'
+export const GRANT_PREFIX = 'contacts.requestGrant.v1.'
 const RECENTS_KEY = 'recents'
 const SPLIT_KEY = 'contacts.split.v1'
 
@@ -45,7 +45,7 @@ function permissionFor({ address, requestGrant }: ContactRecord) {
   if (grant?.id === requestGrant && validRequestKey(grant.key)) return { requestGrant, requestKey: grant.key }
 }
 
-function writePermission(key: string, value: string | null): boolean {
+function writeVerified(key: string, value: string | null): boolean {
   try {
     if (value === null) localStorage.removeItem(key)
     else localStorage.setItem(key, value)
@@ -56,12 +56,19 @@ function writePermission(key: string, value: string | null): boolean {
 }
 
 function removeGrant(id: string) {
-  return writePermission(GRANT_PREFIX + id, null) && writePermission(REQUEST_KEY_PREFIX + id, null)
+  return writeVerified(GRANT_PREFIX + id, null) && writeVerified(REQUEST_KEY_PREFIX + id, null)
 }
 
-function revokeGrant({ address, requestGrant }: ContactRecord) {
-  if (requestGrant && !removeGrant(requestGrant)) return false
-  return writePermission(REQUEST_KEY_PREFIX + address, null)
+function revokeGrants(address: string) {
+  for (const key of Object.keys(localStorage)) {
+    if (
+      key.startsWith(GRANT_PREFIX) &&
+      localStorage.getItem(key) === address &&
+      !removeGrant(key.slice(GRANT_PREFIX.length))
+    )
+      return false
+  }
+  return writeVerified(REQUEST_KEY_PREFIX + address, null)
 }
 
 function clearRequestKeys(): boolean {
@@ -94,15 +101,8 @@ const readList = (key: string): ContactRecord[] => {
     .sort((a, b) => b.lastSentAt - a.lastSentAt || a.address.localeCompare(b.address))
 }
 
-const writeList = (key: string, list: ContactRecord[]): boolean => {
-  const data = JSON.stringify(list.map((item) => ({ ...item, requestKey: undefined })))
-  setStorageItemSafely(key, data, 'Failed to save contact')
-  try {
-    return localStorage.getItem(key) === data
-  } catch {
-    return false
-  }
-}
+const writeList = (key: string, list: ContactRecord[]): boolean =>
+  writeVerified(key, JSON.stringify(list.map((item) => ({ ...item, requestKey: undefined }))))
 
 export function isReusableContact(address: string): boolean {
   try {
@@ -136,45 +136,57 @@ export function contactDisplayName(contact: Contact | undefined): string {
   return contact ? contact.name || contact.address : ''
 }
 
-function readContactRecords(): ContactRecord[] {
-  // Before the split, every automatic send entry was written straight into
-  // contacts. Migrate those unnamed entries once; after the marker is set an
-  // unnamed contact is something the user chose to save and must stay put.
-  const stored = readList(CONTACTS_KEY)
-  if (splitMigrated()) return stored
-  const unnamed = stored.filter((contact) => !contact.name?.trim())
-  if (unnamed.length) migrateUnnamed(unnamed)
-  markSplitMigrated()
-  return readList(CONTACTS_KEY)
+function contactWriter<Args extends unknown[]>(write: (...args: Args) => boolean) {
+  return async (...args: Args): Promise<boolean> => {
+    const owner = readWalletFromStorage()?.pubkey
+    try {
+      return await withContactsLock(() => {
+        if (owner !== readWalletFromStorage()?.pubkey) return false
+        if (!splitMigrated()) {
+          if (!migrateUnnamed(legacyRecents())) return false
+          localStorage.setItem(SPLIT_KEY, '1')
+        }
+        return write(...args)
+      })
+    } catch {
+      return false
+    }
+  }
 }
 
 export function readContacts(): Contact[] {
-  return readContactRecords().map(({ address, name, sendCount, lastSentAt, requestKey }) => ({
+  const split = splitMigrated()
+  const contacts = readList(CONTACTS_KEY).filter((c) => split || c.name?.trim())
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const { requestKey } of contacts) {
+    if (!requestKey) continue
+    if (seen.has(requestKey)) duplicates.add(requestKey)
+    seen.add(requestKey)
+  }
+  return contacts.map(({ address, name, sendCount, lastSentAt, requestKey }) => ({
     address,
     name,
     sendCount,
     lastSentAt,
-    requestKey,
+    requestKey: requestKey && !duplicates.has(requestKey) ? requestKey : undefined,
   }))
 }
 
 /** Replaces the address book without request permissions. Use saveContact for edits. */
-export function saveContacts(contacts: Contact[]): boolean {
-  return writeList(CONTACTS_KEY, withoutRequestKeys(contacts))
-}
+export const saveContacts = contactWriter((contacts: Contact[]) => replaceContacts(contacts, true))
 
 // Backups can outlive a revocation. Only a locally verified code enables requests.
 export function withoutRequestKeys(contacts: Contact[]) {
   return contacts.map((contact) => ({ ...contact, requestKey: undefined, requestGrant: undefined }))
 }
 
-export function restoreContacts(contacts: Contact[], split: boolean): boolean {
-  // Finish migrating local legacy entries before installing a restored snapshot.
-  readContacts()
-  if (!splitMigrated() || !clearRequestKeys() || !saveContacts(contacts)) return false
+function replaceContacts(contacts: Contact[], split: boolean): boolean {
+  if (!clearRequestKeys() || !writeList(CONTACTS_KEY, withoutRequestKeys(contacts))) return false
   const unnamed = split ? [] : contacts.filter((contact) => !contact.name?.trim())
   return !unnamed.length || migrateUnnamed(unnamed)
 }
+export const restoreContacts = contactWriter(replaceContacts)
 
 const splitMigrated = (): boolean => {
   try {
@@ -184,18 +196,11 @@ const splitMigrated = (): boolean => {
   }
 }
 
-const markSplitMigrated = (): void => {
-  try {
-    localStorage.setItem(SPLIT_KEY, '1')
-  } catch (err) {
-    consoleError(err, 'Failed to finish contacts migration')
-  }
-}
+// Show the pre-split history immediately. Only the next locked writer persists the migration.
+const legacyRecents = () => readList(CONTACTS_KEY).filter((c) => !c.name?.trim())
 
-const migrateUnnamed = (unnamed: Contact[]): boolean => {
-  if (!unnamed.length) return true
-  const recents = readRecents()
-  const merged = [...recents]
+const mergeRecents = (unnamed: Contact[]): Recent[] => {
+  const merged = readList(RECENTS_KEY)
   for (const item of unnamed) {
     const { address, sendCount, lastSentAt } = item
     const known = merged.find((recent) => recent.address === address)
@@ -206,7 +211,12 @@ const migrateUnnamed = (unnamed: Contact[]): boolean => {
       merged.push({ address, sendCount, lastSentAt })
     }
   }
-  const recentsSaved = writeList(RECENTS_KEY, merged)
+  return merged
+}
+
+const migrateUnnamed = (unnamed: Contact[]): boolean => {
+  if (!unnamed.length) return true
+  const recentsSaved = writeList(RECENTS_KEY, mergeRecents(unnamed))
   if (!recentsSaved) return false // don't remove from contacts if recents didn't land
   return writeList(
     CONTACTS_KEY,
@@ -215,23 +225,19 @@ const migrateUnnamed = (unnamed: Contact[]): boolean => {
 }
 
 export function readRecents(): Recent[] {
-  return readList(RECENTS_KEY)
+  return splitMigrated() ? readList(RECENTS_KEY) : mergeRecents(legacyRecents())
 }
 
-export function saveContact(
-  address: string,
-  name: string,
-  previousAddress?: string,
-  requestKey?: string | null,
-): boolean {
+function save(address: string, name: string, previousAddress?: string, requestKey?: string | null): boolean {
   const target = address.trim()
   if (!isReusableContact(target) || (requestKey != null && !validRequestKey(requestKey))) return false
-  const contacts = readContactRecords()
+  const contacts = readList(CONTACTS_KEY)
   const previous = contacts.find((contact) => contact.address === (previousAddress ?? target))
+  if (previousAddress && previousAddress !== target && contacts.some((c) => c.address === target)) return false
   if (requestKey && contacts.some((c) => c.requestKey === requestKey && c.address !== target)) return false
   if (requestKey && previous?.requestKey && previous.requestKey !== requestKey) return false
   const keepGrant = previous?.address === target && (requestKey === undefined || requestKey === previous.requestKey)
-  if (previous && !keepGrant && !revokeGrant(previous)) return false
+  if (!keepGrant && !revokeGrants(previousAddress ?? target)) return false
   const seen = [...readRecents(), ...contacts].find((item) => item.address === target)
   const remaining = contacts.filter((contact) => ![target, previousAddress].includes(contact.address))
   const requestGrant = keepGrant ? previous.requestGrant : requestKey ? newRequestId() : undefined
@@ -248,44 +254,41 @@ export function saveContact(
     },
   ]
   if (!requestKey || !requestGrant || keepGrant) return writeList(CONTACTS_KEY, next)
-  if (!writePermission(GRANT_PREFIX + requestGrant, target)) return false
-  const saved =
-    writeList(CONTACTS_KEY, next) &&
-    writePermission(REQUEST_KEY_PREFIX + requestGrant, requestKey) &&
-    readContactRecords().some(
-      (c) => c.address === target && c.requestGrant === requestGrant && c.requestKey === requestKey,
-    )
+  if (!writeVerified(GRANT_PREFIX + requestGrant, target)) return false
+  const written = writeList(CONTACTS_KEY, next) && writeVerified(REQUEST_KEY_PREFIX + requestGrant, requestKey)
+  const matches = written ? readList(CONTACTS_KEY).filter((c) => c.requestKey === requestKey) : []
+  const saved = matches.length === 1 && matches[0].address === target && matches[0].requestGrant === requestGrant
   if (!saved) removeGrant(requestGrant)
   return saved
 }
 
-export function forgetContact(address: string): boolean {
-  const contacts = readContactRecords()
-  const target = contacts.find((contact) => contact.address === address)
-  if (target && !revokeGrant(target)) return false
+export const saveContact = contactWriter(save)
+export const forgetContact = contactWriter((address: string) => {
+  if (!revokeGrants(address)) return false
   return writeList(
     CONTACTS_KEY,
-    contacts.filter((contact) => contact.address !== address),
+    readList(CONTACTS_KEY).filter((contact) => contact.address !== address),
   )
-}
+})
 
 /** Moving a recent into contacts leaves the recent list alone: it is history. */
-export function saveRecentAsContact(address: string, name: string): boolean {
+export function saveRecentAsContact(address: string, name: string) {
   return saveContact(address, name)
 }
 
-export function recordSentRecent(address: string | undefined, now = Date.now()): void {
-  try {
-    const target = address?.trim()
-    if (!target || !isReusableContact(target)) return
-    const previous = readRecents().find((recent) => recent.address === target)
-    writeList(RECENTS_KEY, [
-      ...readRecents().filter((recent) => recent.address !== target),
-      { ...previous, address: target, sendCount: (previous?.sendCount ?? 0) + 1, lastSentAt: now },
-    ])
-    // A saved contact mirrors the same send so its stats and ordering stay live.
-    const contacts = readList(CONTACTS_KEY)
-    if (!contacts.some((contact) => contact.address === target)) return
+function recordRecent(address: string | undefined, now = Date.now()): boolean {
+  const target = address?.trim()
+  if (!target || !isReusableContact(target)) return false
+  const recents = readRecents()
+  const previous = recents.find((recent) => recent.address === target)
+  const saved = writeList(RECENTS_KEY, [
+    ...recents.filter((recent) => recent.address !== target),
+    { ...previous, address: target, sendCount: (previous?.sendCount ?? 0) + 1, lastSentAt: now },
+  ])
+  // A saved contact mirrors the same send so its stats and ordering stay live.
+  const contacts = readList(CONTACTS_KEY)
+  if (!contacts.some((contact) => contact.address === target)) return saved
+  return (
     writeList(
       CONTACTS_KEY,
       contacts.map((contact) =>
@@ -297,34 +300,35 @@ export function recordSentRecent(address: string | undefined, now = Date.now()):
             }
           : contact,
       ),
-    )
-  } catch {}
+    ) && saved
+  )
 }
+
+export const recordSentRecent = contactWriter(recordRecent)
 
 /** Record a completed send; true when the tick added a contact. A tick for an
  *  earlier recipient adds nothing, so its name never lands on another payee. */
-export function rememberSentDestination(
-  send: Parameters<typeof sendDestination>[0] & Pick<SendInfo, 'saveAsContact'>,
-  now = Date.now(),
-): boolean {
-  const address = sendDestination(send)
-  if (!address) return false
-  recordSentRecent(address, now)
-  const tick = send.saveAsContact
-  if (tick?.address !== address || contactForAddress(address)) return false
-  return saveContact(address, tick.name)
-}
+export const rememberSentDestination = contactWriter(
+  (
+    send: Parameters<typeof sendDestination>[0] & Pick<SendInfo, 'saveAsContact'>,
+    now: number = Date.now(),
+  ): boolean => {
+    const address = sendDestination(send)
+    if (!address) return false
+    recordRecent(address, now)
+    const tick = send.saveAsContact
+    if (tick?.address !== address || contactForAddress(address)) return false
+    return save(address, tick.name)
+  },
+)
 
-export function forgetContacts(): void {
-  clearRequestKeys()
+export const forgetContacts = contactWriter(() => {
+  if (!clearRequestKeys()) return false
   for (const key of [CONTACTS_KEY, RECENTS_KEY, SPLIT_KEY]) {
-    try {
-      localStorage.removeItem(key)
-    } catch (err) {
-      consoleError(err, 'Failed to clear contacts')
-    }
+    localStorage.removeItem(key)
   }
-}
+  return true
+})
 
 export function contactForSend(send: Parameters<typeof sendDestination>[0]): Contact | undefined {
   return readContacts().find((contact) => contact.address === sendDestination(send))

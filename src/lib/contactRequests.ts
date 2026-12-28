@@ -361,6 +361,7 @@ function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', sess
 }
 
 export async function declineRequest(r: PaymentRequest, session: ContactSession) {
+  if (!navigator.locks?.request) throw new RequestUnavailableError()
   return navigator.locks.request(journal(r), () => recordDecision(r, 'declined', session))
 }
 
@@ -414,6 +415,7 @@ export async function payRequest(
   wallet: Pick<IWallet, 'getAddress' | 'getSpendableVtxos' | 'send'>,
   limits: RequestLimits,
 ): Promise<string> {
+  if (!navigator.locks?.request) throw new RequestUnavailableError()
   return navigator.locks.request(journal(r), async () => {
     if (session.signal.aborted || session.pubkey !== r.to.key || decision(r)) throw new RequestUnavailableError()
     const amountError = requestAmountError(r.amount, limits)

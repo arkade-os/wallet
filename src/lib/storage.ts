@@ -1,17 +1,23 @@
 import { AssetDetails } from '@arkade-os/sdk'
 import { Config, LnSendActivity, Wallet } from '../lib/types'
+import { withContactsLock } from './contactLock'
 import { consoleError } from './logs'
 import { isValidUrl } from './validators'
 
 // clear localStorage but persist config (with asset data reset)
 export async function clearStorage(): Promise<void> {
-  const config = readConfigFromStorage()
-  localStorage.clear()
-  if (config) {
-    config.importedAssets = []
-    config.apps.assets.enabled = false
-    saveConfigToStorage(config)
-  }
+  await withContactsLock(
+    () => {
+      const config = readConfigFromStorage()
+      localStorage.clear()
+      if (config) {
+        config.importedAssets = []
+        config.apps.assets.enabled = false
+        saveConfigToStorage(config)
+      }
+    },
+    { reset: true },
+  )
 }
 
 export const getStorageItem = <T>(key: string, fallback: T, parser: (val: string) => T): T => {

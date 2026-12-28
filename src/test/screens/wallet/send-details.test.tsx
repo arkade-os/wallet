@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { generateSecretKey } from 'nostr-tools/pure'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
@@ -11,7 +12,9 @@ import { LimitsContext } from '../../../providers/limits'
 import { NavigationContext } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
 import { BackupContext } from '../../../providers/backup'
-import { readContacts } from '../../../lib/contacts'
+import { readContacts, readRecents } from '../../../lib/contacts'
+import { readAllTransactionActivityMetadata } from '../../../lib/storage'
+import * as requests from '../../../lib/contactRequests'
 import fixtures from '../../fixtures.json'
 import {
   mockOperatorContextValue,
@@ -99,7 +102,10 @@ describe('Send details amount hierarchy', () => {
 })
 
 describe('Send details refresh', () => {
+  const contactSession = requests.createContactSession(generateSecretKey(), 'regtest')
+
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
@@ -120,6 +126,7 @@ describe('Send details refresh', () => {
                     value={{
                       ...mockWalletContextValue,
                       balance: 10_000,
+                      contactSession,
                       reloadWallet,
                       svcWallet: { ...mockSvcWallet, send } as any,
                     }}
@@ -139,7 +146,8 @@ describe('Send details refresh', () => {
   // The worker only broadcasts VTXO_UPDATE off the indexer subscription, which
   // can arrive late or never for a transaction this wallet submitted itself —
   // leaving the balance and the history a payment behind (#LN-send-stale).
-  it('refreshes the wallet once the send returns a txid', async () => {
+  it('sends and refreshes the wallet without Web Locks for an ordinary send', async () => {
+    vi.stubGlobal('navigator', {})
     const reloadWallet = vi.fn(() => Promise.resolve())
     const send = vi.fn(() => Promise.resolve('sent-txid'))
 
@@ -164,11 +172,48 @@ describe('Send details refresh', () => {
   })
 
   const ark = fixtures.lib.address.ark[0].address
+  const from = { address: ark, key: 'aa'.repeat(32) }
+  const to = { address: fixtures.lib.address.ark[1].address, key: contactSession.pubkey }
+  const payment = { id: 'ticket', amount: 1000, created: Math.floor(Date.now() / 1000), from, to, note: 'Ticket' }
+
+  it('does not repopulate activity and recents after reset during a contact payment', async () => {
+    localStorage.setItem('wallet', JSON.stringify({ pubkey: 'original' }))
+    const request = vi.fn(
+      async (_: string, options: LockOptions | (() => boolean), run?: LockGrantedCallback<unknown>) =>
+        typeof options === 'function' ? options() : run!({ name: 'wallet.send', mode: 'exclusive' }),
+    )
+    vi.stubGlobal('navigator', { locks: { request } })
+    const reload = vi.fn(async () => {})
+    const pay = vi.spyOn(requests, 'payRequest').mockImplementationOnce(async () => {
+      localStorage.clear()
+      return 'late-payment'
+    })
+    renderArkSend(reload, vi.fn(), { arkAddress: ark, satoshis: 1000, contactRequest: payment })
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+    await waitFor(() => expect(pay).toHaveBeenCalledOnce())
+    await request.mock.results[0].value
+    expect(readAllTransactionActivityMetadata()).toEqual({})
+    expect(readRecents()).toEqual([])
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('shows an unavailable request without starting payment when Web Locks are missing', async () => {
+    vi.stubGlobal('navigator', {})
+    const pay = vi.spyOn(requests, 'payRequest')
+    const send = vi.fn(async () => 'txid')
+    renderArkSend(vi.fn(), send, { arkAddress: ark, satoshis: 1000, contactRequest: payment })
+
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+
+    expect(await screen.findByText('Request unavailable or changed. Check your payment history.')).toBeVisible()
+    expect(pay).not.toHaveBeenCalled()
+    expect(requests.decision(payment)).toBeUndefined()
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it.each(['shared', 'exclusive'])('keeps signing available when the %s payment lock is busy', async (mode) => {
     const request = vi.fn(async (_: string, _options: LockOptions, run: LockGrantedCallback<unknown>) => run(null))
     vi.stubGlobal('navigator', { locks: { request } })
-    const peer = { address: ark, key: 'aa'.repeat(32) }
-    const payment = { id: 'ticket', amount: 1000, created: 1, from: peer, to: peer, note: 'Ticket' }
     const send = vi.fn(async () => 'txid')
     renderArkSend(
       vi.fn(async () => {}),
@@ -184,10 +229,14 @@ describe('Send details refresh', () => {
 
   it('holds the shared lock until the worker replies to an ordinary send', async () => {
     let held = false
-    const request = async (_: string, _options: LockOptions, run: LockGrantedCallback<unknown>) => {
+    const request = async (
+      name: string,
+      ...args: [LockGrantedCallback<unknown>] | [LockOptions, LockGrantedCallback<unknown>]
+    ) => {
+      if (args.length === 1) return args[0]({ name, mode: 'exclusive' })
       held = true
       try {
-        await run({ name: 'wallet.send', mode: 'shared' })
+        return await args[1]({ name, mode: 'shared' })
       } finally {
         held = false
       }

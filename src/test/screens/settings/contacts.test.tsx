@@ -71,7 +71,9 @@ const renderPage = ({
 describe('Contacts', () => {
   beforeEach(() => localStorage.clear())
 
-  it('removes requests and stops listening when another tab disables the last linked contact', ({ onTestFinished }) => {
+  it('removes requests and stops listening when another tab disables the last linked contact', async ({
+    onTestFinished,
+  }) => {
     const session = requests.createContactSession(generateSecretKey(), 'regtest')
     const own = { key: session.pubkey, address: 'mine' }
     const from = { key: 'ab'.repeat(32), address: alice }
@@ -85,7 +87,7 @@ describe('Contacts', () => {
       receive({ id: 'one', from, to: own, amount: 150, note: 'Coffee', created: Math.floor(Date.now() / 1000) })
       return stop
     })
-    saveContact(alice, 'Alice', undefined, from.key)
+    await saveContact(alice, 'Alice', undefined, from.key)
     renderPage()
     expect(screen.getByText('Coffee')).toBeInTheDocument()
     const key = 'contacts.requests.v1.' + session.pubkey
@@ -97,7 +99,7 @@ describe('Contacts', () => {
     localStorage.removeItem(key)
     fireEvent(window, new StorageEvent('storage', { key }))
     expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument()
-    saveContact(alice, 'Alice', alice, null)
+    await saveContact(alice, 'Alice', alice, null)
     fireEvent(window, new StorageEvent('storage', { key: REQUEST_KEY_PREFIX + alice }))
     expect(screen.queryByText('Coffee')).not.toBeInTheDocument()
     expect(stop).toHaveBeenCalledOnce()
@@ -125,7 +127,7 @@ describe('Contacts', () => {
       }
       return vi.fn()
     })
-    saveContact(alice, 'Alice', undefined, from.key)
+    await saveContact(alice, 'Alice', undefined, from.key)
     renderPage()
     expect(screen.queryByText('Item 201')).not.toBeInTheDocument()
     for (let i = 0; i < 2; i++) {
@@ -137,7 +139,7 @@ describe('Contacts', () => {
     expect(screen.queryByText('History incomplete · Retry')).not.toBeInTheDocument()
   })
 
-  it('adds a contact in a modal, opens its details, then sends to it', () => {
+  it('adds a contact in a modal, opens its details, then sends to it', async () => {
     const setSendInfo = vi.fn()
     const navigate = vi.fn()
     renderPage({ setSendInfo, navigate })
@@ -150,7 +152,7 @@ describe('Contacts', () => {
     fireEvent.change(screen.getByLabelText('Name (optional)'), { target: { value: 'Alice' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save contact' }))
 
-    expect(screen.getByRole('heading', { name: 'Alice' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
     expect(screen.getByText('Recent payments')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Send to Alice' }))
     expect(setSendInfo).toHaveBeenCalledWith({ ...emptySendInfo, recipient: alice })
@@ -158,18 +160,18 @@ describe('Contacts', () => {
   })
 
   it('edits and deletes a contact from its detail view, and rejects an invalid address', async () => {
-    saveContact(alice, 'Alice')
+    await saveContact(alice, 'Alice')
     renderPage()
 
     fireEvent.click(screen.getByRole('button', { name: 'Alice' }))
     fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
     fireEvent.change(screen.getByLabelText('Name (optional)'), { target: { value: 'New name' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save contact' }))
-    expect(screen.getByRole('heading', { name: 'New name' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'New name' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete contact' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
-    expect(screen.getByText('No contacts yet')).toBeInTheDocument()
+    expect(await screen.findByText('No contacts yet')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
     fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'wrong' } })
@@ -218,8 +220,8 @@ describe('Contacts', () => {
     expect(screen.getByTestId('sheet-modal')).toBeInTheDocument()
   })
 
-  it('returns from a contact to the list without leaving the contacts page', () => {
-    saveContact(alice, 'Alice')
+  it('returns from a contact to the list without leaving the contacts page', async () => {
+    await saveContact(alice, 'Alice')
     renderPage()
 
     fireEvent.click(screen.getByRole('button', { name: 'Alice' }))
@@ -228,9 +230,9 @@ describe('Contacts', () => {
     expect(screen.getByRole('button', { name: 'Alice' })).toBeInTheDocument()
   })
 
-  it('lists recent payees apart from contacts and converts one on demand', () => {
-    recordSentRecent(coffee, 1_700_000_000_000)
-    saveContact(alice, 'Alice')
+  it('lists recent payees apart from contacts and converts one on demand', async () => {
+    await recordSentRecent(coffee, 1_700_000_000_000)
+    await saveContact(alice, 'Alice')
     renderPage()
 
     expect(screen.getByText('Recent payees')).toBeInTheDocument()
@@ -239,14 +241,14 @@ describe('Contacts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save as contact' }))
     fireEvent.change(screen.getByLabelText('Name (optional)'), { target: { value: 'Coffee' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save contact' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Contacts' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Contacts' }))
     expect(screen.getByText('2 contacts')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Coffee' })).toBeInTheDocument()
   })
 
-  it('opens the saved contact, not a blank editor, from its recent row', () => {
-    recordSentRecent(alice, 1_700_000_000_000)
-    saveContact(alice, 'Alice')
+  it('opens the saved contact, not a blank editor, from its recent row', async () => {
+    await recordSentRecent(alice, 1_700_000_000_000)
+    await saveContact(alice, 'Alice')
     renderPage()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open contact' }))
@@ -254,24 +256,24 @@ describe('Contacts', () => {
     expect(screen.queryByLabelText('Name (optional)')).not.toBeInTheDocument()
   })
 
-  it('keeps one contact with its stats when the destination is edited', () => {
-    recordSentRecent(coffee, 1_700_000_000_000)
-    saveRecentAsContact(coffee, 'Coffee')
+  it('keeps one contact with its stats when the destination is edited', async () => {
+    await recordSentRecent(coffee, 1_700_000_000_000)
+    await saveRecentAsContact(coffee, 'Coffee')
     renderPage()
 
     fireEvent.click(screen.getByRole('button', { name: 'Coffee' }))
     fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
     fireEvent.change(screen.getByLabelText('Address'), { target: { value: alice } })
     fireEvent.click(screen.getByRole('button', { name: 'Save contact' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Contacts' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Contacts' }))
 
     expect(screen.getByText('1 contact')).toBeInTheDocument()
     expect(screen.getByText('1 send recorded locally')).toBeInTheDocument()
   })
 
   it('refuses to move a contact onto another contact destination', async () => {
-    saveContact(alice, 'Alice')
-    saveContact(coffee, 'Coffee')
+    await saveContact(alice, 'Alice')
+    await saveContact(coffee, 'Coffee')
     renderPage()
 
     fireEvent.click(screen.getByRole('button', { name: 'Alice' }))
@@ -283,7 +285,7 @@ describe('Contacts', () => {
     )
   })
 
-  it('shows only the selected contact payments, and rows still open the transaction', () => {
+  it('shows only the selected contact payments, and rows still open the transaction', async () => {
     const paid: Tx = {
       amount: 500,
       boardingTxid: '',
@@ -297,7 +299,7 @@ describe('Contacts', () => {
       type: 'sent',
     }
     const unrelated: Tx = { ...paid, destination: alice, redeemTxid: 'send-alice' }
-    saveContact(coffee, 'Coffee')
+    await saveContact(coffee, 'Coffee')
     const navigate = vi.fn()
     const { container } = renderPage({ txs: [paid, unrelated], navigate })
 

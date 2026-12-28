@@ -122,7 +122,7 @@ describe('BackupProvider restore', () => {
         lastSentAt: 0,
       },
     ] as any
-    saveContacts(contacts)
+    await saveContacts(contacts)
 
     const updatedConfig = { ...localConfig, nostrBackup: true }
     renderProvider(() => undefined)
@@ -140,8 +140,8 @@ describe('BackupProvider restore', () => {
   it('keeps request permissions on this device when backing up the address book', async () => {
     const contact = { address: 'alice@pay.example', name: 'Alice', sendCount: 2, lastSentAt: 50 }
     const linked = { ...contact, requestKey: 'aa'.repeat(32) }
-    saveContacts([contact])
-    expect(saveContact(contact.address, 'Alice', undefined, linked.requestKey)).toBe(true)
+    await saveContacts([contact])
+    expect(await saveContact(contact.address, 'Alice', undefined, linked.requestKey)).toBe(true)
     renderProvider(() => undefined)
     initialiseNostrBackup(new Uint8Array(32))
     await fullBackup({ ...localConfig, nostrBackup: true })
@@ -152,7 +152,7 @@ describe('BackupProvider restore', () => {
   it('restores a saved address without reinstating a historical request permission', async () => {
     const contact = { address: 'alice@pay.example', name: 'Alice', sendCount: 2, lastSentAt: 50 }
     const linked = { ...contact, requestKey: 'aa'.repeat(32) }
-    expect(saveContact(contact.address, 'Alice', undefined, linked.requestKey)).toBe(true)
+    expect(await saveContact(contact.address, 'Alice', undefined, linked.requestKey)).toBe(true)
     mocks.events = [makeEvent({ contacts: [linked], contactsSplitVersion: 1 }, 100, 100)]
     renderProvider(() => undefined)
     await restore(new Uint8Array(32))
@@ -268,7 +268,7 @@ describe('BackupProvider restore', () => {
 
   it('keeps saved contacts when no backup events are found', async () => {
     const contact = { address: 'alice@pay.example', name: 'Alice', sendCount: 0, lastSentAt: 0 }
-    saveContacts([contact])
+    await saveContacts([contact])
 
     renderProvider(() => undefined)
     await restore(new Uint8Array(32))
@@ -278,7 +278,7 @@ describe('BackupProvider restore', () => {
 
   it('restores an explicit empty contacts snapshot even when a later event has no contacts', async () => {
     const contact = { address: 'alice@pay.example', name: 'Alice', sendCount: 0, lastSentAt: 0 }
-    saveContacts([contact])
+    await saveContacts([contact])
     mocks.events = [
       makeEvent({ contacts: [contact] }, 100, 100),
       makeEvent({ contacts: [], contactsSplitVersion: 1 }, 101, 101),

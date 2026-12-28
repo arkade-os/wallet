@@ -24,9 +24,9 @@ import { saveContact } from '../../lib/contacts'
 describe('TransactionsList', () => {
   beforeEach(() => localStorage.clear())
 
-  it('labels a saved contact without turning the row into a contact link', () => {
+  it('labels a saved contact without turning the row into a contact link', async () => {
     const address = 'alice@pay.example'
-    saveContact(address, 'Alice')
+    await saveContact(address, 'Alice')
     const tx = {
       amount: 500,
       boardingTxid: '',

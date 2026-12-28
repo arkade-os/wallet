@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { waitForContactRevision } from '../../lib/contactLock'
 import {
   CONTACTS_KEY,
   REQUEST_KEY_PREFIX,
@@ -46,12 +47,16 @@ function beforePermissionWrite(run: () => void) {
 
 describe('contacts', () => {
   beforeEach(() => localStorage.clear())
-  afterEach(() => localStorage.clear())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
 
-  it('records sends as recents, never straight into contacts', () => {
-    recordSentRecent(bitcoin, 1000)
-    recordSentRecent(alice)
-    recordSentRecent(alice, 2000)
+  it('records sends as recents, never straight into contacts', async () => {
+    await recordSentRecent(bitcoin, 1000)
+    await recordSentRecent(alice)
+    await recordSentRecent(alice, 2000)
 
     expect(readRecents()).toMatchObject([
       { address: alice, sendCount: 2, lastSentAt: 2000 },
@@ -60,62 +65,158 @@ describe('contacts', () => {
     expect(readContacts()).toEqual([])
   })
 
-  it('does not turn one-time payment instructions into recents', () => {
-    recordSentRecent(invoice, 1000)
-    recordSentRecent(`bitcoin:${bitcoin}?lightning=${invoice}`, 1000)
+  it('does not turn one-time payment instructions into recents', async () => {
+    await recordSentRecent(invoice, 1000)
+    await recordSentRecent(`bitcoin:${bitcoin}?lightning=${invoice}`, 1000)
     expect(readRecents()).toEqual([])
   })
 
-  it('promotes a recent to a contact, keeping its history, and deletes it', () => {
-    recordSentRecent(bitcoin, 1000)
-    saveRecentAsContact(bitcoin, 'Coffee')
+  it('promotes a recent to a contact, keeping its history, and deletes it', async () => {
+    await recordSentRecent(bitcoin, 1000)
+    await saveRecentAsContact(bitcoin, 'Coffee')
     expect(readContacts()).toMatchObject([{ address: bitcoin, name: 'Coffee', sendCount: 1, lastSentAt: 1000 }])
     // the recent row stays: it is history, not a staging copy
     expect(readRecents()).toHaveLength(1)
-    expect(forgetContact(bitcoin)).toBe(true)
+    expect(await forgetContact(bitcoin)).toBe(true)
     expect(readContacts()).toEqual([])
     expect(readRecents()).toHaveLength(1)
   })
 
-  it('saves a reusable destination without a name', () => {
-    saveContact(alice, 'Coffee shop')
+  it('saves a reusable destination without a name', async () => {
+    await saveContact(alice, 'Coffee shop')
     expect(readContacts()).toContainEqual({ address: alice, name: 'Coffee shop', sendCount: 0, lastSentAt: 0 })
-    saveContact(alice, '')
+    await saveContact(alice, '')
     expect(readContacts()).toContainEqual({ address: alice, name: undefined, sendCount: 0, lastSentAt: 0 })
   })
 
-  it.each(['during', 'after'])('does not grant requests to a plain contact re-added %s a delayed code save', (when) => {
-    const key = 'aa'.repeat(32)
-    expect(saveContact(ark, 'Old')).toBe(true)
-    beforePermissionWrite(() => {
-      forgetContact(ark)
-      if (when === 'during') saveRecentAsContact(ark, 'New')
-    })
-    const saved = saveContact(ark, 'Old', ark, key)
-    if (when === 'after') expect(saveRecentAsContact(ark, 'New')).toBe(true)
-    expect(readContacts()).toMatchObject([{ name: 'New', address: ark }])
-    expect(readContacts()[0].requestKey).toBeUndefined()
-    expect(saved).toBe(false)
-    expect(saveContact(ark, 'New', ark, key)).toBe(true)
-    recordSentRecent(ark)
-    expect(readContacts()[0].requestKey).toBe(key)
-  })
+  it.each(['during', 'after'])(
+    'does not grant requests to a plain contact re-added %s a delayed code save',
+    async (when) => {
+      const key = 'aa'.repeat(32)
+      expect(await saveContact(ark, 'Old')).toBe(true)
+      beforePermissionWrite(() => {
+        forgetContact(ark)
+        if (when === 'during') saveRecentAsContact(ark, 'New')
+      })
+      const saved = await saveContact(ark, 'Old', ark, key)
+      if (when === 'after') expect(await saveRecentAsContact(ark, 'New')).toBe(true)
+      expect(readContacts()).toMatchObject([{ name: 'New', address: ark }])
+      expect(readContacts()[0].requestKey).toBeUndefined()
+      expect(saved).toBe(false)
+      expect(await saveContact(ark, 'New', ark, key)).toBe(true)
+      await recordSentRecent(ark)
+      expect(readContacts()[0].requestKey).toBe(key)
+    },
+  )
 
-  it('keeps a pending verification through an unrelated contact edit', () => {
+  it('keeps a pending verification through an unrelated contact edit', async () => {
     const key = 'aa'.repeat(32)
-    saveContact(alice, 'Alice')
+    await saveContact(alice, 'Alice')
     beforePermissionWrite(() => {
       saveContact(alice, 'Alicia')
       recordSentRecent(alice)
     })
-    expect(saveContact(ark, 'Alex', undefined, key)).toBe(true)
+    expect(await saveContact(ark, 'Alex', undefined, key)).toBe(true)
     expect(readContacts()).toMatchObject([
       { name: 'Alicia', sendCount: 1 },
       { name: 'Alex', requestKey: key },
     ])
   })
 
-  it('cannot reactivate a forgotten grant when a third tab restores the pending row', () => {
+  it('lets only one of two overlapping verifications use the same request key', async () => {
+    const key = 'aa'.repeat(32)
+    let second: Promise<boolean> | undefined
+    beforePermissionWrite(() => {
+      second = saveContact(bitcoin, 'Other', undefined, key)
+    })
+    const first = await saveContact(ark, 'Alex', undefined, key)
+    expect(await second).toBe(true)
+    expect(first).toBe(false)
+    expect(readContacts().filter((c) => c.requestKey === key)).toMatchObject([{ address: bitcoin }])
+  })
+
+  it('revokes an absent contact even if another tab later writes its old row', async () => {
+    await saveContact(ark, 'Alex', undefined, 'aa'.repeat(32))
+    const stale = localStorage.getItem(CONTACTS_KEY)!
+    localStorage.setItem(CONTACTS_KEY, '[]')
+    expect(await forgetContact(ark)).toBe(true)
+    expect(Object.keys(localStorage).some((k) => k.startsWith(REQUEST_KEY_PREFIX))).toBe(false)
+    await saveRecentAsContact(ark, 'New')
+    localStorage.setItem(CONTACTS_KEY, stale)
+    expect(readContacts()[0].requestKey).toBeUndefined()
+  })
+
+  it('reads the latest verified list inside the same lock for edits and sent history', async () => {
+    await saveContact(alice, 'Alice')
+    await saveContact(ark, 'Alex')
+    const jobs: (() => void)[] = []
+    const request = vi.fn(
+      (_name: string, run: () => boolean) => new Promise<boolean>((resolve) => jobs.push(() => resolve(run()))),
+    )
+    vi.stubGlobal('navigator', { locks: { request } })
+    const key = 'aa'.repeat(32)
+    const verified = saveContact(ark, 'Alex', ark, key)
+    const renamed = saveContact(alice, 'Alicia')
+    const sent = rememberSentDestination({ lnUrl: alice }, 2000)
+    expect(request.mock.calls.map(([name]) => name)).toEqual(Array(3).fill('wallet.contacts'))
+    expect(readContacts().some((c) => c.requestKey)).toBe(false)
+    for (const run of jobs) run()
+    expect(await Promise.all([verified, renamed, sent])).toEqual([true, true, false])
+    expect(readContacts()).toMatchObject([
+      { name: 'Alicia', sendCount: 1 },
+      { name: 'Alex', requestKey: key },
+    ])
+  })
+
+  it('does not apply a queued verification after another tab resets the wallet', async () => {
+    localStorage.setItem('wallet', JSON.stringify({ pubkey: 'original' }))
+    const request = async (_name: string, run: () => boolean) => {
+      localStorage.clear()
+      return run()
+    }
+    vi.stubGlobal('navigator', { locks: { request } })
+    expect(await saveContact(ark, 'Alex', undefined, 'aa'.repeat(32))).toBe(false)
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('waits for all changes from the previous writer before reading even after the lock is granted', async () => {
+    const read = vi.fn()
+    const waiting = waitForContactRevision(2).then(read)
+    const advance = (n: number) => {
+      localStorage.setItem('contacts.revision', String(n))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'contacts.revision' }))
+    }
+    advance(1)
+    await Promise.resolve()
+    expect(read).not.toHaveBeenCalled()
+    advance(2)
+    await waiting
+    expect(read).toHaveBeenCalledOnce()
+  })
+
+  it('refuses to write a stale snapshot if a committed revision never arrives', async () => {
+    vi.useFakeTimers()
+    const write = vi.fn()
+    const waiting = expect(waitForContactRevision(1).then(write)).rejects.toThrow('out of sync')
+    await vi.runAllTimersAsync()
+    await waiting
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('withholds both permissions when an older version saved a duplicate key', async () => {
+    const key = 'aa'.repeat(32)
+    await saveContact(ark, 'Alex', undefined, key)
+    await saveContact(bitcoin, 'Other', undefined, 'bb'.repeat(32))
+    for (const slot of Object.keys(localStorage)) {
+      if (slot.startsWith(REQUEST_KEY_PREFIX)) localStorage.setItem(slot, key)
+    }
+    expect(readContacts()).toHaveLength(2)
+    expect(readContacts().every((contact) => !contact.requestKey)).toBe(true)
+    expect(await forgetContact(bitcoin)).toBe(true)
+    expect(readContacts()).toMatchObject([{ address: ark, requestKey: key }])
+  })
+
+  it('cannot reactivate a forgotten grant when a third tab restores the pending row', async () => {
     let stale = ''
     beforePermissionWrite(() => {
       saveContact(alice, 'Alice')
@@ -124,36 +225,36 @@ describe('contacts', () => {
       saveRecentAsContact(ark, 'New')
       localStorage.setItem(CONTACTS_KEY, stale)
     })
-    const saved = saveContact(ark, 'Old', undefined, 'aa'.repeat(32))
+    const saved = await saveContact(ark, 'Old', undefined, 'aa'.repeat(32))
     expect(stale).toBeTruthy()
     expect(readContacts().find((c) => c.address === ark)?.requestKey).toBeUndefined()
     expect(saved).toBe(false)
   })
 
-  it('keeps the existing permission when verifying the same code under a storage quota', () => {
+  it('keeps the existing permission when verifying the same code under a storage quota', async () => {
     const key = 'aa'.repeat(32)
-    expect(saveContact(ark, 'Alex', undefined, key)).toBe(true)
+    expect(await saveContact(ark, 'Alex', undefined, key)).toBe(true)
     const fail = vi.fn(() => {
       throw new DOMException('Storage full', 'QuotaExceededError')
     })
     const hook = beforePermissionWrite(fail)
-    const saved = saveContact(ark, 'Alexandra', ark, key)
+    const saved = await saveContact(ark, 'Alexandra', ark, key)
     hook.mockRestore()
     expect(readContacts()).toMatchObject([{ name: 'Alexandra', requestKey: key }])
     expect(saved).toBe(true)
     expect(fail).not.toHaveBeenCalled()
   })
 
-  it.each([false, true])('a late save cannot revoke a successful verification, reconnected = %s', (reconnect) => {
+  it.each([false, true])('a late save cannot revoke a successful verification, reconnected = %s', async (reconnect) => {
     const key = 'aa'.repeat(32)
     const newerKey = reconnect ? 'bb'.repeat(32) : key
-    let newerSaved = false
+    let newerSaved: Promise<boolean> | undefined
     beforePermissionWrite(() => {
       if (reconnect) forgetContact(ark)
       newerSaved = saveContact(ark, 'New', undefined, newerKey)
     })
-    const olderSaved = saveContact(ark, 'Old', undefined, key)
-    expect(newerSaved).toBe(true)
+    const olderSaved = await saveContact(ark, 'Old', undefined, key)
+    expect(await newerSaved).toBe(true)
     expect(olderSaved).toBe(false)
     expect(readContacts()).toMatchObject([{ name: 'New', requestKey: newerKey }])
   })
@@ -164,62 +265,64 @@ describe('contacts', () => {
     expect(readContacts()[0].requestKey).toBeUndefined()
   })
 
-  it('keeps the saved contact but rejects a malformed key even when its grant ID matches', () => {
-    expect(saveContact(ark, 'Alex', undefined, 'aa'.repeat(32))).toBe(true)
+  it('keeps the saved contact but rejects a malformed key even when its grant ID matches', async () => {
+    expect(await saveContact(ark, 'Alex', undefined, 'aa'.repeat(32))).toBe(true)
     const grant = Object.keys(localStorage).find((key) => key.startsWith(REQUEST_KEY_PREFIX))!
     localStorage.setItem(grant, 'invalid')
     expect(readContacts()).toMatchObject([{ address: ark, name: 'Alex', requestKey: undefined }])
   })
 
-  it('can use and revoke a matching permission from the previous preview', () => {
+  it('can use and revoke a matching permission from the previous preview', async () => {
     const key = 'aa'.repeat(32)
     const contact = { address: ark, name: 'Alex', lastSentAt: 0, sendCount: 0, requestGrant: 'previous' }
     localStorage.setItem(CONTACTS_KEY, JSON.stringify([contact]))
     localStorage.setItem(REQUEST_KEY_PREFIX + ark, JSON.stringify({ id: contact.requestGrant, key }))
     expect(readContacts()[0].requestKey).toBe(key)
-    expect(saveContact(ark, 'Alex', ark, null)).toBe(true)
+    expect(await saveContact(ark, 'Alex', ark, null)).toBe(true)
     localStorage.setItem(CONTACTS_KEY, JSON.stringify([contact]))
     expect(readContacts()[0].requestKey).toBeUndefined()
   })
 
-  it('refuses to save a destination that cannot be reused', () => {
-    expect(saveContact(invoice, 'One-time')).toBe(false)
+  it('refuses to save a destination that cannot be reused', async () => {
+    expect(await saveContact(invoice, 'One-time')).toBe(false)
     expect(readContacts()).toEqual([])
   })
 
-  it('keeps a saved contact stats in step with later sends', () => {
-    recordSentRecent(bitcoin, 1000)
-    saveRecentAsContact(bitcoin, 'Coffee')
-    recordSentRecent(bitcoin, 2000)
+  it('keeps a saved contact stats in step with later sends', async () => {
+    await recordSentRecent(bitcoin, 1000)
+    await saveRecentAsContact(bitcoin, 'Coffee')
+    await recordSentRecent(bitcoin, 2000)
     expect(readContacts()).toMatchObject([{ address: bitcoin, sendCount: 2, lastSentAt: 2000 }])
   })
 
-  it('a stale save tick never overwrites the name of a saved contact', () => {
-    saveContact(alice, 'Alice')
-    expect(rememberSentDestination({ lnUrl: alice, saveAsContact: { address: alice, name: 'Bob' } }, 5000)).toBe(false)
+  it('a stale save tick never overwrites the name of a saved contact', async () => {
+    await saveContact(alice, 'Alice')
+    expect(await rememberSentDestination({ lnUrl: alice, saveAsContact: { address: alice, name: 'Bob' } }, 5000)).toBe(
+      false,
+    )
     expect(readContacts()).toMatchObject([{ address: alice, name: 'Alice', sendCount: 1 }])
   })
 
-  it('the save tick adds an unnamed contact only when none exists', () => {
-    rememberSentDestination({ lnUrl: alice, saveAsContact: { address: alice, name: '' } }, 5000)
+  it('the save tick adds an unnamed contact only when none exists', async () => {
+    await rememberSentDestination({ lnUrl: alice, saveAsContact: { address: alice, name: '' } }, 5000)
     expect(readContacts()).toMatchObject([{ address: alice, sendCount: 1, lastSentAt: 5000 }])
     expect(readContacts()[0].name).toBeUndefined()
   })
 
-  it('saves the tick name only for the payee it was ticked for', () => {
+  it('saves the tick name only for the payee it was ticked for', async () => {
     const tick = { address: alice, name: 'Alice' }
-    expect(rememberSentDestination({ arkAddress: ark, saveAsContact: tick }, 5000)).toBe(false)
+    expect(await rememberSentDestination({ arkAddress: ark, saveAsContact: tick }, 5000)).toBe(false)
     expect(readContacts()).toEqual([])
     expect(readRecents()).toMatchObject([{ address: ark }])
 
-    expect(rememberSentDestination({ lnUrl: alice, saveAsContact: tick }, 6000)).toBe(true)
+    expect(await rememberSentDestination({ lnUrl: alice, saveAsContact: tick }, 6000)).toBe(true)
     expect(readContacts()).toMatchObject([{ address: alice, name: 'Alice', sendCount: 1, lastSentAt: 6000 }])
   })
 
-  it('keeps the contact key and history when its destination is edited', () => {
-    recordSentRecent(bitcoin, 1000)
-    saveContact(bitcoin, 'Coffee')
-    saveContact(alice, 'Coffee', bitcoin)
+  it('keeps the contact key and history when its destination is edited', async () => {
+    await recordSentRecent(bitcoin, 1000)
+    await saveContact(bitcoin, 'Coffee')
+    await saveContact(alice, 'Coffee', bitcoin)
     expect(readContacts()).toMatchObject([{ address: alice, sendCount: 1, lastSentAt: 1000, name: 'Coffee' }])
     expect(readContacts()).toHaveLength(1)
   })
@@ -232,7 +335,7 @@ describe('contacts', () => {
     expect(sendDestination({ recipient: undefined, address: bitcoin, invoice })).toBe(bitcoin)
   })
 
-  it('ignores malformed stored records and storage failures', () => {
+  it('ignores malformed stored records and storage failures', async () => {
     localStorage.setItem('contacts', '{bad json')
     expect(readContacts()).toEqual([])
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -241,13 +344,14 @@ describe('contacts', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('storage unavailable')
     })
-    expect(() => recordSentRecent(alice, 0)).not.toThrow()
+    await expect(recordSentRecent(alice, 0)).resolves.toBe(false)
   })
 
-  it('migrates pre-split unnamed contacts into recents', () => {
+  it('migrates pre-split unnamed contacts into recents', async () => {
     localStorage.setItem('contacts', JSON.stringify([{ address: alice, sendCount: 3, lastSentAt: 50 }]))
     expect(readContacts()).toEqual([])
     expect(readRecents()).toEqual([{ address: alice, sendCount: 3, lastSentAt: 50 }])
+    await recordSentRecent(bitcoin, 1000)
     expect(JSON.parse(localStorage.getItem('contacts')!)).toEqual([])
   })
 

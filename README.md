@@ -205,9 +205,11 @@ The wallet reads requests while Contacts is open and the wallet is unlocked. It 
 
 The inbox reads up to five pages of 200 envelopes per relay and displays up to 200 recent requests. If history is incomplete, the inbox offers a retry. When older requests are hidden by the display limit, decline unwanted requests and tap **Retry** to load more. Live delivery continues on connected relays.
 
-Request permissions stay on this device, separate from the address book. Saving the same verified code again keeps its existing permission. Turning requests off in one tab updates the other tabs. Saving an older copy of the contact list cannot turn requests back on. Forgetting a contact ends its permission, even if you later save the same address. Backups preserve the address book and omit permissions. Exchange and verify codes again after a restore or when upgrading from a preview that tied permission only to the address.
+Request permissions stay on this device, separate from the address book. An inbox key can belong to only one saved address. Saving the same verified code again keeps its permission. Turning requests off in one tab updates the other tabs. Forgetting a contact revokes its permission even if a stale tab later restores the old contact row. Backups preserve the address book and omit permissions. Exchange and verify codes again after a restore or when upgrading from a preview that tied permission only to the address.
 
-While the wallet checks or submits a contact payment, Web Locks prevent another Send tab in the same browser from starting a payment. If a send is already in progress, wait for it to finish and tap to sign the request again. The wallet never queues the second payment. This coordination does not cover other devices.
+Signing or declining a request requires a browser with Web Locks. Reload older wallet tabs so contact edits, verification and payment history updates take turns writing the address book. Ordinary sends remain available in browsers without Web Locks.
+
+While the wallet checks or submits a contact payment, another Send tab or manual settlement in the same browser must wait. If a send or settlement is already in progress, let it finish and tap to sign the request again. The wallet never queues the second payment. This coordination does not cover other devices or automatic operations in the background.
 
 The operator's offchain minimum and maximum apply when requesting and signing. A Bitcoin payment can be below the dust threshold if the operator allows it. The SDK still needs spendable inputs totaling at least the dust threshold, even for a 1-sat payment.
 

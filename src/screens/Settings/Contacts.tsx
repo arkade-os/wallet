@@ -15,6 +15,7 @@ import TransactionsList from '../../components/TransactionsList'
 import UsersRound from '../../icons/UsersRound'
 import {
   CONTACTS_KEY,
+  GRANT_PREFIX,
   REQUEST_KEY_PREFIX,
   contactAddressForActivity,
   contactDisplayName,
@@ -65,7 +66,8 @@ export default function Contacts() {
 
   useEffect(() => {
     const onStorage = ({ key }: StorageEvent) => {
-      if (key === null || key === CONTACTS_KEY || key.startsWith(REQUEST_KEY_PREFIX)) refresh()
+      if (key === null || key === CONTACTS_KEY || key.startsWith(REQUEST_KEY_PREFIX) || key.startsWith(GRANT_PREFIX))
+        refresh()
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -108,7 +110,7 @@ export default function Contacts() {
     setError('')
   }
 
-  const save = () => {
+  const save = async () => {
     setError('')
     const input = address.trim()
     const code = identity && parseContactCode(input, identity.own, identity.session.network)
@@ -130,15 +132,15 @@ export default function Contacts() {
       return setError(t('contacts.addressTaken'))
     }
     const requestKey = mode === 'edit' && unlink && target === editTarget && !code ? null : code?.key
-    if (!saveContact(target, name, editTarget, requestKey)) return setError(t('contacts.saveFailed'))
+    if (!(await saveContact(target, name, editTarget, requestKey))) return setError(t('contacts.saveFailed'))
     backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
     refresh()
     setSelected(target)
     closeEditor()
   }
 
-  const remove = () => {
-    if (!selected || !forgetContact(selected)) return setError(t('contacts.saveFailed'))
+  const remove = async () => {
+    if (!selected || !(await forgetContact(selected))) return setError(t('contacts.saveFailed'))
     backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
     refresh()
     setSelected(undefined)

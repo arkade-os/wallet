@@ -112,7 +112,7 @@ describe('Send screen', () => {
 
   it('fills the recipient from a saved contact picker', async () => {
     const address = 'alice@pay.example'
-    saveContact(address, 'Alice')
+    await saveContact(address, 'Alice')
     renderSendForm()
     fireEvent.click(screen.getByRole('button', { name: 'Contacts' }))
     fireEvent.click(await screen.findByRole('button', { name: /Alice/ }))

@@ -6,8 +6,8 @@ import { saveContact } from '../../lib/contacts'
 describe('ContactPicker', () => {
   beforeEach(() => localStorage.clear())
 
-  it('selects a saved contact', () => {
-    saveContact('alice@pay.example', 'Alice')
+  it('selects a saved contact', async () => {
+    await saveContact('alice@pay.example', 'Alice')
     const onSelect = vi.fn()
     render(<ContactPicker disabled={false} onSelect={onSelect} />)
     fireEvent.click(screen.getByRole('button', { name: 'Contacts' }))
