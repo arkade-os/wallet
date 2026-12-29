@@ -770,7 +770,8 @@ export const translations = {
       receiveViaTokens: 'Accept tokens',
       receiveViaTokensSubtext:
         'With an amount set, payers can also send {units}, which a third party swaps to Arkade BTC.',
-      resetFailed: 'Could not reset the wallet. Some data may have been cleared — close any other tabs and try again.',
+      resetFailed:
+        'Could not reset the wallet. Some data may have been cleared. Close other wallet tabs and retry. If reset keeps failing, verify your backup, close all wallet tabs and clear site data for this wallet in your browser settings.',
       resetWallet: 'Reset wallet',
       sameOperator: 'Same operator',
       secureChat: 'Secure Chat',
@@ -1902,7 +1903,7 @@ export const translations = {
       receiveViaTokensSubtext:
         'Con un monto, quien te paga también puede enviar {units}, que un tercero convierte a BTC en Arkade.',
       resetFailed:
-        'No se pudo restablecer la wallet. Es posible que se hayan borrado algunos datos; cierra otras pestañas e inténtalo de nuevo.',
+        'No se pudo restablecer la wallet. Es posible que se hayan borrado algunos datos. Cierra las demás pestañas de la wallet e inténtalo de nuevo. Si el problema persiste, comprueba tu copia de seguridad, cierra todas las pestañas de la wallet y borra los datos de este sitio en los ajustes del navegador.',
       resetWallet: 'Restablecer wallet',
       sameOperator: 'Mismo operador',
       secureChat: 'Chat seguro',
@@ -3035,7 +3036,8 @@ export const translations = {
       receive: 'Receber',
       receiveViaTokens: 'Receber via tokens',
       receiveViaTokensSubtext: 'Receba pagamentos usando tokens específicos.',
-      resetFailed: 'Falha ao redefinir',
+      resetFailed:
+        'Não foi possível redefinir a carteira. Alguns dados podem ter sido apagados. Feche as outras abas da carteira e tente novamente. Se o problema persistir, verifique seu backup, feche todas as abas da carteira e limpe os dados deste site nas configurações do navegador.',
       resetWallet: 'Redefinir carteira',
       sameOperator: 'Mesmo operador',
       secureChat: 'Chat seguro',

@@ -8,6 +8,8 @@ import { saveSolverCards } from '../../lib/solverCards'
 import type { Config } from '../../lib/types'
 import type { BackupEvent } from '../../lib/nostr'
 import { readContacts, readRecents, saveContact, saveContacts } from '@/lib/contacts'
+import { clearStorage } from '@/lib/storage'
+import { IDBFactory } from 'fake-indexeddb'
 
 const mocks = vi.hoisted(() => ({
   events: [] as BackupEvent[],
@@ -340,6 +342,49 @@ describe('BackupProvider restore', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it.each(['reset', 'replacement', 'while waiting', 'retry', 'empty restore'])(
+    'checks the original onboarding state on %s',
+    async (change) => {
+      const contact = { address: 'alex@pay.example', name: 'Alex', sendCount: 0, lastSentAt: 0 }
+      mocks.events = [makeEvent({ contacts: [contact] }, 10, 10)]
+      renderProvider(() => undefined)
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      let blocked = true
+      const set = Storage.prototype.setItem
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+        if (key === 'contacts' && blocked) throw new DOMException('Storage full', 'QuotaExceededError')
+        set.call(this, key, value)
+      })
+      let delay: Promise<void> | undefined
+      const request = (_: string, run: () => void) => (delay ? delay.then(run) : run())
+      vi.stubGlobal('navigator', { locks: { request } })
+      vi.stubGlobal('indexedDB', new IDBFactory())
+      try {
+        const partial = await restore(new Uint8Array(32))
+        expect(partial?.retryContacts).toBeTypeOf('function')
+        expect(await partial?.retryContacts()).toBe(false)
+        blocked = false
+        if (change === 'reset') await clearStorage()
+        if (change === 'empty restore') expect(await saveContacts([])).toBe(true)
+        if (change === 'replacement') expect(await saveContacts([{ ...contact, name: 'Sam' }])).toBe(true)
+        let release!: () => void
+        if (change === 'while waiting') delay = new Promise<void>((resolve) => (release = resolve))
+        const retry = partial!.retryContacts()
+        if (change === 'while waiting') {
+          delay = undefined
+          await clearStorage()
+          release()
+        }
+        expect(await retry).toBe(change === 'retry')
+        expect(readContacts().map((c) => c.name)).toEqual(
+          change === 'retry' ? ['Alex'] : change === 'replacement' ? ['Sam'] : [],
+        )
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
 
   it.each(['wallet', 'restore'])('discards a stale retry after a different %s', async (change) => {
     mocks.events = [makeEvent({ contacts: [] }, 10, 10)]

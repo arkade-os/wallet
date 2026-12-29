@@ -4,24 +4,41 @@ const revisionKey = 'contacts.revision'
 const retryKey = 'contacts.retryRevision'
 const pageStarted = performance.timeOrigin
 const generationKey = 'wallet.contactGeneration'
+const resetPrefix = 'reset:'
 
 export function contactGeneration() {
   return localStorage.getItem(generationKey)
 }
 
-export function trackContactPayment() {
+export function markContactReset() {
+  localStorage.setItem(generationKey, resetPrefix + newRequestId())
+}
+
+export function sameContactGeneration(generation: string | null) {
+  try {
+    const current = contactGeneration()
+    // A first payment can create the initial marker while another edit waits. Only reset rotates it.
+    return generation === current || (generation === null && !!current && !current.startsWith(resetPrefix))
+  } catch {
+    return false
+  }
+}
+
+export async function trackContactPayment() {
   try {
     const previous = contactGeneration()
-    const generation = previous ?? newRequestId()
-    if (!previous) localStorage.setItem(generationKey, generation)
+    const generation =
+      previous ??
+      (await withContactsLock(() => {
+        const current = contactGeneration()
+        if (current) return current
+        const first = newRequestId()
+        localStorage.setItem(generationKey, first)
+        return first
+      }))
+    if (!previous && generation.startsWith(resetPrefix)) return () => false
     if (contactGeneration() !== generation) return
-    return () => {
-      try {
-        return contactGeneration() === generation
-      } catch {
-        return false
-      }
-    }
+    return () => sameContactGeneration(generation)
   } catch {
     return undefined
   }
@@ -47,6 +64,14 @@ function allowReload(required: number) {
 function localRevision() {
   const value = Number(localStorage.getItem(revisionKey))
   return Number.isSafeInteger(value) && value >= 0 ? value : 0
+}
+
+export function contactVersion() {
+  try {
+    return { generation: contactGeneration(), revision: localRevision(), book: localStorage.getItem('contacts') }
+  } catch {
+    return null
+  }
 }
 
 function openRevisions(): Promise<IDBDatabase> {
@@ -141,12 +166,30 @@ async function applyEdit<T>(db: IDBDatabase, write: () => T) {
 
 export async function withContactsLock<T>(
   action: () => T,
-  options: { beforeReset?: () => Promise<void>; readOnly?: boolean } = {},
+  options: { beforeReset?: () => Promise<void>; readOnly?: boolean; version?: ReturnType<typeof contactVersion> } = {},
 ): Promise<T> {
-  const { beforeReset, readOnly } = options
-  const run = async () => {
+  const { beforeReset, readOnly, version } = options
+  const run = async (db?: IDBDatabase) => {
     if (beforeReset) await beforeReset()
-    return action()
+    if (version !== undefined) {
+      const stored = contactVersion()
+      if (
+        !version ||
+        !stored ||
+        version.generation !== stored.generation ||
+        version.revision !== stored.revision ||
+        version.book !== stored.book
+      )
+        throw new Error('Contacts changed since restore started')
+    }
+    try {
+      return db ? await applyEdit(db, action) : action()
+    } finally {
+      if (version) {
+        version.revision = localRevision()
+        version.book = localStorage.getItem('contacts')
+      }
+    }
   }
   if (!navigator.locks?.request) return run()
   return navigator.locks.request('wallet.contacts', async () => {
@@ -164,7 +207,7 @@ export async function withContactsLock<T>(
       if (!beforeReset) {
         await waitForContactRevision(required, cleared)
         if (readOnly) return action()
-        return await applyEdit(db, action)
+        return await run(db)
       }
       await commitRevision(db, required, false)
       await beforeReset()

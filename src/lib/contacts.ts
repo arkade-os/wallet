@@ -2,7 +2,7 @@ import { isValidArkAddress } from '@arkade-os/sdk'
 import { isValidLnUrl } from '@arkade-os/lnurl-client'
 import { isBTCAddress } from './address'
 import { decodeBip21 } from './bip21'
-import { contactGeneration, withContactsLock } from './contactLock'
+import { contactGeneration, contactVersion, sameContactGeneration, withContactsLock } from './contactLock'
 import { newRequestId } from './requestId'
 import { getStorageItem, readWalletFromStorage } from './storage'
 import type { SendInfo } from '../providers/flow'
@@ -141,20 +141,26 @@ export function contactDisplayName(contact: Contact | undefined): string {
   return contact ? contact.name || contact.address : ''
 }
 
-function contactWriter<Args extends unknown[]>(write: (...args: Args) => boolean) {
+function contactWriter<Args extends unknown[]>(
+  write: (...args: Args) => boolean,
+  restore?: { version: ReturnType<typeof contactVersion>; active: () => boolean },
+) {
   return async (...args: Args): Promise<boolean> => {
     const owner = readWalletFromStorage()?.pubkey
     try {
       const generation = contactGeneration()
-      return await withContactsLock(() => {
-        if (owner !== readWalletFromStorage()?.pubkey) return false
-        if (generation && generation !== contactGeneration()) return false
-        if (!splitMigrated()) {
-          if (!migrateUnnamed(legacyRecents())) return false
-          localStorage.setItem(SPLIT_KEY, '1')
-        }
-        return write(...args)
-      })
+      return await withContactsLock(
+        () => {
+          if (owner !== readWalletFromStorage()?.pubkey || (restore && !restore.active())) return false
+          if (!sameContactGeneration(generation)) return false
+          if (!splitMigrated()) {
+            if (!migrateUnnamed(legacyRecents())) return false
+            localStorage.setItem(SPLIT_KEY, '1')
+          }
+          return write(...args)
+        },
+        { version: restore?.version },
+      )
     } catch (error) {
       return storageFailure(error)
     }
@@ -194,7 +200,13 @@ function replaceContacts(contacts: Contact[], split: boolean): boolean {
   const unnamed = split ? [] : contacts.filter((contact) => !contact.name?.trim())
   return !unnamed.length || migrateUnnamed(unnamed)
 }
-export const restoreContacts = contactWriter(replaceContacts)
+export function startContactRestore(active: () => boolean) {
+  const owner = readWalletFromStorage()?.pubkey
+  return contactWriter(replaceContacts, {
+    version: contactVersion(),
+    active: () => active() && owner === readWalletFromStorage()?.pubkey,
+  })
+}
 
 const splitMigrated = (): boolean => {
   try {

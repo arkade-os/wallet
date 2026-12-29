@@ -6,7 +6,7 @@ import {
   RequestUnavailableError,
 } from '../../../lib/contactRequests'
 import { withSendLock } from '../../../lib/sendLock'
-import { trackContactPayment } from '../../../lib/contactLock'
+import { sameContactGeneration, trackContactPayment } from '../../../lib/contactLock'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button'
 import { NavigationContext, Pages } from '../../../providers/navigation'
@@ -280,7 +280,7 @@ export default function SendDetails() {
   const recordPayment = async (txid?: string, networkFee?: number) => {
     const skipSave = paymentWallet.current?.canSave === false
     try {
-      if (txid && !skipSave) saveTransactionActivityMetadata(txid, { destination: details?.destination, networkFee })
+      if (txid) saveTransactionActivityMetadata(txid, { destination: details?.destination, networkFee })
     } catch {
       // The payment is final and the wallet logger needs the same storage.
       console.error('Failed to save transaction activity metadata')
@@ -475,7 +475,7 @@ export default function SendDetails() {
     const request = sendInfo.contactRequest
     if (request || saveAsContact) {
       const owner = readWalletFromStorage()?.pubkey
-      const current = trackContactPayment()
+      const current = await trackContactPayment()
       if (!current && request) {
         setNotice(t('requests.historyUnavailable'))
         return setSending(false)
@@ -483,8 +483,11 @@ export default function SendDetails() {
       paymentWallet.current = {
         canSave: Boolean(current),
         isCurrent: () =>
-          !contactSession?.signal.aborted && owner === readWalletFromStorage()?.pubkey && (!current || current()),
+          !contactSession?.signal.aborted &&
+          owner === readWalletFromStorage()?.pubkey &&
+          (current ? current() : sameContactGeneration(null)),
       }
+      if (!stillCurrent()) return
     }
     if (request) {
       try {

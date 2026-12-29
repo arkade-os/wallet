@@ -209,7 +209,11 @@ Request permissions stay on this device, separate from the address book. An inbo
 
 If another tab changes a permission while you edit it, reopen the contact and review the current setting. Turning requests off stops a pending request from reaching any relay that has not yet been sent the message. It cannot recall a message already handed to a relay.
 
-If saving a new contact fails after a payment, you can retry the save without sending money again. If the wallet cannot check whether a reset occurred, it asks you to add the contact manually. During restore you can retry just the address book or continue without it. If wallet cleanup fails partway through a reset, retry the reset before using the wallet again.
+If saving a new contact fails after a payment, you can retry the save without sending money again. If the wallet cannot track the contact save, it asks you to add the contact manually. It still tries to save the destination and fee in Activity when the payment completes.
+
+During restore you can retry just the address book or continue without it. A retry stops if another tab resets the wallet or changes the address book. Check the current contacts before starting another restore.
+
+If reset fails, close other wallet tabs and try again. A contact database failure can stop reset before it clears any wallet data. If reset keeps failing and you need to erase this browser's wallet, verify your backup and recovery information first. Close every wallet tab and installed wallet window, then clear this site's data in your browser settings. This removes all local data for that site, including payment decisions that a backup cannot restore.
 
 Signing or declining a request requires Web Locks and IndexedDB. Reload older wallet tabs so they all check for the latest contact and payment decisions before writing. Ordinary sends remain available in browsers without Web Locks.
 

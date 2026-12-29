@@ -1,11 +1,10 @@
 import { Config } from '@/lib/types'
-import { Contact, readContacts, restoreContacts, withoutRequestKeys } from '@/lib/contacts'
+import { Contact, readContacts, startContactRestore, withoutRequestKeys } from '@/lib/contacts'
 import { ConfigContext } from './config'
 import { consoleError } from '@/lib/logs'
 import { isExecutorEnabled } from '@/lib/constants'
 import { BackupEvent, NostrStorage } from '@/lib/nostr'
 import { readSolverCards, saveSolverCards } from '@/lib/solverCards'
-import { readWalletFromStorage } from '@/lib/storage'
 import { LocalCardInput } from '@arkade-os/solver-discovery'
 import { createContext, useContext, useRef, type ReactNode } from 'react'
 import { mergeCash, type CashRecord } from '../lib/arkadeCashTransfer'
@@ -54,6 +53,7 @@ export const BackupContext = createContext<BackupContextProps>({
 export function BackupProvider({ children }: { children: ReactNode }) {
   const { config, updateConfig } = useContext(ConfigContext)
   const storage = useRef<NostrStorage | null>(null)
+  const restoreAttempt = useRef(0)
   const configRef = useRef(config)
   const cashRecords = useRef<CashRecord[]>([])
   const cashKey = useRef<string>()
@@ -65,6 +65,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
       if (cashKey.current && cashKey.current !== nextKey) cashRecords.current = []
       cashKey.current = nextKey
       storage.current = new NostrStorage(key)
+      restoreAttempt.current++
     } catch (err) {
       consoleError(err, 'Failed to initialize Nostr backup')
     }
@@ -146,9 +147,12 @@ export function BackupProvider({ children }: { children: ReactNode }) {
   }
 
   const restore = async (key: Uint8Array) => {
-    const owner = readWalletFromStorage()?.pubkey
     const incoming = new NostrStorage(key)
+    const attempt = ++restoreAttempt.current
+    const active = () => attempt === restoreAttempt.current
+    const restoreContacts = startContactRestore(active)
     const data = await loadData(incoming)
+    if (!active()) return
 
     if (data.config) {
       updateConfig({ ...data.config, operatorUrl: configRef.current.operatorUrl, executor: isExecutorEnabled() })
@@ -158,13 +162,9 @@ export function BackupProvider({ children }: { children: ReactNode }) {
     if (data.contacts && !(await restoreContacts(data.contacts, split))) {
       console.error('Failed to restore contacts')
       const contacts = withoutRequestKeys(data.contacts)
-      partial = {
-        retryContacts: async () => {
-          if (storage.current !== incoming || owner !== readWalletFromStorage()?.pubkey) return false
-          return restoreContacts(contacts, split)
-        },
-      }
+      partial = { retryContacts: () => restoreContacts(contacts, split) }
     }
+    if (!active()) return
     if (data.solverCards) {
       try {
         saveSolverCards(data.solverCards)

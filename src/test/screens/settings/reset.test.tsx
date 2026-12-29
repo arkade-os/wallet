@@ -31,6 +31,7 @@ describe('Reset screen', () => {
     await vi.waitFor(() => expect(screen.getByTestId('error-message')).toBeInTheDocument())
     expect(screen.getByTestId('error-message')).toHaveTextContent('Could not reset the wallet')
     expect(screen.getByTestId('error-message')).not.toHaveTextContent('indexeddb unavailable')
+    expect(screen.getByTestId('error-message')).toHaveTextContent('clear site data')
     expect(button).not.toBeDisabled()
   })
 

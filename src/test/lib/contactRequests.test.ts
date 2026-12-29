@@ -269,13 +269,45 @@ describe('contact requests', () => {
     expect(wallet.send).not.toHaveBeenCalled()
   })
 
-  it('discards late activity when storage is no longer readable', () => {
-    const current = trackContactPayment()!
+  it('serializes the first generation for concurrent payments and invalidates both on reset', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    let tail = Promise.resolve()
+    const request = vi.fn((_name: string, run: () => void) => (tail = tail.then(run)))
+    vi.stubGlobal('navigator', { locks: { request } })
+    const [one, two] = await Promise.all([trackContactPayment(), trackContactPayment()])
+    expect(request).toHaveBeenCalledWith('wallet.contacts', expect.any(Function))
+    expect(one?.()).toBe(true)
+    expect(two?.()).toBe(true)
+    await clearStorage()
+    expect(one?.()).toBe(false)
+    expect(two?.()).toBe(false)
+  })
+
+  it('discards late activity when storage is no longer readable', async () => {
+    const current = (await trackContactPayment())!
     expect(current()).toBe(true)
     vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
       throw new Error('Storage unavailable')
     })
     expect(current()).toBe(false)
+  })
+
+  it('discards a first contact edit and payment waiting across a reset', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    let release!: () => void
+    const queued = new Promise<void>((resolve) => (release = resolve))
+    let delay = true
+    vi.stubGlobal('navigator', {
+      locks: { request: (_: string, run: () => void) => (delay ? queued.then(run) : run()) },
+    })
+    const edit = saveContact('alex@pay.example', 'Alex')
+    const tracker = trackContactPayment()
+    delay = false
+    await clearStorage()
+    release()
+    expect(await edit).toBe(false)
+    expect((await tracker)?.()).toBe(false)
+    expect(readContacts()).toEqual([])
   })
 
   it('refuses to decide a request without the shared revision database', async () => {

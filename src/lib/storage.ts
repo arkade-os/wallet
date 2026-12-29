@@ -1,6 +1,6 @@
 import { AssetDetails } from '@arkade-os/sdk'
 import { Config, LnSendActivity, Wallet } from '../lib/types'
-import { withContactsLock } from './contactLock'
+import { markContactReset, withContactsLock } from './contactLock'
 import { consoleError } from './logs'
 import { isValidUrl } from './validators'
 
@@ -10,6 +10,7 @@ export async function clearStorage(beforeReset: () => Promise<void> = async () =
     () => {
       const config = readConfigFromStorage()
       localStorage.clear()
+      markContactReset()
       if (config) {
         config.importedAssets = []
         config.apps.assets.enabled = false

@@ -298,7 +298,7 @@ describe('Send details refresh', () => {
       name: string,
       ...args: [LockGrantedCallback<unknown>] | [LockOptions, LockGrantedCallback<unknown>]
     ) => {
-      if (name === 'wallet.contacts') beforeWrite()
+      if (name === 'wallet.contacts' && send.mock.calls.length) beforeWrite()
       return args.length === 1 ? args[0]({ name, mode: 'exclusive' }) : args[1]({ name, mode: 'shared' })
     }
     vi.stubGlobal('navigator', { locks: { request } })
@@ -360,6 +360,27 @@ describe('Send details refresh', () => {
     expect(readRecents()).toEqual([])
     expect(backup).not.toHaveBeenCalled()
     expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('saves Activity when contact tracking failed but storage recovers before the reply', async () => {
+    localStorage.clear()
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    const send = vi.fn(async () => {
+      blocked.mockRestore()
+      return 'paid'
+    })
+    renderArkSend(
+      vi.fn(async () => {}),
+      send,
+      { arkAddress: ark, satoshis: 1000, saveAsContact: { address: ark, name: 'Alice' } },
+    )
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+    expect(await screen.findByText(/Add the payee in Contacts/)).toBeVisible()
+    expect(readAllTransactionActivityMetadata().paid).toMatchObject({ destination: ark })
+    expect(send).toHaveBeenCalledOnce()
+    expect(readContacts()).toEqual([])
   })
 
   it.each(['before', 'after'])('keeps the send final when storage fills %s dispatch', async (when) => {
