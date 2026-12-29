@@ -10,7 +10,7 @@ import { solverHealth } from '../../lib/solverHealth'
 describe('solver quote preview', () => {
   beforeEach(() => localStorage.clear())
   it.each(['bounds', 'cancel'])('does not penalize a solver for %s', async (reason) => {
-    const market = { ...btcUsdt, max_base_amount: '1' }
+    const market = { ...btcUsdt, max_quote_amount: '500' }
     const error = Object.assign(new Error('cancelled'), { name: 'AbortError' })
     const fetchImpl = vi.fn(async () => {
       if (reason === 'cancel') throw error
@@ -31,8 +31,8 @@ describe('solver quote preview', () => {
   })
 
   it('reports definitive amount exclusion only after all saved solvers produced invalid plans', async () => {
-    const first = { ...btcUsdt, source: 'first', max_base_amount: '1' }
-    const second = { ...btcUsdt, source: 'second', max_base_amount: '5000' }
+    const first = { ...btcUsdt, source: 'first', max_quote_amount: '100' }
+    const second = { ...btcUsdt, source: 'second', max_quote_amount: '500' }
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ bitcoin: { usd: 100000 } }))) as typeof fetch
 
     await expect(
@@ -47,7 +47,7 @@ describe('solver quote preview', () => {
   it('does not infer negotiated solver incapability from an invalid indicative feed plan', async () => {
     const market = {
       ...btcUsdt,
-      max_base_amount: '5000',
+      max_quote_amount: '500',
       discovery_pubkey: 'ab'.repeat(32),
       transports: { nostr: { relays: ['wss://solver.test'] } },
     }
@@ -60,7 +60,7 @@ describe('solver quote preview', () => {
   it.each([true, false])(
     'preserves amount uncertainty when a saved feed also fails (invalid first: %s)',
     async (invalidFirst) => {
-      const invalid = { ...btcUsdt, source: 'invalid', max_base_amount: '1' }
+      const invalid = { ...btcUsdt, source: 'invalid', max_quote_amount: '500' }
       const unknown = { ...btcUsdt, source: 'unknown', price_feed: 'https://unknown.example/price' }
       const fetchImpl = vi.fn(async (url: string | URL | Request) => {
         if (String(url) === unknown.price_feed) throw new Error('offline')
@@ -296,8 +296,8 @@ describe('solver quote preview', () => {
     expect(plan.receive.atomic).toBeLessThan(BigInt(1000))
   })
 
-  it('skips a solver whose give maximum cannot serve the entered amount', async () => {
-    const small = { ...btcUsdt, source: 'small', max_base_amount: '5000' }
+  it('skips a solver whose payout maximum cannot serve the entered amount', async () => {
+    const small = { ...btcUsdt, source: 'small', max_quote_amount: '500' }
     const large = { ...btcUsdt, source: 'large' }
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ bitcoin: { usd: 100000 } }))) as typeof fetch
     const plan = await previewSolverQuote(

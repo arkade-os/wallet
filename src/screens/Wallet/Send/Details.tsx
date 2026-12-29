@@ -389,7 +389,7 @@ export default function SendDetails() {
       }
       // A payout that can fall short is only made once the screen has said so: send-max and a lost solver land here
       // priced on another rail, and the interactive exit behind this one pays them exactly.
-      if (payoutShortfall({ ...quote, railId: option.railId }) > pricedShortfall) {
+      if (payoutShortfall(quote) > pricedShortfall) {
         repriced ??= quote
         consoleLog(`${ONCHAIN_ROUTE_LOG} ${option.railId} skipped: the screen did not show that its payout can vary`)
         continue

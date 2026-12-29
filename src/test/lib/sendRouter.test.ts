@@ -197,10 +197,18 @@ describe('the Executor’s collaborative exit rail', () => {
     collabExitStatus: async () => ({ status: 'pending' }),
   }
   const send = vi.fn(async () => 'funding-txid')
-  const walletWith = (manager: unknown) =>
+  const walletWith = (manager: unknown, coinLifeMinutes = 24 * 60) =>
     ({
       getExecutorManager: async () => manager,
-      getSpendableVtxos: async () => [{ txid: 'coin', vout: 0, value: 100_000, createdAt: new Date() }],
+      getSpendableVtxos: async () => [
+        {
+          txid: 'coin',
+          vout: 0,
+          value: 100_000,
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + coinLifeMinutes * 60_000),
+        },
+      ],
       getOperatorInfo: async () => ({
         utxoMinAmount: 330n,
         utxoMaxAmount: -1n,
@@ -237,10 +245,15 @@ describe('the Executor’s collaborative exit rail', () => {
     expect(await railIds(router({ wallet: walletWith(manager) }), SEGWIT_V0)).toEqual([WALLET_EXIT_RAIL])
   })
 
+  it('leaves the interactive exit to pay when the coins could expire before a failed exit is taken back', async () => {
+    expect(await railIds(router({ wallet: walletWith(executor, 60) }), SEGWIT_V0)).toEqual([WALLET_EXIT_RAIL])
+  })
+
   it('reports the send once its contract is funded, with what asking for its outcome needs', async () => {
     const [option] = await router({ wallet: walletWith(executor) }).options({ raw: SEGWIT_V0, amount: 50_000 })
     const quote = await option.quote()
-    expect(quote).toMatchObject({ amount: 50_000, fee: 200, total: 50_200 })
+    // Twice the fee is under the 500 sats of headroom, so 500 is the most the payout can lose.
+    expect(quote).toMatchObject({ amount: 50_000, minAmount: 49_500, fee: 200, total: 50_200 })
 
     expect(await fundedResult(await quote.send())).toEqual({
       railId: COLLAB_EXIT_RAIL,
@@ -248,7 +261,9 @@ describe('the Executor’s collaborative exit rail', () => {
       contractAddress: ARK_ADDRESS,
     })
     expect(registerCollabExit).toHaveBeenCalledWith(SEGWIT_V0, expect.anything())
-    expect(send).toHaveBeenCalledExactlyOnceWith({ address: ARK_ADDRESS, amount: 50_200 })
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ recipients: [{ address: ARK_ADDRESS, amount: 50_200 }] }),
+    )
   })
 })
 

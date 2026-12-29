@@ -235,7 +235,7 @@ describe('signing an on-chain send', () => {
   describe('an Executor exit, whose payout can fall short', () => {
     const NOTICE = /recipient may get up to/
     const paid = vi.fn()
-    const executorOption = (req: { amount?: number }, fee = FEE, minAmount?: number) => ({
+    const executorOption = (req: { amount?: number }, fee = FEE, minAmount = req.amount! - 500) => ({
       railId: 'collab-exit',
       quote: async () => ({
         railId: 'collab-exit',
@@ -253,8 +253,7 @@ describe('signing an on-chain send', () => {
 
     it.each([
       { fee: 200, minAmount: 9_946, most: '54' },
-      { fee: 200, minAmount: undefined, most: '500' },
-      { fee: 800, minAmount: undefined, most: '800' },
+      { fee: 800, minAmount: 9_200, most: '800' },
     ])('says $most sats less can arrive for a minimum of $minAmount, and pays', async ({ fee, minAmount, most }) => {
       optionsFor = (req) => [executorOption(req, fee, minAmount), exitOption(req)]
       renderSign({ address: ADDRESS, satoshis: 10_000 })

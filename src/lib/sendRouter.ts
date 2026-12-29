@@ -247,9 +247,6 @@ export const quoteIsForThisInvoice = (quote: Pick<RouteQuote, 'meta'>, invoice: 
   }
 }
 
-/** `minAmount`, the least the recipient gets once paid, is on the SDK's `RouteQuote` from ts-sdk#1419 on. */
-export type PayoutTerms = Pick<RouteQuote, 'railId' | 'amount' | 'fee'> & { minAmount?: number }
-
 /** What an on-chain send really costs, asked before the sign screen commits to a
  *  total. `calcOnchainOutputFee()` is the collaborative exit's fee and no other
  *  rail's, so pricing the screen with it leaves {@link quoteIsForThisSend} a
@@ -260,7 +257,7 @@ export const previewOnchainCost = async (
   address: string,
   amount: number,
   railId?: string,
-): Promise<(PayoutTerms & Pick<RouteQuote, 'total'>) | undefined> => {
+): Promise<Pick<RouteQuote, 'railId' | 'amount' | 'minAmount' | 'fee' | 'total'> | undefined> => {
   for (const option of await router.options({ raw: address, amount })) {
     if (railId && option.railId !== railId) continue
     try {
@@ -270,7 +267,7 @@ export const previewOnchainCost = async (
         return {
           railId: option.railId,
           amount: quote.amount,
-          minAmount: (quote as PayoutTerms).minAmount,
+          minAmount: quote.minAmount,
           fee: quote.fee,
           total: quote.total,
         }
@@ -284,12 +281,9 @@ export const previewOnchainCost = async (
 }
 
 /** The most a payout can fall short of `quote.amount`. Only the Executor's exit can: it takes its actual fee out of
- *  what was funded. SDK 0.5.25 does not say by how much, so without `minAmount` that exit is held to the most its
- *  rail allows. Drop that branch with the bump to an SDK that sets it. */
-export const payoutShortfall = ({ railId, amount, fee, minAmount }: PayoutTerms): number => {
-  if (minAmount !== undefined) return amount - minAmount
-  return railId === COLLAB_EXIT_RAIL ? Math.max(fee, 500) : 0
-}
+ *  what was funded, and says so with `minAmount`. */
+export const payoutShortfall = ({ amount, minAmount = amount }: Pick<RouteQuote, 'amount' | 'minAmount'>): number =>
+  amount - minAmount
 
 /** `options()` drops a rail that refuses, nothing bounds one that never answers,
  *  and this runs BEFORE Tap to Sign appears — the RFQ's deadline is 30s. Expiring

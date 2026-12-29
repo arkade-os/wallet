@@ -859,7 +859,7 @@ describe('Wallet swap flow', () => {
       const openSwapQuotes = vi.fn().mockResolvedValue({ id: 'amount-excluded', bids: [] })
       const market = {
         ...btcUsdt,
-        max_base_amount: '5000',
+        max_quote_amount: '500',
         ...(negotiated
           ? { discovery_pubkey: 'ab'.repeat(32), transports: { nostr: { relays: ['wss://solver.test'] } } }
           : {}),
@@ -1787,9 +1787,9 @@ describe('Wallet swap flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.getByText(/^Minimum /).closest('[aria-live]')).not.toBeNull()
     expect(screen.getByText(/^Minimum /).closest('[data-sonner-toast]')).toBeNull()
-    // the market card's 1,000-sat give-side floor outranks the smaller
-    // converted receive-side minimum, and a 0-decimal unit shows whole sats
-    expect(screen.getByText('Minimum 1,000 sats')).toBeInTheDocument()
+    // $0.51 at $100,000/BTC, which pays the $0.50 minimum after the 0.3% fee: the card's
+    // 1,000-sat minimum is on what the solver pays out in BTC, so it does not bind a deposit
+    expect(screen.getByText('Minimum 510 sats')).toBeInTheDocument()
 
     // the suggested bound rounds UP to the display precision, so entering
     // exactly the displayed minimum clears the error — round-to-nearest used
@@ -1805,7 +1805,7 @@ describe('Wallet swap flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm swap' }))
     await waitFor(() => expect(acceptSwapQuote).toHaveBeenCalledOnce())
     expect(quoteExchange.mock.calls[0][0].deposit.atomic).toBe(BigInt(minSats))
-    expect(quoteExchange.mock.calls[0][0].receive.atomic).toBe(BigInt(99))
+    expect(quoteExchange.mock.calls[0][0].receive.atomic).toBe(BigInt(50))
   })
 
   it('quotes the minimum in the asset being sent (USD), not the asset being received (sats) — vice versa', async () => {
