@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { taxiPaymentKey } from '@arkade-taxi/client/wallet'
 import { hex } from '@scure/base'
 import { BackupContext } from '../../providers/backup'
@@ -67,10 +67,13 @@ export default function Operator() {
   const network = wallet?.network || operatorInfo.network
   const blocked = (isMainnet(operatorInfo.network) || isMainnet(network)) && !operatorInfo.unreachable
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSwitchError('')
     setArchive(undefined)
-  }, [operatorUrl, config.operatorUrl, network, wallet?.pubkey, svcWallet, scan, claimsClear])
+    return () => {
+      switching.current = undefined
+    }
+  }, [operatorUrl, config.operatorUrl, network, blocked, scan, svcWallet, t, wallet?.pubkey, claimsClear])
 
   useEffect(() => {
     setInfo(undefined)
@@ -84,9 +87,8 @@ export default function Operator() {
     })
     return () => {
       cancelled = true
-      switching.current = undefined
     }
-  }, [operatorUrl, config.operatorUrl, network, blocked, scan, svcWallet, t, wallet?.pubkey, claimsClear])
+  }, [operatorUrl, config.operatorUrl, network, blocked, scan, svcWallet, t, wallet?.pubkey])
 
   if (!svcWallet) return <LoadingLogo text={t('common.loading')} />
 
@@ -108,6 +110,7 @@ export default function Operator() {
         owner?.pubkey && owner.pubkey === wallet.pubkey
           ? JSON.stringify([senderKey, owner.pubkey, owner.instanceId, network, config.operatorUrl, info.url])
           : undefined
+      if (!scope || (approved && approved.scope !== scope)) return setSwitchError(t('settings.operatorWalletChanged'))
       const checkPayments = () => {
         if (switching.current !== info) throw new Error('Operator switch cancelled')
         paymentWarning = t('settings.operatorPaymentCheckFailed')
@@ -116,9 +119,9 @@ export default function Operator() {
           paymentWarning = t('settings.operatorPaymentPending')
         } else {
           const records = taxiWallet.activity.unresolved(network)
-          const copy = records.length && scope && claimsClear() ? unverifiedRefundCopy(records) : undefined
-          const matches = approved && copy && approved.copy === copy && approved.scope === scope
-          if (copy && scope && !approved) setArchive({ copy, scope })
+          const copy = records.length && claimsClear() ? unverifiedRefundCopy(records) : undefined
+          const matches = approved && approved.copy === copy
+          if (copy && !approved) setArchive({ copy, scope })
           paymentWarning = (records.length || approved) && !matches ? t('settings.operatorActivityPending') : ''
         }
         if (paymentWarning) throw new Error(paymentWarning)

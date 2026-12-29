@@ -53,6 +53,7 @@ const setup = async (beforeLock?: () => Promise<void>, claimsClear = () => true)
   const backupConfig = vi.fn().mockRejectedValue(new Error('backup failed'))
   vi.spyOn(operator, 'getOperatorInfo').mockResolvedValue({ ...operator.emptyOperatorInfo, network: 'signet', url })
   const wallet = { ...mockWalletContextValue.wallet, pubkey: 'stored-pubkey', network: 'regtest' }
+  localStorage.setItem('wallet', JSON.stringify({ pubkey: wallet.pubkey, instanceId: 'original' }))
   const context = { ...mockWalletContextValue, wallet, resetWallet, svcWallet, walletLoaded: true, initialized: true }
   const claims = {
     claimsClear,
@@ -62,7 +63,7 @@ const setup = async (beforeLock?: () => Promise<void>, claimsClear = () => true)
     collect: vi.fn(),
     remember: vi.fn(),
   }
-  const app = (dataReady: boolean) => (
+  const app = (dataReady: boolean, session = claims) => (
     <NavigationContext.Provider value={{ ...mockNavigationContextValue, screen: Pages.Settings }}>
       <OptionsContext.Provider value={{ ...mockOptionsContextValue, option: SettingsOptions.Operator }}>
         <OperatorContext.Provider value={mockOperatorContextValue}>
@@ -70,7 +71,7 @@ const setup = async (beforeLock?: () => Promise<void>, claimsClear = () => true)
             <ConfigProvider>
               <BackupContext.Provider value={{ ...mockBackupContextValue, backupConfig }}>
                 <ToastProvider>
-                  <ReceiverClaimsContext.Provider value={claims}>
+                  <ReceiverClaimsContext.Provider value={session}>
                     <App />
                   </ReceiverClaimsContext.Provider>
                 </ToastProvider>
@@ -87,7 +88,8 @@ const setup = async (beforeLock?: () => Promise<void>, claimsClear = () => true)
   fireEvent.change(input, { target: { value: url } })
   await screen.findByText('Operator found')
   const button = screen.getByRole('button', { name: 'Connect to operator' })
-  return { input, button, resetWallet, completeReset, backupConfig, request, unmount }
+  const replaceSession = () => rerender(app(true, { ...claims, claimsClear: () => false }))
+  return { input, button, resetWallet, completeReset, backupConfig, request, unmount, replaceSession }
 }
 
 it.each([
@@ -169,7 +171,8 @@ it('blocks an operator switch after 200 newer payments when a refund is only rep
   expect(retained?.state).toBe('refunded')
   expect(retained?.releaseTxid).toBeUndefined()
   expect(resetWallet).not.toHaveBeenCalled()
-  expect(screen.getByTestId('error-message')).toHaveTextContent(/Activity/)
+  expect(downloadAction()).toBeVisible()
+  expect(archiveAction()).toBeNull()
 })
 
 it.each([false, true])('checks activity missing from an older tab’s list (damaged %s)', async (damaged) => {
@@ -190,7 +193,6 @@ const archiveAction = () => screen.queryByRole('button', { name: 'Archive and sw
 const downloadAction = () => screen.queryByRole('button', { name: 'Save a private copy' })
 
 const startArchive = async (claimsClear = () => true) => {
-  localStorage.setItem('wallet', JSON.stringify({ pubkey: 'stored-pubkey', instanceId: 'original' }))
   localStorage.setItem('taxiActivity', JSON.stringify([{ ...legacy, secret: 'private-key' }]))
   const view = await setup(undefined, claimsClear)
   await act(async () => fireEvent.click(view.button))
@@ -212,6 +214,40 @@ const chooseCopy = async (contents: string) => {
   const input = screen.getByLabelText('Select saved copy', { selector: 'input' })
   await act(async () => fireEvent.change(input, { target: { files: [file] } }))
 }
+
+it('drops an archive on claim session replacement without asking the operator again', async () => {
+  const { replaceSession, resetWallet } = await startArchive()
+  await chooseCopy(await saveCopy())
+  expect(archiveAction()).toBeVisible()
+  replaceSession()
+  expect(archiveAction()).toBeNull()
+  expect(await screen.findByText('Operator found')).toBeVisible()
+  expect(operator.getOperatorInfo).toHaveBeenCalledOnce()
+  expect(resetWallet).not.toHaveBeenCalled()
+})
+
+it('cancels a switch queued by a previous claim session without losing operator info', async () => {
+  const wait = Promise.withResolvers<void>()
+  const { button, replaceSession, resetWallet, request } = await setup(() => wait.promise)
+  await act(async () => fireEvent.click(button))
+  expect(request).toHaveBeenCalledOnce()
+  replaceSession()
+  await act(async () => wait.resolve())
+  expect(resetWallet).not.toHaveBeenCalled()
+  expect(button).toBeEnabled()
+  expect(operator.getOperatorInfo).toHaveBeenCalledOnce()
+})
+
+it.each(['missing', 'different'])('asks for a reload when the saved wallet is %s', async (owner) => {
+  const { button, resetWallet } = await setup()
+  localStorage.setItem('taxiActivity', JSON.stringify([legacy]))
+  if (owner === 'missing') localStorage.removeItem('wallet')
+  else localStorage.setItem('wallet', JSON.stringify({ pubkey: 'another-pubkey' }))
+  await act(async () => fireEvent.click(button))
+  expect(screen.getByTestId('error-message')).toHaveTextContent(/Reload before switching operators/)
+  expect(downloadAction()).toBeNull()
+  expect(resetWallet).not.toHaveBeenCalled()
+})
 
 it('requires a matching saved copy and an explicit switch without verifying the refund', async () => {
   const { resetWallet } = await startArchive()
