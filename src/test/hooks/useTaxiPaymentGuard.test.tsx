@@ -21,11 +21,21 @@ const assetPayment = {
 
 beforeEach(() => {
   localStorage.clear()
+  localStorage.setItem('wallet', JSON.stringify({ pubkey: sender }))
   identity.mockReset()
   vi.useFakeTimers()
 })
 afterEach(() => {
   vi.useRealTimers()
+  localStorage.removeItem('wallet')
+})
+
+it('keeps sending blocked when another tab has removed the wallet before the journal check', async () => {
+  localStorage.removeItem('wallet')
+  const { result } = renderGuard()
+  await act(() => vi.advanceTimersByTimeAsync(7_000))
+  expect(result.current.state).toBe('failed')
+  expect(result.current.unreadableKey).toBeUndefined()
 })
 
 it('blocks sends during startup and finds the active wallet’s actual asset journal', async () => {

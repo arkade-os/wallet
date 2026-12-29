@@ -1,3 +1,4 @@
+import { acceptHeldEntries } from '@arkade-taxi/client/wallet'
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { translate } from '../../lib/i18n'
@@ -35,7 +36,7 @@ it.for([
   [{ state: 'recovered' }, true],
   [{ state: 'recovered', role: 'receiver' }, false],
   [{ state: 'recovered', role: 'receiver', returnsTo: 'receiver' }, true],
-  [{ state: 'recovered', role: 'receiver', returnsTo: 'receiver', releaseTxid: 'ab'.repeat(32) }, false],
+  [{ state: 'recovered', role: 'receiver', returnsTo: 'receiver', releaseTxid: 'ab'.repeat(32) }, true],
   [{ state: 'refunded' }, true],
   [{ state: 'refunded', releaseTxid: 'ab'.repeat(32) }, true],
   [{ state: 'refunded', expectedReleaseTxid: 'ab'.repeat(32), releaseTxid: 'cd'.repeat(32) }, true],
@@ -85,7 +86,8 @@ describe('taxiActivityView', () => {
   ] as const)(
     'reads a held %s record returning to %s as paid out once its release lands',
     (role, returnsTo, label, tone) => {
-      expect(read(record({ role, returnsTo, releaseTxid: 'ee'.repeat(32) }))).toEqual({
+      const txid = 'ee'.repeat(32)
+      expect(read(record({ role, returnsTo, expectedReleaseTxid: txid, releaseTxid: txid }))).toEqual({
         label,
         tone,
         explanation: 'The Taxi returned this payment to you.',
@@ -95,7 +97,9 @@ describe('taxiActivityView', () => {
 
   it('requires a canonical release txid and lists it with the record txids', () => {
     expect(read(record({ releaseTxid: 'not-a-txid' })).label).toBe('Held by Taxi')
-    expect(taxiActivityTxids(record({ releaseTxid: 'ee'.repeat(32) }))).toContain('ee'.repeat(32))
+    const txid = 'ee'.repeat(32)
+    expect(taxiActivityTxids(record({ releaseTxid: txid }))).not.toContain(txid)
+    expect(taxiActivityTxids(record({ expectedReleaseTxid: txid, releaseTxid: txid }))).toContain(txid)
   })
 
   it('reads a record in a state it does not know as unknown', () => {
@@ -105,6 +109,50 @@ describe('taxiActivityView', () => {
       explanation: 'The Taxi reports a status this wallet does not recognize.',
     })
   })
+
+  it.for(['refunded', 'recovered'])(
+    'waits for a signed receiver payout after a %s report',
+    (state, { onTestFinished }) => {
+      const { activity } = taxiWallet
+      onTestFinished(activity.forget)
+      const r = record({ state, role: 'receiver', returnsTo: 'receiver' })
+      const txid = 'bb'.repeat(32)
+      const held = {
+        owner: 'receiver' as const,
+        receiverAddress: 'tark1test',
+        transferId: r.transferId,
+        state: 'released' as const,
+        collectable: false,
+        owedSats: r.units,
+        fareSats: '0',
+        neededSats: '0',
+        expiresAt: r.createdAt + 600,
+        updatedAt: r.updatedAt,
+        releaseTxid: txid,
+      }
+      activity.record(r)
+      acceptHeldEntries({
+        network: r.network,
+        url: r.taxiUrl,
+        entries: [held],
+        readActivity: activity.read,
+        recordRelease: activity.recordRelease,
+        update: () => {},
+      })
+      const outputs = [{ txid, vout: 1 }]
+      activity.confirmSenderReleases(r.network, outputs)
+      expect(activity.unresolved(r.network)).toHaveLength(1)
+      expect(read(activity.read(r.network)[0]).tone).toBe('pending')
+      expect(activity.read(r.network)[0].reportedReleaseTxid).toBeUndefined()
+      activity.expectSenderRelease(r.network, r.taxiUrl, held, txid)
+      expect(read(activity.read(r.network)[0]).explanation).toContain('hasn’t confirmed the payout')
+      activity.confirmSenderReleases(r.network, [{ txid, vout: 0 }])
+      expect(read(activity.read(r.network)[0]).tone).toBe('pending')
+      activity.confirmSenderReleases(r.network, outputs)
+      expect(activity.unresolved(r.network)).toHaveLength(0)
+      expect(read(activity.read(r.network)[0]).label).toBe('Completed')
+    },
+  )
 
   it('distinguishes a reported refund from a payout to the wallet', ({ onTestFinished }) => {
     const { activity } = taxiWallet

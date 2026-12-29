@@ -263,7 +263,9 @@ describe('negotiating a Lightning send', () => {
     transports: { nostr: { relays: ['wss://relay.example'] } },
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    const pubkey = hex.encode(await formWallet.identity.xOnlyPublicKey())
+    localStorage.setItem('wallet', JSON.stringify({ pubkey }))
     consoleError.mockClear()
     setSendInfo.mockClear()
     discovered.mockClear()
@@ -271,6 +273,7 @@ describe('negotiating a Lightning send', () => {
     markets = []
     marketsThrow = false
     routerAsked = 0
+    return () => localStorage.removeItem('wallet')
   })
 
   it('carries the route the Lightning rail quoted to the sign screen', async () => {

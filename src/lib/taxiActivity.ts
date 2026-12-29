@@ -31,14 +31,11 @@ export const forgetTaxiActivity = activity.forget
 export const unverifiedRefundCopy = (records: TaxiActivity[]): string | undefined => {
   if (
     !records.length ||
-    records.some(
-      (r) =>
-        r.role !== 'sender' ||
-        r.state !== 'refunded' ||
-        r.returnsTo === 'receiver' ||
-        r.expectedReleaseTxid ||
-        r.releaseTxid,
-    )
+    records.some((r) => {
+      if (r.expectedReleaseTxid || r.releaseTxid) return true
+      if (r.role === 'sender') return r.state !== 'refunded' || r.returnsTo === 'receiver'
+      return r.returnsTo !== 'receiver' || !r.reportedReleaseTxid || !['recovered', 'refunded'].includes(r.state)
+    })
   )
     return
   for (let i = 0; i < localStorage.length; i++) {
@@ -151,6 +148,8 @@ const stateView = (r: TaxiActivity, { claimable = false, pending = false } = {})
         return sender
           ? view('transaction.taxiReturned', 'void', 'transaction.taxiExplainReturnedToYou')
           : view('transaction.completed', 'done', 'transaction.taxiExplainReturnedToYou')
+      if (owner && (r.expectedReleaseTxid || r.reportedReleaseTxid) && r.state === 'recovered')
+        return view('swap.pending', 'pending', 'transaction.taxiExplainPayoutPending')
       if (r.state === 'refunded')
         return owner
           ? view('transaction.taxiRefundReported', 'pending', 'transaction.taxiExplainRefundReported')

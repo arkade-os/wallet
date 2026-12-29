@@ -139,6 +139,7 @@ export default function Operator() {
     }
     try {
       if (!network) return setSwitchError(t('settings.operatorPaymentCheckFailed'))
+      if (!readWalletFromStorage()?.pubkey) return setSwitchError(t('settings.operatorWalletChanged'))
       // Without Web Locks the SDK cannot start a send. Existing records still need checking.
       if (navigator.locks) await withTaxiPaymentLock(svcWallet, network, switchOperator)
       else await switchOperator(hex.encode(await svcWallet.identity.xOnlyPublicKey()))

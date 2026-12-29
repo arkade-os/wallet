@@ -122,7 +122,7 @@ pnpm install
 
 ### Taxi packages
 
-[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/b71855fd3a69c302fb18e4538c0b6b70c617e6cb/packages/client/WALLET.md)
+[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/9eb998053d49ab2c5eb8feabdac9e66d32d77422/packages/client/WALLET.md)
 handles payment planning, reservation recovery, claim streams and returns.
 `src/lib/taxi.ts` binds it to browser storage, the network's configured service
 and chain height. Before writing payment state, the client checks the stored
@@ -139,8 +139,10 @@ its full URL and must approve it for that payment before the wallet contacts it.
 Changing the payment, wallet or operator clears that approval. A free delivery
 uses the normal send flow. A charge requires a separate confirmation.
 
-“Refund reported” means the Taxi reported a refund. The sender sees “Returned”
-only after the wallet observes the expected payout in its own outputs.
+“Refund reported” means the Taxi reported a refund. A sender sees “Returned”
+and a receiver sees “Completed” for a payout only after the wallet sees
+output 1 of a transaction it checked and signed. A receipt alone leaves
+the payout pending, including after a restart.
 
 Before switching operators, finish pending payments in Send and check Activity
 for claims and returns. If the refund is owed to you, the wallet keeps it
@@ -150,12 +152,11 @@ pending payments again during the switch.
 If a delivery arrives during cleanup or the records are unreadable, it keeps
 the current operator.
 
-If you already received an older Taxi refund but the wallet lacks its signed
-payout ID, Settings can archive the unverified record during the switch.
+Settings can archive older sender refunds and reported receiver payouts
+that lack a signed payout ID. Use this only if you received the funds.
 Save the private JSON file and select it again. The wallet checks it locally.
-Choose **Archive and switch** only if you received the funds. This removes
-the local history without confirming the refund. A new claim, pending
-payment or changed refund stops the switch.
+**Archive and switch** removes local history and leaves the payout unverified.
+A new claim, pending payment, held reservation or changed record stops the switch.
 
 Close or reload older tabs before using Taxi after an upgrade. A tab still
 running the old Settings screen can erase shared payment records when it

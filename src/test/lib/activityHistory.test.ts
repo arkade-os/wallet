@@ -954,7 +954,7 @@ describe('verified Taxi history', () => {
 
   it('folds a held send’s release into the send and drops only that transaction’s rows', () => {
     const release = 'ee'.repeat(32)
-    const payment = send({ state: 'recovered', releaseTxid: release })
+    const payment = send({ state: 'recovered', expectedReleaseTxid: release, releaseTxid: release })
     const lockup = arkTx('lockup', {
       type: TxType.TxSent,
       amount: 0,

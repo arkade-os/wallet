@@ -265,7 +265,7 @@ it('requires a matching saved copy and an explicit switch without verifying the 
   expect(archiveAction()).toBeNull()
   expect(screen.getByText(/does not match/)).toBeVisible()
   await chooseCopy(copy)
-  expect(screen.getByText(/The refunds remain unverified/)).toBeVisible()
+  expect(screen.getByText(/The payouts remain unverified/)).toBeVisible()
   expect(screen.queryByText(/checks the file locally/)).toBeNull()
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(screen.getByText(url)).toBeVisible()
@@ -274,6 +274,34 @@ it('requires a matching saved copy and an explicit switch without verifying the 
   await act(async () => fireEvent.click(archiveAction()!))
   expect(resetWallet).toHaveBeenCalledOnce()
   expect(taxiWallet.activity.unresolved('regtest')).toMatchObject([{ transferId: legacy.transferId }])
+})
+
+it.each(['refunded', 'recovered'])('requires the saved copy for an older receiver payout (%s)', async (state) => {
+  const prior = { ...legacy, state, role: 'receiver', returnsTo: 'receiver' }
+  localStorage.setItem('taxiActivity', JSON.stringify([prior]))
+  const { button, resetWallet } = await setup()
+  await act(async () => fireEvent.click(button))
+  expect(archiveAction()).toBeNull()
+  const copy = await saveCopy()
+  expect(JSON.parse(copy)).toMatchObject({
+    status: 'unverified',
+    refunds: [{ role: 'receiver', reportedReleaseTxid: prior.releaseTxid }],
+  })
+  await chooseCopy(copy)
+  expect(resetWallet).not.toHaveBeenCalled()
+  await act(async () => fireEvent.click(archiveAction()!))
+  expect(resetWallet).toHaveBeenCalledOnce()
+  expect(taxiWallet.activity.unresolved('regtest')[0].releaseTxid).toBeUndefined()
+})
+
+it.each([undefined, refund.expectedReleaseTxid])('never archives a live receiver collection (%s)', async (id) => {
+  const held = { ...refund, role: 'receiver', returnsTo: 'receiver', state: 'recovered', expectedReleaseTxid: id }
+  localStorage.setItem('taxiActivity', JSON.stringify([held]))
+  const { button, resetWallet } = await setup()
+  await act(async () => fireEvent.click(button))
+  expect(resetWallet).not.toHaveBeenCalled()
+  expect(downloadAction()).toBeNull()
+  expect(archiveAction()).toBeNull()
 })
 
 it('keeps the destination editable after cancellation and asks for a fresh copy', async () => {

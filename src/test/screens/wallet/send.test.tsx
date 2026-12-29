@@ -1394,44 +1394,58 @@ describe('Send screen', () => {
     },
   )
 
-  it('replays the held payment under the same lock when the journal no longer names its transfer', async () => {
-    const locks = navigator.locks
-    let locked = false
-    const request = vi.fn(async (_key: string, run: () => Promise<unknown>) => {
-      locked = true
+  it.for(['current', 'reset'])(
+    'only resumes a held payment under the original wallet lock (%s wallet)',
+    async (state) => {
+      const locks = navigator.locks
+      let locked = false
+      const request = vi.fn(async (_key: string, run: () => Promise<unknown>) => {
+        locked = true
+        try {
+          return await run()
+        } finally {
+          locked = false
+        }
+      })
+      Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true })
       try {
-        return await run()
+        const { payment, resume } = pendingPayment()
+        const sender = hex.encode(await mockSvcWallet.identity.xOnlyPublicKey())
+        localStorage.setItem('wallet', JSON.stringify({ pubkey: sender }))
+        const insideLock: boolean[] = []
+        resume.mockImplementation(async () => {
+          insideLock.push(locked)
+          return 'old-taxi-txid'
+        })
+        vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
+        vi.mocked(resumePendingDirectTaxi).mockResolvedValue(undefined)
+        const { navigate, setSendInfo } = appSendSetup(false)
+        const check = await screen.findByText('Check Taxi payment')
+        if (state === 'reset') localStorage.removeItem('wallet')
+        fireEvent.click(check)
+        if (state === 'reset') {
+          await waitFor(() => expect(request).toHaveBeenCalledOnce())
+          expect(resume).not.toHaveBeenCalled()
+          expect(sendDirectTaxi).not.toHaveBeenCalled()
+          expect(navigate).not.toHaveBeenCalledWith(Pages.SendSuccess)
+          return
+        }
+        await waitFor(() => expect(resume).toHaveBeenCalledOnce())
+        expect(insideLock).toEqual([true])
+        expect(request).toHaveBeenCalledWith(`directTaxiPending:regtest:${sender}`, expect.any(Function))
+        expect(setSendInfo).toHaveBeenCalledWith({
+          arkAddress: 'old-taxi-recipient',
+          satoshis: 100,
+          txid: 'old-taxi-txid',
+        })
+        expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess)
+        expect(sendDirectTaxi).not.toHaveBeenCalled()
       } finally {
-        locked = false
+        localStorage.removeItem('wallet')
+        Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
       }
-    })
-    Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true })
-    try {
-      const { payment, resume } = pendingPayment()
-      const insideLock: boolean[] = []
-      resume.mockImplementation(async () => {
-        insideLock.push(locked)
-        return 'old-taxi-txid'
-      })
-      vi.mocked(getPendingDirectTaxi).mockResolvedValue(payment)
-      vi.mocked(resumePendingDirectTaxi).mockResolvedValue(undefined)
-      const { navigate, setSendInfo } = appSendSetup(false)
-      fireEvent.click(await screen.findByText('Check Taxi payment'))
-      await waitFor(() => expect(resume).toHaveBeenCalledOnce())
-      expect(insideLock).toEqual([true])
-      const sender = hex.encode(await mockSvcWallet.identity.xOnlyPublicKey())
-      expect(request).toHaveBeenCalledWith(`directTaxiPending:regtest:${sender}`, expect.any(Function))
-      expect(setSendInfo).toHaveBeenCalledWith({
-        arkAddress: 'old-taxi-recipient',
-        satoshis: 100,
-        txid: 'old-taxi-txid',
-      })
-      expect(navigate).toHaveBeenCalledWith(Pages.SendSuccess)
-      expect(sendDirectTaxi).not.toHaveBeenCalled()
-    } finally {
-      Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
-    }
-  })
+    },
+  )
 
   it('blocks every send when the held Taxi payment turns unreadable during its check', async () => {
     const { payment, resume } = pendingPayment()
