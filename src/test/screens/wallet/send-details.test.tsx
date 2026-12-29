@@ -12,8 +12,9 @@ import { LimitsContext } from '../../../providers/limits'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
 import { BackupContext } from '../../../providers/backup'
+import * as contactLock from '../../../lib/contactLock'
 import { readContacts, readRecents } from '../../../lib/contacts'
-import { readAllTransactionActivityMetadata } from '../../../lib/storage'
+import { clearStorage, readAllTransactionActivityMetadata } from '../../../lib/storage'
 import * as requests from '../../../lib/contactRequests'
 import fixtures from '../../fixtures.json'
 import {
@@ -265,6 +266,37 @@ describe('Send details refresh', () => {
     done('txid')
     await waitFor(() => expect(held).toBeUndefined())
     expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('stops before sending or saving a payee if setup spans a reset of the same wallet', async () => {
+    localStorage.clear()
+    vi.stubGlobal('navigator', {})
+    const owner = JSON.stringify({ pubkey: 'original' })
+    localStorage.setItem('wallet', owner)
+    const track = contactLock.trackContactPayment
+    vi.spyOn(contactLock, 'trackContactPayment').mockImplementationOnce(async () => {
+      const current = await track()
+      await clearStorage()
+      localStorage.setItem('wallet', owner)
+      return current
+    })
+    const send = vi.fn(async () => 'txid')
+    const backup = vi.fn(async () => {})
+    renderArkSend(
+      vi.fn(),
+      send,
+      { arkAddress: ark, satoshis: 1000, saveAsContact: { address: ark, name: 'Alice' } },
+      backup,
+    )
+
+    fireEvent.click(await screen.findByText('Tap to Sign'))
+
+    expect(await screen.findByText(/Check Activity in the original wallet/)).toBeVisible()
+    expect(send).not.toHaveBeenCalled()
+    expect(backup).not.toHaveBeenCalled()
+    expect(readContacts()).toEqual([])
+    expect(readRecents()).toEqual([])
+    expect(readAllTransactionActivityMetadata()).toEqual({})
   })
 
   const sendWithTick = async (saveAsContact: SendInfo['saveAsContact']) => {
