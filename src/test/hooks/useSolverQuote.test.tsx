@@ -76,7 +76,7 @@ it('refreshes on preference changes and discards both displayed and late plans',
 
 it('retains the amount violation plan while marking confirmed saved-solver amount exclusion', async () => {
   const actual = await vi.importActual<typeof import('../../lib/solverQuote')>('../../lib/solverQuote')
-  const market = { ...btcUsdt, max_base_amount: '1' }
+  const market = { ...btcUsdt, max_quote_amount: '500' }
   const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ bitcoin: { usd: 100000 } }))) as typeof fetch
   vi.mocked(previewSolverQuote).mockImplementation(() =>
     actual.previewSolverQuote([market], 'btc', btcUsdt.quote_asset.id, '0.0001', 'mutinynet', fetchImpl),

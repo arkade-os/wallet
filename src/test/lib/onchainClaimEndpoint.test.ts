@@ -18,7 +18,8 @@ describe('the on-chain claim endpoint', () => {
   })
 
   const client = { resolve: async () => ({ eligible: 1 }) } as never
-  const ADDRESS = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq'
+  /** Taproot: the swap rail refuses any other payout. */
+  const ADDRESS = 'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr'
 
   it('offers the on-chain swap rail once the fee rate resolves', async () => {
     const router = createSendRouter({ wallet: {} as never, client, claimFeeRateSatVb: 2 })

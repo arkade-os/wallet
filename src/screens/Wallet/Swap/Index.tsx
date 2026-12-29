@@ -23,8 +23,7 @@ import { extractError } from '../../../lib/error'
 import { formatFiatAmountParts, normalizeBitcoinUnit, prettyFiatAmount, prettyNumber } from '../../../lib/format'
 import { hapticLight, hapticSubtle, hapticTap } from '../../../lib/haptics'
 import { swapRouteTicker } from '../../../lib/swapDisplay'
-import { BTC_ASSET_ID, findMarket, l1ScriptForAddress } from '@arkade-os/swap/protocol'
-import { validateSwapPlan } from '../../../lib/solverQuote'
+import { BTC_ASSET_ID, findMarket, l1ScriptForAddress, validatePlan } from '@arkade-os/swap/protocol'
 import { marketLegId, preFeeDisplayRate } from '../../../lib/swapMarkets'
 import { type AssetSwapQuoteSnapshot } from '../../../lib/swapRepository'
 import { Currencies, Unit } from '../../../lib/types'
@@ -334,7 +333,7 @@ export default function WalletSwap() {
   const currentPlan = status === 'success' && planMatchesAssetAmount ? plan : null
   const quoteStale = Boolean(toAsset && Number(assetAmount) > 0 && !currentPlan)
   const planError = currentPlan
-    ? validateSwapPlan(currentPlan, assetBalanceAtomic(fromAsset), operatorInfo.dust)
+    ? validatePlan(currentPlan, assetBalanceAtomic(fromAsset), operatorInfo.dust)
     : undefined
   const inputKey = `${operatorInfo.network}:${fromAsset.assetId}:${fromAsset.decimals}:${toAsset?.assetId}:${toAsset?.decimals}:${amountAtomic}:${destination}`
   const chosen = selectedOffer?.inputKey === inputKey ? selectedOffer : undefined
@@ -1927,7 +1926,7 @@ function swapValidationMessage({
   fromAsset: SwapAsset
   pairAvailable: boolean | undefined
   plan: OfferPlan | null
-  planError: ReturnType<typeof validateSwapPlan>
+  planError: ReturnType<typeof validatePlan>
   solvable: boolean | undefined
   status: string
 }): string {
@@ -1991,33 +1990,20 @@ function formatLimitMessage(
   if (!limit) return ''
   const rate = preFeeDisplayRate(plan)
   if (!rate) return ''
-  const limitReceiveProtocol = Number(limit.display)
+  const isMin = label === 'Minimum'
   // the limits bound the NET receive side (post-fee), but the rate is the
   // pre-fee price — gross the bound up by the market fee or the suggested
-  // give amount pays out just under the minimum
-  const feeFraction = plan.market.fee_bps / 10_000
-  const grossUp = feeFraction < 1 ? 1 / (1 - feeFraction) : 1
+  // give amount pays out just under the minimum. In whole atomic units, as the
+  // plan takes the fee off a payout already rounded down to one
+  const netBps = 10_000 - plan.market.fee_bps
+  const gross = Number(limit.atomic) * (netBps > 0 ? 10_000 / netBps : 1)
+  const grossAtomic = isMin ? Math.ceil(gross - 1e-9) : Math.floor(gross + 1e-9)
+  const grossProtocol = grossAtomic / Math.pow(10, plan.receive.asset.decimals)
   // the rate is oriented give→receive, so dividing the receive-side limit by
-  // it lands back on the give side in both market orientations
-  const giveProtocol = (limitReceiveProtocol / rate) * grossUp
-  // the market card also bounds the give side directly (atomic units of the
-  // deposit asset); the user must satisfy whichever constraint is tighter —
-  // e.g. a 1,000-sat card floor outranks a smaller converted receive minimum
-  const isMin = label === 'Minimum'
-  const giveCardAtomic = Number(
-    isMin
-      ? plan.give === 'base'
-        ? plan.market.min_base_amount
-        : plan.market.min_quote_amount
-      : plan.give === 'base'
-        ? plan.market.max_base_amount
-        : plan.market.max_quote_amount,
-  )
-  const giveCardProtocol = giveCardAtomic / Math.pow(10, plan.deposit.asset.decimals)
-  const combinedProtocol = isMin
-    ? Math.max(giveProtocol, giveCardProtocol)
-    : Math.min(giveProtocol, giveCardProtocol || Infinity)
-  const raw = combinedProtocol * protocolToDisplayScale(fromAsset)
+  // it lands back on the give side in both market orientations. The card's own
+  // limits on the give side play no part: they cap what the solver pays out in
+  // that asset, not what it takes in
+  const raw = (grossProtocol / rate) * protocolToDisplayScale(fromAsset)
   // round the bound so the displayed amount actually satisfies it: a minimum
   // rounds up, a maximum rounds down — round-to-nearest could display a
   // minimum one atomic unit short of clearing the check, so entering exactly
