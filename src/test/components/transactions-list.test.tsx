@@ -97,6 +97,9 @@ describe('TransactionsList', () => {
     for (const label of ['Sending', 'Sent to Alice', 'Send failed', 'Send returned']) {
       expect(screen.getAllByText(label)).toHaveLength(1)
     }
+    for (const type of ['Sending', 'Sent', 'Send failed', 'Send returned']) {
+      expect(screen.getByRole('button', { name: new RegExp(`^Transaction ${type} of amount`) })).toBeInTheDocument()
+    }
   })
 
   it('filters the list by transaction type', () => {

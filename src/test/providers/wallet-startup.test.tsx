@@ -534,3 +534,27 @@ it('leaves a pending Executor exit out of the balance until it comes back', asyn
   await act(() => wallet.reloadWallet(service as never))
   await waitFor(() => expect(wallet.balance).toBe(15_000))
 })
+
+it('does not net out a pending Executor exit that left while the balance was being read', async () => {
+  localStorage.clear()
+  await startWallet()
+  const address = fixtures.lib.address.ark[0].address
+  const script = hex.encode(ArkAddress.decode(address).pkScript)
+  saveTransactionActivityMetadata('funding', { collabExit: { address, status: 'pending' } })
+  let coins = [{ txid: 'funding', vout: 0, script, value: 10_200 }]
+  const service = {
+    ...mocks.current.service,
+    getActivityHistory: vi.fn().mockResolvedValue([]),
+    getBalance: vi.fn(async () => {
+      coins = []
+      return { total: 4_800, available: 4_800, unrolled: 0, assets: [], availableAssets: [] }
+    }),
+    getVtxos: vi.fn(async (filter?: object) => (filter ? [] : coins)),
+    getExecutorManager: vi
+      .fn()
+      .mockResolvedValue({ collabExitStatus: vi.fn().mockResolvedValue({ status: 'pending' }) }),
+  }
+
+  await act(() => wallet.reloadWallet(service as never))
+  await waitFor(() => expect(wallet.balance).toBe(4_800))
+})

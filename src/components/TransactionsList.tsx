@@ -33,6 +33,13 @@ import { contactAddressForActivity, contactDisplayNameForAddress } from '../lib/
 
 const border = '1px solid color-mix(in srgb, var(--fg) 6%, transparent)'
 
+/** Where an Executor exit stands, on the send or on the receive that brought it back; none once it is paid. */
+const collabExitLabel = (tx: Tx, t: ReturnType<typeof useTranslation>['t']): string | undefined => {
+  if (tx.collabExit?.status === 'pending') return t('transaction.sendPending')
+  if (tx.collabExit?.status !== 'returned') return undefined
+  return tx.type === 'sent' ? t('transaction.sendFailed') : t('transaction.sendReturned')
+}
+
 const TransactionLine = ({
   tx,
   onClick,
@@ -115,18 +122,9 @@ const TransactionLine = ({
 
   const kind = tx.cash ? (tx.cash.direction === 'issued' ? t('cash.cashIssued') : t('cash.cashClaimed')) : undefined
 
-  // Ahead of the contact: "Sent to Alice" would hide that Alice was not paid.
-  const collabExitLabel =
-    tx.collabExit?.status === 'returned'
-      ? tx.type === 'sent'
-        ? t('transaction.sendFailed')
-        : t('transaction.sendReturned')
-      : tx.collabExit?.status === 'pending'
-        ? t('transaction.sendPending')
-        : undefined
-
   const kindLabel =
-    collabExitLabel ??
+    // Ahead of the contact: "Sent to Alice" would hide that Alice was not paid.
+    collabExitLabel(tx, t) ??
     (contactName ? t('settings.contactSent', { name: contactName }) : undefined) ??
     lnSwapKind ??
     lnurlLabel(tx, t) ??
@@ -368,11 +366,12 @@ export default function TransactionsList({
   const ariaLabel = (tx?: Tx) => {
     if (!tx) return t('transaction.keyboardNavHint')
     const typeLabel =
-      tx.type === 'sent'
+      collabExitLabel(tx, t) ??
+      (tx.type === 'sent'
         ? t('transaction.sent')
         : tx.type === 'exit'
           ? t('transaction.exited')
-          : t('transaction.received')
+          : t('transaction.received'))
     return t('transaction.keyboardNavAria', { type: typeLabel, amount: String(tx.amount) })
   }
 

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ArkAddress } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
-import { pendingCollabExitSats, refreshCollabExits } from '../../lib/collabExits'
+import { adoptCollabExits, pendingCollabExitSats, refreshCollabExits } from '../../lib/collabExits'
 import { readAllTransactionActivityMetadata, saveTransactionActivityMetadata } from '../../lib/storage'
 import type { Vtxo } from '../../lib/types'
 import fixtures from '../fixtures.json'
@@ -22,6 +22,58 @@ const walletAnswering = (collabExitStatus: (address: string, txid: string) => Pr
 const stored = (txid: string) => readAllTransactionActivityMetadata()[txid]
 
 beforeEach(() => localStorage.clear())
+
+describe('adoptCollabExits', () => {
+  const coin = (txid: string, script = SCRIPT) => ({ txid, vout: 0, script, value: 10_200 }) as Vtxo
+  const exitRow = { script: SCRIPT, address: CONTRACT, metadata: { collabExitDestination: 'bcrt1qdest' } }
+  const walletHolding = (rows: object[]) => {
+    const getContracts = vi.fn(async ({ script }: { script: string[] }) =>
+      rows.filter((row) => script.includes((row as typeof exitRow).script)),
+    )
+    return { getContracts, wallet: { getContractManager: async () => ({ getContracts }) } as never }
+  }
+
+  it('records an exit whose send never got to, so its outcome is asked for', async () => {
+    const { wallet } = walletHolding([exitRow])
+    await adoptCollabExits(wallet, [coin('funding'), coin('funding', '5120aa')])
+    expect(stored('funding')).toMatchObject({
+      destination: 'bcrt1qdest',
+      collabExit: { address: CONTRACT, status: 'pending' },
+    })
+  })
+
+  it('leaves a recorded exit as it is, fee and outcome included', async () => {
+    saveTransactionActivityMetadata('funding', {
+      networkFee: 200,
+      collabExit: { address: CONTRACT, status: 'exited', txid: 'batch' },
+    })
+    const before = stored('funding')
+    await adoptCollabExits(walletHolding([exitRow]).wallet, [coin('funding')])
+    expect(stored('funding')).toEqual(before)
+  })
+
+  it('repairs a corrupt address, keeping the fee', async () => {
+    saveTransactionActivityMetadata('funding', {
+      networkFee: 200,
+      collabExit: { address: 'garbage', status: 'pending' },
+    })
+    await adoptCollabExits(walletHolding([exitRow]).wallet, [coin('funding')])
+    expect(stored('funding')).toMatchObject({ networkFee: 200, collabExit: { address: CONTRACT } })
+  })
+
+  it('ignores the coins of any other contract, and reads none without coins', async () => {
+    const { wallet, getContracts } = walletHolding([{ ...exitRow, metadata: undefined }])
+    await adoptCollabExits(wallet, [])
+    expect(getContracts).not.toHaveBeenCalled()
+    await adoptCollabExits(wallet, [coin('funding')])
+    expect(stored('funding')).toBeUndefined()
+  })
+
+  it('does not throw when the contracts cannot be read', async () => {
+    const wallet = { getContractManager: vi.fn().mockRejectedValue(new Error('worker gone')) }
+    await expect(adoptCollabExits(wallet as never, [coin('funding')])).resolves.toBeUndefined()
+  })
+})
 
 describe('refreshCollabExits', () => {
   it.each(['exited', 'returned'] as const)(

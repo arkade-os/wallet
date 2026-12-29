@@ -60,7 +60,7 @@ export default function Transaction() {
   const { txInfo } = useContext(FlowContext)
   const { cancelSwap, recoverSwap, swaps } = useContext(SwapsContext)
   const { operatorInfo, calcBestMarketHour } = useContext(OperatorContext)
-  const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, vtxos, vtxoManager, wallet, svcWallet } =
+  const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, txs, vtxos, vtxoManager, wallet, svcWallet } =
     useContext(WalletContext)
   const { language, t } = useTranslation()
 
@@ -254,7 +254,9 @@ export default function Transaction() {
           ? t('transaction.settled')
           : t('transaction.preconfirmed')
   // Display only: the send itself is settled, so the actions above it stay as they are.
-  const collabExit = tx.type === 'sent' ? tx.collabExit : undefined
+  // From the current row: the exit can end while its receipt is open.
+  const currentRow = tx.historyKey ? txs.find((row) => row.historyKey === tx.historyKey) : undefined
+  const collabExit = tx.type === 'sent' ? (currentRow ?? tx).collabExit : undefined
   const collabExitStatus =
     collabExit?.status === 'pending'
       ? t('transaction.pending')

@@ -151,6 +151,8 @@ export default function App() {
       const sent =
         screen === Pages.SendSuccess ||
         Boolean(appIntent?.status === 'send' && appIntent.committedOnchain) ||
+        // Paid, with the success screen still to come.
+        Boolean(appIntent?.status === 'send' && sendInfo.txid && sendInfo.recipient === appIntent.request) ||
         Boolean(sendInfo.swapId && outcomeOf(sendInfo.swapId) === 'claimed')
       const handoff = appIntentHandoff(appIntent, sent ? 'sent' : 'denied', sendInfo.txid)
       resetFlow()

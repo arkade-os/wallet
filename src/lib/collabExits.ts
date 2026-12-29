@@ -25,6 +25,35 @@ const pendingExits = (metadata: Metadata): [string, CollabExit][] =>
     collabExit?.status === 'pending' ? [[fundingTxid, collabExit]] : [],
   )
 
+/** Where the SDK's contract row keeps the L1 address an exit pays, which is also what marks the row as an exit's. The
+ *  SDK does not export the key. */
+const DESTINATION_KEY = 'collabExitDestination'
+
+/** Record the exits the wallet holds a coin of but no record: the page closed before the send returned, the write
+ *  failed, or the wallet was restored, which brings back the SDK's contract row but not this device's metadata.
+ *  Live coins only: the SDK cannot always tell how a restored contract's older coins ended. Never throws. */
+export const adoptCollabExits = async (
+  wallet: Pick<ServiceWorkerWallet, 'getContractManager'>,
+  coins: Vtxo[],
+): Promise<void> => {
+  const script = [...new Set(coins.flatMap((coin) => coin.script || []))]
+  if (script.length === 0) return
+  try {
+    const contracts = await (await wallet.getContractManager()).getContracts({ script })
+    const metadata = readAllTransactionActivityMetadata()
+    for (const { script, address, metadata: row } of contracts) {
+      const destination = row?.[DESTINATION_KEY]
+      if (typeof destination !== 'string') continue
+      for (const { txid } of coins.filter((coin) => coin.script === script)) {
+        if (metadata[txid]?.collabExit?.address === address) continue
+        saveTransactionActivityMetadata(txid, { destination, collabExit: { address, status: 'pending' } })
+      }
+    }
+  } catch (err) {
+    consoleError(err, 'error looking for unrecorded collaborative exits')
+  }
+}
+
 /** Ask what became of every exit still pending and store the answers. Reads only the wallet's own records, and
  *  never throws: an exit that cannot be read stays pending until the next reload. */
 export const refreshCollabExits = async (wallet: Pick<ServiceWorkerWallet, 'getExecutorManager'>): Promise<void> => {
