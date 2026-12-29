@@ -481,13 +481,14 @@ export default function SendDetails() {
         return setSending(false)
       }
       paymentWallet.current = {
-        canSave: Boolean(current),
+        canSave: false,
         isCurrent: () =>
           !contactSession?.signal.aborted &&
           owner === readWalletFromStorage()?.pubkey &&
           (current ? current() : sameContactGeneration(null)),
       }
       if (!stillCurrent()) return
+      paymentWallet.current.canSave = Boolean(current)
     }
     if (request) {
       try {

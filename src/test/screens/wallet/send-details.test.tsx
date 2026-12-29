@@ -279,7 +279,9 @@ describe('Send details refresh', () => {
   }
 
   it('saves the ticked payee under its name and backs the contacts up', async () => {
+    vi.stubGlobal('navigator', {})
     const backupContacts = await sendWithTick({ address: ark, name: 'Alice' })
+    expect(readAllTransactionActivityMetadata()['sent-txid']).toMatchObject({ destination: ark })
     expect(readContacts()).toMatchObject([{ address: ark, name: 'Alice', sendCount: 1 }])
     expect(backupContacts).toHaveBeenCalledTimes(1)
   })

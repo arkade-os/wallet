@@ -283,6 +283,39 @@ describe('contact requests', () => {
     expect(two?.()).toBe(false)
   })
 
+  it.each(['Web Locks', 'IndexedDB'])('tracks ordinary payments until reset without %s', async (missing) => {
+    vi.stubGlobal(
+      'navigator',
+      missing === 'Web Locks' ? {} : { locks: { request: (_: string, run: () => void) => run() } },
+    )
+    vi.stubGlobal('indexedDB', missing === 'IndexedDB' ? undefined : new IDBFactory())
+    const [one, two] = await Promise.all([trackContactPayment(), trackContactPayment()])
+    expect(localStorage.getItem('wallet.contactGeneration')).toBeNull()
+    expect(one?.()).toBe(true)
+    expect(two?.()).toBe(true)
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+      throw new Error('Storage unavailable')
+    })
+    expect(one?.()).toBe(false)
+    await clearStorage()
+    const next = await trackContactPayment()
+    expect(one?.()).toBe(false)
+    expect(two?.()).toBe(false)
+    expect(next?.()).toBe(true)
+    await clearStorage()
+    expect(next?.()).toBe(false)
+  })
+
+  it('never overwrites a reset from a tab with a stale first read and no Web Locks', async () => {
+    vi.stubGlobal('navigator', {})
+    await clearStorage()
+    const reset = localStorage.getItem('wallet.contactGeneration')
+    vi.spyOn(Storage.prototype, 'getItem').mockReturnValueOnce(null)
+    const current = await trackContactPayment()
+    expect(current?.()).toBe(false)
+    expect(localStorage.getItem('wallet.contactGeneration')).toBe(reset)
+  })
+
   it('discards late activity when storage is no longer readable', async () => {
     const current = (await trackContactPayment())!
     expect(current()).toBe(true)

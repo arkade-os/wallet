@@ -4,6 +4,7 @@ const revisionKey = 'contacts.revision'
 const retryKey = 'contacts.retryRevision'
 const pageStarted = performance.timeOrigin
 const generationKey = 'wallet.contactGeneration'
+const initialPaymentKey = 'wallet.initialContactPayment'
 const resetPrefix = 'reset:'
 
 export function contactGeneration() {
@@ -27,6 +28,17 @@ export function sameContactGeneration(generation: string | null) {
 export async function trackContactPayment() {
   try {
     const previous = contactGeneration()
+    if (previous === null && (!navigator.locks?.request || !window.indexedDB)) {
+      // Concurrent starts can write the same flag without ever overwriting a reset.
+      localStorage.setItem(initialPaymentKey, '1')
+      return () => {
+        try {
+          return localStorage.getItem(initialPaymentKey) === '1' && sameContactGeneration(null)
+        } catch {
+          return false
+        }
+      }
+    }
     const generation =
       previous ??
       (await withContactsLock(() => {

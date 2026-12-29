@@ -215,7 +215,7 @@ During restore you can retry just the address book or continue without it. A ret
 
 If reset fails, close other wallet tabs and try again. A contact database failure can stop reset before it clears any wallet data. If reset keeps failing and you need to erase this browser's wallet, verify your backup and recovery information first. Close every wallet tab and installed wallet window, then clear this site's data in your browser settings. This removes all local data for that site, including payment decisions that a backup cannot restore.
 
-Signing or declining a request requires Web Locks and IndexedDB. Reload older wallet tabs so they all check for the latest contact and payment decisions before writing. Ordinary sends remain available in browsers without Web Locks.
+Signing or declining a request requires Web Locks and IndexedDB. Reload older wallet tabs so they all check for the latest contact and payment decisions before writing. Ordinary sends can still save a contact without Web Locks or IndexedDB. These browsers can track simultaneous first payments, but cannot coordinate concurrent edits to the address book.
 
 If you reset the wallet in an older version and the first contact save fails after updating, reload the same tab and retry. This keeps addresses saved since the reset. You do not need to reset again.
 
