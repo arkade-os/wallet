@@ -103,7 +103,7 @@ export default function Init() {
   const createWallet = (mode: ServiceWorkerWalletMode) => {
     abandonPasskeyAttempt()
     const mnemonic = generateMnemonic(wordlist)
-    setInitInfo({ mnemonic, password: defaultPassword, restoring: false, walletMode: mode })
+    setInitInfo({ mnemonic, password: defaultPassword, restoring: false, birthday: new Date(), walletMode: mode })
     navigate(Pages.InitConnect)
   }
 
@@ -131,6 +131,7 @@ export default function Init() {
         mnemonic: made.mnemonic,
         passkeyPrf: true,
         restoring: false,
+        birthday: new Date(),
         walletMode: 'static',
         passkeyUnlock: { passkeyPrf: true, passkeyId, passkeyRpId, lockedByBiometrics: false },
       })
@@ -139,6 +140,7 @@ export default function Init() {
         mnemonic: made.mnemonic,
         password: made.password,
         restoring: false,
+        birthday: new Date(),
         walletMode: 'static',
         passkeyUnlock: { lockedByBiometrics: true, passkeyId, passkeyRpId },
       })

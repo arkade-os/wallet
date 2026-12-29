@@ -23,13 +23,13 @@ export default function InitConnect() {
   const [initialized, setInitialized] = useState(false)
   const [connectDone, setConnectDone] = useState(false)
 
-  const { password, privateKey, mnemonic, walletMode, passkeyPrf, passkeyUnlock } = initInfo
+  const { password, privateKey, mnemonic, birthday, walletMode, passkeyPrf, passkeyUnlock } = initInfo
 
   useEffect(() => {
     if (passkeyPrf && mnemonic) {
       // A passkey wallet stores no secret, and an abandoned attempt's would be decrypted as its words.
       forgetStoredSecret()
-      initWallet({ mnemonic, walletMode, restoring: initInfo.restoring, passkeyUnlock })
+      initWallet({ mnemonic, walletMode, restoring: initInfo.restoring, birthday, passkeyUnlock })
         .then(() => setInitialized(true))
         .catch(abortConnectionWithError)
       return
@@ -40,7 +40,7 @@ export default function InitConnect() {
     }
     if (mnemonic) {
       setMnemonic(mnemonic, password)
-        .then(() => initWallet({ mnemonic, walletMode, restoring: initInfo.restoring, passkeyUnlock }))
+        .then(() => initWallet({ mnemonic, walletMode, restoring: initInfo.restoring, birthday, passkeyUnlock }))
         .then(() => setInitialized(true))
         .catch(abortConnectionWithError)
     } else if (privateKey) {
@@ -61,6 +61,7 @@ export default function InitConnect() {
       password: undefined,
       privateKey: undefined,
       mnemonic: undefined,
+      birthday: undefined,
       walletMode: undefined,
       passkeyPrf: undefined,
       passkeyUnlock: undefined,
