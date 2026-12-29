@@ -86,7 +86,7 @@ import ContactPicker from '../../../components/ContactPicker'
 import Checkbox from '../../../components/Checkbox'
 import InputContainer from '../../../components/InputContainer'
 import { contactForAddress, isReusableContact, readContacts, sendDestination } from '../../../lib/contacts'
-import { contactForRequest } from '../../../lib/contactRequests'
+import { contactForRequest, RequestUnavailableError } from '../../../lib/contactRequests'
 
 const isProductionEnv = !testDomains.some((d) => window.location.hostname.includes(d))
 
@@ -1070,7 +1070,7 @@ export default function SendForm() {
       setProceed(true)
     } catch (error) {
       if (stale()) return setProcessing(false)
-      handleError(error)
+      handleError(error instanceof RequestUnavailableError ? t(error.reason) : error)
     }
   }
 

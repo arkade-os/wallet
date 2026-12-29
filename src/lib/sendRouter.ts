@@ -39,6 +39,7 @@ import {
   lnurlRails,
 } from '@arkade-os/lnurl-client/arkade'
 import { collaborativeExitWithFees, planCollaborativeExit, sendAssets } from './operator'
+import { RequestUnavailableError } from './contactRequests'
 import { decodeInvoice } from './bolt11'
 import { consoleError } from './logs'
 import { prettyNumber } from './format'
@@ -117,7 +118,7 @@ function requestArkRail(validUntil: number): PaymentRail {
     async quote(req, ctx) {
       const quote = await ark.quote(req, ctx)
       const address = arkTarget(req.raw)
-      if (!address || quote.fee !== 0) throw new Error('Invalid Arkade request quote')
+      if (!address || quote.fee !== 0) throw new RequestUnavailableError('send.quoteForDifferentPayment')
       const { amount } = quote
       return {
         ...quote,

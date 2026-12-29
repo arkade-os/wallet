@@ -1,5 +1,11 @@
 import { useState } from 'react'
+import { arkRail } from '@arkade-os/sdk'
 import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@arkade-os/sdk', async (importOriginal) => {
+  const sdk = await importOriginal<typeof import('@arkade-os/sdk')>()
+  return { ...sdk, arkRail: vi.fn(sdk.arkRail) }
+})
 
 vi.mock('../../../lib/appIntent', async () => {
   const actual = await vi.importActual<typeof import('../../../lib/appIntent')>('../../../lib/appIntent')
@@ -867,6 +873,28 @@ describe('a changed recipient', () => {
     note: 'Ticket',
   }
   const locked = { recipient: LNURL, satoshis: SATS, contactRequest: request }
+
+  it('explains an unexpected Arkade fee without proceeding to contact payment review', async () => {
+    const fetchMocker = lnurlServer()
+    const rail = arkRail()
+    vi.mocked(arkRail).mockReturnValueOnce({
+      ...rail,
+      quote: async (req, ctx) => ({ ...(await rail.quote(req, ctx)), fee: 1, total: SATS + 1 }),
+    })
+    try {
+      const { navigate, sendRouter } = renderStateful(walletContext, locked)
+      sendRouter.mockImplementationOnce(async () =>
+        createSendRouter({ wallet: svcWallet, requestDeadline: Date.now() + 60_000 }),
+      )
+      await clickContinue()
+      expect(await screen.findByText('Quote is for a different payment')).toBeVisible()
+      expect(current.pendingLnSend).toBeUndefined()
+      expect(navigate).not.toHaveBeenCalled()
+    } finally {
+      vi.mocked(arkRail).mockReset()
+      fetchMocker.disableMocks()
+    }
+  })
 
   it('uses the linked unified contact and resets identification when the request changes', async () => {
     localStorage.clear()

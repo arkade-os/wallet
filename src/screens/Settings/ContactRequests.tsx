@@ -333,10 +333,10 @@ export function ContactInbox({
     navigate(Pages.SendForm)
   }
 
-  let message = error
+  let historyUnavailable = error === 'requests.historyUnavailable'
   const visible = inbox.requests.filter((r) => {
     const show = visibleRequest(r)
-    if (show === 'historyUnavailable') message = 'requests.historyUnavailable'
+    if (show === 'historyUnavailable') historyUnavailable = true
     return show === true
   })
   const receipts = handle ? lnurlSends() : []
@@ -378,10 +378,11 @@ export function ContactInbox({
               onClick={() => setAttempt((n) => n + 1)}
             />
           ) : null}
-          {visible.length === 0 && !issue && !inbox.overflow && !message && (
+          {visible.length === 0 && !issue && !inbox.overflow && !error && !historyUnavailable && (
             <p className='contact-request-help'>{t('requests.empty')}</p>
           )}
-          {message ? <ErrorMessage error text={t(message)} /> : null}
+          {error === 'requests.unavailable' ? <ErrorMessage error text={t(error)} /> : null}
+          {historyUnavailable ? <ErrorMessage error text={statusText.historyUnavailable} /> : null}
           {visible.map((r) => {
             const state = decision(r, (txid) =>
               receipts.some(

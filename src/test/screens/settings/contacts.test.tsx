@@ -149,9 +149,14 @@ describe('Contacts', () => {
     expect(screen.getByText('Paid')).toBeVisible()
   })
 
-  it.each([requests.blockedPrefix, 'contacts.requests.v1.'])(
-    'withholds first request actions while %s is unreadable',
-    (prefix) => {
+  it.each([
+    [requests.blockedPrefix, undefined],
+    ['contacts.requests.v1.', undefined],
+    [requests.blockedPrefix, new requests.RequestUnavailableError()],
+    ['contacts.requests.v1.', new requests.RequestHistoryError()],
+  ] as const)(
+    'withholds first request actions while %s is unreadable and preserves any earlier decline error (%s)',
+    async (prefix, failure) => {
       const session = requests.createContactSession(generateSecretKey(), 'regtest')
       const own = { key: session.pubkey, address: 'ark' }
       const handle = 'bob@pay.example'
@@ -159,7 +164,8 @@ describe('Contacts', () => {
       onTestFinished(() => {
         vi.restoreAllMocks()
       })
-      vi.spyOn(requests, 'listenForRequests').mockImplementation((_, __, ___, receive) => {
+      vi.spyOn(requests, 'listenForRequests').mockImplementation((_, __, ___, receive, issue) => {
+        if (failure) issue('offline')
         receive({
           id: 'one',
           from,
@@ -172,6 +178,11 @@ describe('Contacts', () => {
       })
       render(<inbox.ContactInbox identity={{ session, own }} contacts={[]} handle={handle} onLinked={vi.fn()} />)
       expect(screen.getByText('Verify and save contact')).toBeVisible()
+      if (failure) {
+        vi.spyOn(requests, 'declineRequest').mockRejectedValueOnce(failure)
+        fireEvent.click(screen.getByText('Decline'))
+        expect(await screen.findByTestId('error-message')).toBeVisible()
+      }
       const get = Storage.prototype.getItem
       const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
         if (key.startsWith(prefix)) throw new Error('Unavailable')
@@ -179,12 +190,17 @@ describe('Contacts', () => {
       })
       fireEvent(window, new StorageEvent('storage'))
       expect(screen.getByText(/Request history is unavailable/)).toBeVisible()
+      if (failure) expect(screen.getByText('Inbox offline · Retry')).toBeVisible()
+      if (failure instanceof requests.RequestUnavailableError)
+        expect(screen.getByText(/Request unavailable or changed/)).toBeVisible()
       expect(screen.queryByText('Verify and save contact')).not.toBeInTheDocument()
       expect(screen.queryByText('Block sender')).not.toBeInTheDocument()
       expect(screen.queryByText('Decline')).not.toBeInTheDocument()
       read.mockRestore()
       fireEvent(window, new StorageEvent('storage'))
       expect(screen.getByText('Verify and save contact')).toBeVisible()
+      if (!(failure instanceof requests.RequestHistoryError))
+        expect(screen.queryByText(/Request history is unavailable/)).not.toBeInTheDocument()
     },
   )
 
