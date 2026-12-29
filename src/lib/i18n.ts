@@ -401,6 +401,9 @@ export const translations = {
       restoringWallet: 'Restoring wallet...',
       contactsMissing:
         'We found a backup but couldn’t save your contacts on this device. Check available storage and try again.',
+      contactsUnreadable:
+        'We couldn’t read the contacts on this device. Check browser storage, then restart setup and enter your recovery phrase or key again.',
+      restartSetup: 'Restart wallet setup',
       retryContacts: 'Retry restoring contacts',
       skipContacts: 'Continue without contacts',
       rotateReceiveAddresses: 'Rotate receive addresses',
@@ -1531,6 +1534,9 @@ export const translations = {
       restoringWallet: 'Restaurando wallet...',
       contactsMissing:
         'Encontramos una copia de seguridad, pero no pudimos guardar tus contactos en este dispositivo. Comprueba el espacio disponible e inténtalo de nuevo.',
+      contactsUnreadable:
+        'No pudimos leer los contactos de este dispositivo. Comprueba el almacenamiento del navegador, reinicia la configuración y vuelve a introducir tu frase de recuperación o clave.',
+      restartSetup: 'Reiniciar la configuración de la wallet',
       retryContacts: 'Volver a restaurar los contactos',
       skipContacts: 'Continuar sin contactos',
       rotateReceiveAddresses: 'Rotar direcciones de recepción',
@@ -2667,6 +2673,9 @@ export const translations = {
       restoringWallet: 'Restaurando carteira...',
       contactsMissing:
         'Encontrámos uma cópia de segurança, mas não foi possível guardar os teus contactos neste dispositivo. Verifica o espaço disponível e tenta novamente.',
+      contactsUnreadable:
+        'Não foi possível ler os contactos neste dispositivo. Verifica o armazenamento do navegador, reinicia a configuração e volta a introduzir a tua frase de recuperação ou chave.',
+      restartSetup: 'Reiniciar a configuração da carteira',
       retryContacts: 'Tentar restaurar os contactos novamente',
       skipContacts: 'Continuar sem contactos',
       rotateReceiveAddresses: 'Alternar endereços de recebimento',

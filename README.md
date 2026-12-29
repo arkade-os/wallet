@@ -211,7 +211,7 @@ If another tab changes a permission while you edit it, reopen the contact and re
 
 If saving a new contact fails after a payment, you can retry the save without sending money again. If the wallet cannot track the contact save, it asks you to add the contact manually. It still tries to save the destination and fee in Activity when the payment completes.
 
-During restore you can retry just the address book or continue without it. A retry stops if another tab resets the wallet or changes the address book. Check the current contacts before starting another restore.
+During restore you can retry just the address book or continue without it. A retry stops if another tab resets the wallet or changes the address book. Check the current contacts before starting another restore. If the wallet couldn't read the address book when setup began, choose **Restart wallet setup** after browser storage is available. You'll need to enter your recovery phrase or key again.
 
 If reset fails, close other wallet tabs and try again. A contact database failure can stop reset before it clears any wallet data. If reset keeps failing and you need to erase this browser's wallet, verify your backup and recovery information first. Close every wallet tab and installed wallet window, then clear this site's data in your browser settings. This removes all local data for that site, including payment decisions that a backup cannot restore.
 

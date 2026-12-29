@@ -24,7 +24,7 @@ type NostrStorageData = {
   cash?: CashSnapshot
 }
 
-export type PartialRestore = { retryContacts: () => Promise<boolean> }
+export type PartialRestore = { retryContacts: (() => Promise<boolean>) | null }
 
 type BackupContextProps = {
   backupAndUpdateConfig: (config: Config) => void
@@ -159,10 +159,10 @@ export function BackupProvider({ children }: { children: ReactNode }) {
     }
     let partial: PartialRestore | undefined
     const split = data.contactsSplitVersion === 1
-    if (data.contacts && !(await restoreContacts(data.contacts, split))) {
+    if (data.contacts && !(await restoreContacts?.(data.contacts, split))) {
       console.error('Failed to restore contacts')
       const contacts = withoutRequestKeys(data.contacts)
-      partial = { retryContacts: () => restoreContacts(contacts, split) }
+      partial = { retryContacts: restoreContacts ? () => restoreContacts(contacts, split) : null }
     }
     if (!active()) return
     if (data.solverCards) {

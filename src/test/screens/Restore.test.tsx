@@ -48,6 +48,26 @@ const typeKey = (value: string) => {
 }
 
 describe('Partial contact restore', () => {
+  it('offers a new setup instead of retrying an unreadable contact snapshot', async () => {
+    const { restore, navigate } = renderRestore(false)
+    restore.mockResolvedValue({ retryContacts: null })
+    typeKey(privateKeyHex)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    const restart = await screen.findByRole('button', { name: 'Restart wallet setup' })
+    expect(screen.getByText(/recovery phrase or key again/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry restoring contacts' })).not.toBeInTheDocument()
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    try {
+      fireEvent.click(restart)
+      expect(reload).toHaveBeenCalledOnce()
+      expect(restore).toHaveBeenCalledOnce()
+      expect(navigate).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('lets the user retry a failed contact save before continuing setup', async () => {
     const { restore, navigate } = renderRestore(false)
     const retryContacts = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)

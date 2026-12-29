@@ -2,7 +2,13 @@ import { isValidArkAddress } from '@arkade-os/sdk'
 import { isValidLnUrl } from '@arkade-os/lnurl-client'
 import { isBTCAddress } from './address'
 import { decodeBip21 } from './bip21'
-import { contactGeneration, contactVersion, sameContactGeneration, withContactsLock } from './contactLock'
+import {
+  contactGeneration,
+  contactVersion,
+  type ContactVersion,
+  sameContactGeneration,
+  withContactsLock,
+} from './contactLock'
 import { newRequestId } from './requestId'
 import { getStorageItem, readWalletFromStorage } from './storage'
 import type { SendInfo } from '../providers/flow'
@@ -143,7 +149,7 @@ export function contactDisplayName(contact: Contact | undefined): string {
 
 function contactWriter<Args extends unknown[]>(
   write: (...args: Args) => boolean,
-  restore?: { version: ReturnType<typeof contactVersion>; active: () => boolean },
+  restore?: { version: ContactVersion; active: () => boolean },
 ) {
   return async (...args: Args): Promise<boolean> => {
     const owner = readWalletFromStorage()?.pubkey
@@ -202,8 +208,10 @@ function replaceContacts(contacts: Contact[], split: boolean): boolean {
 }
 export function startContactRestore(active: () => boolean) {
   const owner = readWalletFromStorage()?.pubkey
+  const version = contactVersion()
+  if (!version) return
   return contactWriter(replaceContacts, {
-    version: contactVersion(),
+    version,
     active: () => active() && owner === readWalletFromStorage()?.pubkey,
   })
 }

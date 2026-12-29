@@ -66,12 +66,30 @@ function localRevision() {
   return Number.isSafeInteger(value) && value >= 0 ? value : 0
 }
 
-export function contactVersion() {
+export type ContactVersion = { generation: string | null; revision: string | null; book: string | null }
+
+export function contactVersion(): ContactVersion | null {
   try {
-    return { generation: contactGeneration(), revision: localRevision(), book: localStorage.getItem('contacts') }
+    return {
+      generation: contactGeneration(),
+      revision: localStorage.getItem(revisionKey),
+      book: localStorage.getItem('contacts'),
+    }
   } catch {
     return null
   }
+}
+
+function checkContactVersion(version?: ContactVersion) {
+  if (!version) return
+  const stored = contactVersion()
+  if (
+    !stored ||
+    version.generation !== stored.generation ||
+    version.revision !== stored.revision ||
+    version.book !== stored.book
+  )
+    throw new Error('Contacts changed since restore started')
 }
 
 function openRevisions(): Promise<IDBDatabase> {
@@ -99,7 +117,11 @@ function canRetryRevision(required: number) {
 }
 
 // Chrome can grant the next Web Lock before it delivers the previous writer's localStorage changes.
-export async function waitForContactRevision(required: number, cleared?: number): Promise<void> {
+export async function waitForContactRevision(
+  required: number,
+  cleared?: number,
+  version?: ContactVersion,
+): Promise<void> {
   if (localRevision() >= required) return
   const reloaded = retryAfterReload(required)
   const canRepair = () => (cleared === required && contactsCleared()) || (reloaded && canRetryRevision(required))
@@ -130,7 +152,11 @@ export async function waitForContactRevision(required: number, cleared?: number)
     if (canRetryRevision(required)) allowReload(required)
     throw new Error('Contact storage is out of sync')
   }
-  if (canRepair()) localStorage.setItem(revisionKey, String(required))
+  if (canRepair()) {
+    checkContactVersion(version)
+    localStorage.setItem(revisionKey, String(required))
+    if (version) version.revision = String(required)
+  }
 }
 
 function commitRevision(db: IDBDatabase, next: number, cleared: boolean) {
@@ -166,27 +192,17 @@ async function applyEdit<T>(db: IDBDatabase, write: () => T) {
 
 export async function withContactsLock<T>(
   action: () => T,
-  options: { beforeReset?: () => Promise<void>; readOnly?: boolean; version?: ReturnType<typeof contactVersion> } = {},
+  options: { beforeReset?: () => Promise<void>; readOnly?: boolean; version?: ContactVersion } = {},
 ): Promise<T> {
   const { beforeReset, readOnly, version } = options
   const run = async (db?: IDBDatabase) => {
     if (beforeReset) await beforeReset()
-    if (version !== undefined) {
-      const stored = contactVersion()
-      if (
-        !version ||
-        !stored ||
-        version.generation !== stored.generation ||
-        version.revision !== stored.revision ||
-        version.book !== stored.book
-      )
-        throw new Error('Contacts changed since restore started')
-    }
+    checkContactVersion(version)
     try {
       return db ? await applyEdit(db, action) : action()
     } finally {
       if (version) {
-        version.revision = localRevision()
+        version.revision = localStorage.getItem(revisionKey)
         version.book = localStorage.getItem('contacts')
       }
     }
@@ -205,7 +221,7 @@ export async function withContactsLock<T>(
         tx.oncomplete = () => resolve([current.result ?? 0, resetRevision.result])
       })
       if (!beforeReset) {
-        await waitForContactRevision(required, cleared)
+        await waitForContactRevision(required, cleared, version)
         if (readOnly) return action()
         return await run(db)
       }

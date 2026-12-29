@@ -293,11 +293,11 @@ describe('BackupProvider restore', () => {
     expect(readContacts()).toEqual([])
   })
 
-  it('reports a failed contact write and still restores solver cards', async () => {
+  it('requires a fresh restore if the initial address book is unreadable and still restores solver cards', async () => {
     const contacts = [{ address: 'alice@pay.example', name: 'Alice', sendCount: 0, lastSentAt: 0 }]
     mocks.events = [makeEvent({ contacts, solverCards: [] }, 100, 100)]
     const getItem = Storage.prototype.getItem
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
+    const blocked = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
       if (key === 'contacts') throw new Error('Contact storage unavailable')
       return getItem.call(this, key)
     })
@@ -305,9 +305,14 @@ describe('BackupProvider restore', () => {
 
     renderProvider(() => undefined)
     const partial = await restore(new Uint8Array(32))
-    expect(partial?.retryContacts).toBeTypeOf('function')
+    blocked.mockRestore()
+    expect(partial?.retryContacts).toBeNull()
     expect(log).toHaveBeenCalledWith('Failed to restore contacts')
     expect(localStorage.getItem('solverCards')).toBe('[]')
+    expect(readContacts()).toEqual([])
+    mocks.events = [makeEvent({ contacts: [{ ...contacts[0], name: 'Updated' }] }, 101, 101)]
+    expect(await restore(new Uint8Array(32))).toBeUndefined()
+    expect(readContacts()).toMatchObject([{ name: 'Updated' }])
   })
 
   it('retries only the failed address book after the revision store becomes available', async () => {
@@ -329,11 +334,12 @@ describe('BackupProvider restore', () => {
       const partial = await restore(new Uint8Array(32))
       expect(readContacts()).toEqual([])
       expect(localStorage.getItem('solverCards')).toBe('[]')
-      expect(await partial?.retryContacts()).toBe(false)
+      expect(await partial?.retryContacts?.()).toBe(false)
       mocks.events = []
-      vi.unstubAllGlobals()
+      vi.stubGlobal('indexedDB', new IDBFactory())
       localStorage.setItem('solverCards', 'unchanged')
-      expect(await partial?.retryContacts()).toBe(true)
+      expect(await partial?.retryContacts?.()).toBe(true)
+      expect(localStorage.getItem('contacts.revision')).toBe('1')
       expect(readContacts()).toEqual([contact])
       expect(JSON.parse(localStorage.getItem('contacts')!)).toEqual([contact])
       expect(updateConfig).toHaveBeenCalledOnce()
@@ -342,6 +348,48 @@ describe('BackupProvider restore', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it.each(['restore', 'retry', 'intervening edit', 'interrupted edit'])(
+    'allows only the original book after revision repair on %s',
+    async (step) => {
+      vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => void) => run() } })
+      vi.stubGlobal('indexedDB', new IDBFactory())
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const contact = { address: 'alex@pay.example', name: 'Alex', sendCount: 0, lastSentAt: 0 }
+        await saveContacts([])
+        localStorage.clear()
+        sessionStorage.setItem('contacts.retryRevision', '1:1')
+        mocks.events = [makeEvent({ contacts: [contact], config: localConfig }, 10, 10)]
+        renderProvider(() => {
+          if (step === 'interrupted edit') localStorage.setItem('contacts.revision', '+0')
+        })
+        const set = Storage.prototype.setItem
+        const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+          if (key === 'contacts' && (step === 'retry' || step === 'intervening edit'))
+            throw new Error('Storage unavailable')
+          set.call(this, key, value)
+        })
+        const partial = await restore(new Uint8Array(32))
+        blocked.mockRestore()
+        if (step === 'interrupted edit') {
+          expect(await partial?.retryContacts?.()).toBe(false)
+          expect(readContacts()).toEqual([])
+          return
+        }
+        expect(localStorage.getItem('contacts.revision')).toBe('2')
+        if (step === 'restore') expect(partial).toBeUndefined()
+        else {
+          if (step === 'intervening edit') expect(await saveContacts([{ ...contact, name: 'Sam' }])).toBe(true)
+          expect(await partial?.retryContacts?.()).toBe(step === 'retry')
+        }
+        expect(readContacts()).toMatchObject([{ name: step === 'intervening edit' ? 'Sam' : 'Alex' }])
+      } finally {
+        sessionStorage.removeItem('contacts.retryRevision')
+        vi.unstubAllGlobals()
+      }
+    },
+  )
 
   it.each(['reset', 'replacement', 'while waiting', 'retry', 'empty restore'])(
     'checks the original onboarding state on %s',
@@ -363,14 +411,14 @@ describe('BackupProvider restore', () => {
       try {
         const partial = await restore(new Uint8Array(32))
         expect(partial?.retryContacts).toBeTypeOf('function')
-        expect(await partial?.retryContacts()).toBe(false)
+        expect(await partial?.retryContacts?.()).toBe(false)
         blocked = false
         if (change === 'reset') await clearStorage()
         if (change === 'empty restore') expect(await saveContacts([])).toBe(true)
         if (change === 'replacement') expect(await saveContacts([{ ...contact, name: 'Sam' }])).toBe(true)
         let release!: () => void
         if (change === 'while waiting') delay = new Promise<void>((resolve) => (release = resolve))
-        const retry = partial!.retryContacts()
+        const retry = partial?.retryContacts?.()
         if (change === 'while waiting') {
           delay = undefined
           await clearStorage()
@@ -398,7 +446,7 @@ describe('BackupProvider restore', () => {
     if (change === 'wallet') localStorage.setItem('wallet', JSON.stringify({ pubkey: 'new-wallet' }))
     else await restore(new Uint8Array(32))
     await saveContact('new@pay.example', 'Sam')
-    expect(await partial?.retryContacts()).toBe(false)
+    expect(await partial?.retryContacts?.()).toBe(false)
     expect(readContacts()).toMatchObject([{ name: 'Sam' }])
   })
 
@@ -412,7 +460,7 @@ describe('BackupProvider restore', () => {
     })
     const partial = await restore(new Uint8Array(32))
     blocked.mockRestore()
-    expect(await partial?.retryContacts()).toBe(true)
+    expect(await partial?.retryContacts?.()).toBe(true)
     expect(readContacts()).toEqual([contact])
   })
 

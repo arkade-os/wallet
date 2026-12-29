@@ -122,9 +122,11 @@ export default function InitRestore() {
   const disabled = !input.value.trim()
 
   if (partial) {
+    const { retryContacts } = partial
     const retry = async () => {
+      if (!retryContacts) return location.reload()
       setRetrying(true)
-      if (await partial.retryContacts()) handleExitComplete()
+      if (await retryContacts()) handleExitComplete()
       else setRetrying(false)
     }
     return (
@@ -132,11 +134,16 @@ export default function InitRestore() {
         <Header text={t('init.restoreWallet')} />
         <Content noRefresh>
           <Padded>
-            <ErrorMessage error text={t('init.contactsMissing')} />
+            <ErrorMessage error text={t(retryContacts ? 'init.contactsMissing' : 'init.contactsUnreadable')} />
           </Padded>
         </Content>
         <ButtonsOnBottom>
-          <Button onClick={retry} label={t('init.retryContacts')} loading={retrying} disabled={retrying} />
+          <Button
+            onClick={retry}
+            label={t(retryContacts ? 'init.retryContacts' : 'init.restartSetup')}
+            loading={retrying}
+            disabled={retrying}
+          />
           <Button onClick={handleExitComplete} label={t('init.skipContacts')} secondary disabled={retrying} />
         </ButtonsOnBottom>
       </>
