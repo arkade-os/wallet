@@ -16,7 +16,8 @@ import { getEventHash, getPublicKey, verifyEvent, type Event, type UnsignedEvent
 import { wrapEvent } from 'nostr-tools/nip59'
 import { v2 as nip44 } from 'nostr-tools/nip44'
 import { contactGeneration, withContactsLock } from './contactLock'
-import { readContacts, validRequestKey, type Contact } from './contacts'
+import { checkInboxes, contactAddress, discoverInbox, isContactAddress } from './contactDiscovery'
+import { readContacts, startInboxLink, validRequestKey, type Contact } from './contacts'
 import { nostrRelayUrls, sharedNostrPool } from './nostr'
 
 const day = 86_400
@@ -46,7 +47,9 @@ export function validRequest(amount: number, note: string): boolean {
 }
 
 export function contactForRequest(contacts: Contact[], peer: Peer) {
-  return contacts.find((c) => c.address === peer.address && c.requestKey === peer.key)
+  return contacts.find(
+    (c) => c.requestKey === peer.key && (c.address === peer.address || contactAddress(c.address) === peer.address),
+  )
 }
 
 function grantFor(peer: Peer) {
@@ -64,6 +67,10 @@ export function peerFor(
     const { address, requestKey: key } = contact
     if (!validRequestKey(key) || key === own.key || address === own.address) return
     secp256k1.Point.fromHex('02' + key)
+    if (isContactAddress(own.address)) {
+      const handle = contactAddress(address)
+      return handle && handle !== own.address ? { address: handle, key } : undefined
+    }
     const mine = ArkAddress.decode(own.address)
     const other = ArkAddress.decode(address)
     if (
@@ -81,7 +88,7 @@ export function peerFor(
 }
 
 export function parseContactCode(input: string, own: Peer, network: string) {
-  if (!input.startsWith(codePrefix) || input.length > 256) return
+  if (isContactAddress(own.address) || !input.startsWith(codePrefix) || input.length > 256) return
   const parts = input.slice(codePrefix.length).split(':')
   if (parts.length !== 3 || parts[0] !== network) return
   return peerFor({ address: parts[1], requestKey: parts[2] }, own, network)
@@ -123,7 +130,7 @@ export function createContactSession(secret: Uint8Array, network: string) {
         tags: [['p', to.key]],
         content: JSON.stringify({
           type: 'arkade-payment-request',
-          version: 1,
+          version: isContactAddress(own) ? 2 : 1,
           network,
           address: own,
           to: to.address,
@@ -137,7 +144,7 @@ export function createContactSession(secret: Uint8Array, network: string) {
     )
   }
 
-  function decode(event: Event, own: string, contacts: Contact[]): PaymentRequest | undefined {
+  function decode(event: Event, own: string, contacts: Contact[], inbox?: string): PaymentRequest | undefined {
     try {
       if (
         signal.aborted ||
@@ -151,7 +158,7 @@ export function createContactSession(secret: Uint8Array, network: string) {
       if (
         seal.kind !== 13 ||
         seal.tags.length ||
-        !contacts.some((c) => c.requestKey === seal.pubkey) ||
+        (!inbox && !contacts.some((c) => c.requestKey === seal.pubkey)) ||
         !verifyEvent(seal)
       )
         return
@@ -164,18 +171,30 @@ export function createContactSession(secret: Uint8Array, network: string) {
       )
         return
       const data = JSON.parse(rumor.content)
+      const destination = data.version === 2 ? inbox : data.version === 1 ? own : undefined
       if (
         data.type !== 'arkade-payment-request' ||
-        data.version !== 1 ||
+        !destination ||
         data.network !== network ||
-        data.to !== own ||
+        data.to !== destination ||
         !validRequest(data.amount, data.note)
       )
         return
       const from = { key: seal.pubkey, address: data.address }
-      const to = { key: pubkey, address: own }
+      const to = { key: pubkey, address: destination }
       const contact = contactForRequest(contacts, from)
-      if (!contact || !peerFor(contact, to, network)) return
+      if (data.version === 2) {
+        if (
+          !isContactAddress(destination) ||
+          !isContactAddress(data.address) ||
+          data.address === destination ||
+          seal.pubkey === pubkey ||
+          (!contact && blockedSender(to.key, from.key))
+        )
+          return
+        if (!contact && contacts.some((c) => c.requestKey === from.key || contactAddress(c.address) === from.address))
+          return
+      } else if (!contact || !peerFor(contact, to, network)) return
       const request = { id: rumor.id, from, to, amount: data.amount, note: data.note, created: rumor.created_at }
       if (liveRequest(request)) return request
     } catch {
@@ -197,7 +216,11 @@ export function createContactSession(secret: Uint8Array, network: string) {
       const event = encode(own, to, amount, note)
       // Start before contacting relays. A missing acknowledgement doesn't rule out delivery.
       nextPublish.set(to.key, performance.now() + 10_000)
-      await publishRequest(event, signal, to, grant)
+      const relays = isContactAddress(own)
+        ? await checkInboxes({ address: own, key: pubkey }, to, network, signal)
+        : nostrRelayUrls
+      if (!relays) throw new RequestUnavailableError()
+      await publishRequest(event, signal, to, grant, relays)
       return true
     },
     close() {
@@ -210,12 +233,49 @@ export function createContactSession(secret: Uint8Array, network: string) {
 
 export type ContactSession = ReturnType<typeof createContactSession>
 
+export async function linkInbox(
+  session: ContactSession,
+  own: string,
+  target: Contact | PaymentRequest,
+  signal: AbortSignal,
+) {
+  const request = 'from' in target ? target : undefined
+  const contact = 'address' in target ? target : undefined
+  const address = 'from' in target ? target.from.address : contactAddress(target.address)
+  if (
+    !address ||
+    !isContactAddress(own) ||
+    address === own ||
+    (request && (request.to.key !== session.pubkey || request.to.address !== own))
+  )
+    return false
+  const active = () =>
+    !signal.aborted &&
+    !session.signal.aborted &&
+    (!request || (liveRequest(request) && !decision(request) && !blockedSender(session.pubkey, request.from.key)))
+  const save = startInboxLink(active)
+  if (!save || !active()) return false
+  const [ours, theirs] = await Promise.all([
+    discoverInbox(own, session.network, signal),
+    discoverInbox(address, session.network, signal),
+  ])
+  if (
+    ours?.pubkey !== session.pubkey ||
+    !theirs ||
+    theirs.pubkey === session.pubkey ||
+    (request && theirs.pubkey !== request.from.key)
+  )
+    return false
+  return save(contact?.address ?? address, theirs.pubkey, contact)
+}
+
 export function listenForRequests(
   session: ContactSession,
   address: string,
   contacts: Contact[],
   receive: (request: PaymentRequest) => void,
   unavailable: (reason: 'offline' | 'partial') => void,
+  inbox?: string,
 ) {
   const pool = sharedNostrPool()
   const since = now() - lifetime - 2 * day
@@ -248,7 +308,7 @@ export function listenForRequests(
             if (seen.has(event.id)) return
             seen.add(event.id)
           }
-          const request = session.decode(event, address, contacts)
+          const request = session.decode(event, address, contacts, inbox)
           if (request) receive(request)
         },
         oneose() {
@@ -288,14 +348,14 @@ export function listenForRequests(
   }
 }
 
-async function publishRequest(event: Event, signal: AbortSignal, to: Peer, grant: string) {
+async function publishRequest(event: Event, signal: AbortSignal, to: Peer, grant: string, relays: readonly string[]) {
   const pool = sharedNostrPool()
   const deadline = performance.now() + 10_000
   let timeout: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([
       Promise.any(
-        nostrRelayUrls.map(async (url) => {
+        relays.map(async (url) => {
           if (pool.allowConnectingToRelay?.(url, ['write', event]) === false) throw new Error('Relay disabled')
           const relay = await pool.ensureRelay(url, { connectionTimeout: 8000 })
           // Hand off while the permission is current. Release the lock before waiting for a relay acknowledgement.
@@ -325,7 +385,7 @@ async function publishRequest(event: Event, signal: AbortSignal, to: Peer, grant
 }
 
 type Decision = 'declined' | 'submitted' | 'paid'
-type RequestHistory = Record<string, { state: Decision; expires: number }>
+type RequestHistory = Record<string, { state: Decision; expires: number; txid?: string }>
 export class RequestUnavailableError extends Error {
   constructor(readonly reason = 'requests.unavailable') {
     super(reason)
@@ -352,21 +412,26 @@ function decisions(r: PaymentRequest): RequestHistory {
   return records
 }
 
-export function decision(r: PaymentRequest): Decision | 'historyUnavailable' | undefined {
+export function decision(
+  r: PaymentRequest,
+  confirmed?: (txid: string) => boolean,
+): Decision | 'historyUnavailable' | undefined {
   try {
-    return decisions(r)[r.id]?.state
+    const record = decisions(r)[r.id]
+    if (record?.state === 'submitted' && record.txid && confirmed?.(record.txid)) return 'paid'
+    return record?.state
   } catch {
     return 'historyUnavailable'
   }
 }
 
-function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', session: ContactSession, grant: string) {
+function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', session: ContactSession, grant?: string) {
   const records = decisions(r)
   if (
     session.signal.aborted ||
     session.pubkey !== r.to.key ||
     !liveRequest(r) ||
-    grantFor(r.from) !== grant ||
+    (state === 'submitted' && (!grant || grantFor(r.from) !== grant)) ||
     records[r.id]
   )
     throw new RequestUnavailableError()
@@ -404,12 +469,68 @@ async function updateJournal(generation: string | null, write: () => void) {
   }
 }
 
-export async function declineRequest(r: PaymentRequest, session: ContactSession) {
+export const blockedPrefix = 'contacts.blocked.v1.'
+export function blockedSender(inbox: string, sender: string) {
+  return localStorage.getItem(blockedPrefix + inbox + '.' + sender) !== null
+}
+
+export async function declineRequest(r: PaymentRequest, session: ContactSession, block = false) {
+  const generation = journalGeneration()
+  const grant = !isContactAddress(r.to.address) ? grantFor(r.from) : undefined
+  return navigator.locks.request(journal(r), () =>
+    updateJournal(generation, () => {
+      if (grant && grantFor(r.from) !== grant) throw new RequestUnavailableError()
+      if (block && (contactForRequest(readContacts(), r.from) || !isContactAddress(r.to.address)))
+        throw new RequestUnavailableError()
+      recordDecision(r, 'declined', session)
+      if (block) localStorage.setItem(blockedPrefix + r.to.key + '.' + r.from.key, '1')
+    }),
+  )
+}
+
+export async function payLnurlRequest(
+  r: PaymentRequest,
+  session: ContactSession,
+  send: () => Promise<string | void>,
+  validate?: () => boolean,
+): Promise<string | void> {
   const generation = journalGeneration()
   const grant = grantFor(r.from)
-  return navigator.locks.request(journal(r), () =>
-    updateJournal(generation, () => recordDecision(r, 'declined', session, grant)),
-  )
+  return navigator.locks.request(journal(r), async () => {
+    if (
+      session.signal.aborted ||
+      session.pubkey !== r.to.key ||
+      decision(r) ||
+      !liveRequest(r) ||
+      !validRequest(r.amount, r.note) ||
+      !isContactAddress(r.to.address) ||
+      !isContactAddress(r.from.address) ||
+      r.from.key === r.to.key ||
+      r.from.address === r.to.address
+    )
+      throw new RequestUnavailableError()
+    const active = await checkInboxes(r.from, r.to, session.network, session.signal).catch(() => undefined)
+    if (!active) throw new RequestUnavailableError()
+    await updateJournal(generation, () => {
+      if (validate && !validate()) throw new RequestUnavailableError()
+      recordDecision(r, 'submitted', session, grant)
+    })
+    // Funding does not prove receipt. Keep the reservation even when the response is lost.
+    const txid = await send()
+    if (txid) {
+      try {
+        await updateJournal(generation, () => {
+          const records = decisions(r)
+          if (records[r.id]?.state !== 'submitted') return
+          records[r.id].txid = txid
+          localStorage.setItem(journal(r), JSON.stringify(records))
+        })
+      } catch {
+        console.error('Could not link the submitted request to Activity')
+      }
+    }
+    return txid
+  })
 }
 
 function finishSubmission(r: PaymentRequest, paid: boolean) {
@@ -462,6 +583,7 @@ export async function payRequest(
   wallet: Pick<IWallet, 'getAddress' | 'getSpendableVtxos' | 'send'>,
   limits: RequestLimits,
 ): Promise<string> {
+  if (isContactAddress(r.from.address) || isContactAddress(r.to.address)) throw new RequestUnavailableError()
   const generation = journalGeneration()
   const grant = grantFor(r.from)
   return navigator.locks.request(journal(r), async () => {

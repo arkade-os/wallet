@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { ArkAddress, toXOnlySignerHex } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import Button from '../../components/Button'
@@ -8,11 +8,14 @@ import QrCode from '../../components/QrCode'
 import SheetModal from '../../components/SheetModal'
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard'
 import { contactDisplayName, readContacts, type Contact } from '../../lib/contacts'
+import { contactAddress, isContactAddress } from '../../lib/contactDiscovery'
 import {
+  blockedSender,
   contactForRequest,
   declineRequest,
   decision,
   listenForRequests,
+  linkInbox,
   liveRequest,
   peerFor,
   requestAmountError,
@@ -24,6 +27,7 @@ import {
   type Peer,
 } from '../../lib/contactRequests'
 import { prettyBitcoinAmount } from '../../lib/format'
+import { lnurlSends, subscribeLnurlSends } from '../../lib/lnurlSends'
 import { Unit } from '../../lib/types'
 import { emptySendInfo, FlowContext } from '../../providers/flow'
 import { useTranslation } from '../../providers/language'
@@ -74,6 +78,48 @@ export function useRequestIdentity() {
   return ready && identity?.session === session ? identity : undefined
 }
 
+interface LinkProps {
+  session: ContactSession
+  own: string
+  target: Contact | PaymentRequest
+  onLinked: () => void
+}
+
+export function LinkInbox({ session, own, target, onLinked }: LinkProps) {
+  const { t } = useTranslation()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const controller = useRef<AbortController | null>(null)
+  useEffect(() => () => controller.current?.abort(), [session, own])
+  const invitation = 'from' in target
+  async function link() {
+    if (busy) return
+    const pending = new AbortController()
+    controller.current = pending
+    const signal = AbortSignal.any([pending.signal, session.signal])
+    setBusy(true)
+    setFailed(false)
+    const ok = await linkInbox(session, own, target, signal).catch(() => false)
+    if (signal.aborted) return
+    setBusy(false)
+    if (ok) onLinked()
+    else setFailed(true)
+  }
+  return (
+    <>
+      <p className='contact-request-help'>{t(invitation ? 'requests.acceptHelp' : 'requests.linkHelp')}</p>
+      <ErrorMessage error={failed} text={t('requests.linkError')} />
+      <Button
+        label={t(invitation ? 'requests.accept' : 'requests.link')}
+        secondary
+        loading={busy}
+        disabled={busy}
+        onClick={link}
+      />
+    </>
+  )
+}
+
 export function RequestMoney({ identity, contact }: { identity: Identity; contact: Contact }) {
   const { t } = useTranslation()
   const { svcWallet } = useContext(WalletContext)
@@ -97,7 +143,8 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
   const grant = contact.requestGrant
   if (!to || !grant) return null
   const amount = /^\d+$/.test(text) ? Number(text) : NaN
-  const amountError = Number.isSafeInteger(amount) ? requestAmountError(amount, operatorInfo) : undefined
+  const lightning = isContactAddress(own.address)
+  const amountError = !lightning && Number.isSafeInteger(amount) ? requestAmountError(amount, operatorInfo) : undefined
   const sending = status === 'sending'
   function close() {
     if (!sending) setOpen(false)
@@ -105,7 +152,7 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
   async function send(peer: Peer) {
     setStatus('sending')
     try {
-      if ((await svcWallet?.getAddress()) !== own.address || !grant) throw new Error()
+      if (!svcWallet || (!lightning && (await svcWallet.getAddress()) !== own.address) || !grant) throw new Error()
       if (!(await session.publish(own.address, peer, amount, note.trim(), grant))) return setStatus('ready')
       if (!session.signal.aborted) {
         setStatus('sent')
@@ -157,7 +204,7 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
                   onChange={(e) => setNote(e.target.value)}
                 />
               </InputContainer>
-              <p className='contact-request-help'>{t('requests.expires')}</p>
+              <p className='contact-request-help'>{t(lightning ? 'requests.lnExpires' : 'requests.expires')}</p>
               {amountError ? <ErrorMessage error text={t(amountError)} /> : null}
               <ErrorMessage error={status === 'failed'} text={t('requests.failed')} />
               {cooldown ? <p role='status'>{t('requests.cooldown')}</p> : null}
@@ -176,7 +223,17 @@ export function RequestMoney({ identity, contact }: { identity: Identity; contac
   )
 }
 
-export function ContactInbox({ identity, contacts }: { identity: Identity; contacts: Contact[] }) {
+export function ContactInbox({
+  identity,
+  contacts,
+  handle,
+  onLinked,
+}: {
+  identity: Identity
+  contacts: Contact[]
+  handle?: string
+  onLinked: () => void
+}) {
   const { session, own } = identity
   const { t } = useTranslation()
   const copy = useCopyToClipboard()
@@ -191,14 +248,23 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
     overflow: false,
   })
   const code = requestCode(own, session.network)
-  const linked = contacts.some((c) => peerFor(c, own, session.network))
+  const linked = Boolean(handle) || contacts.some((c) => peerFor(c, own, session.network))
+
+  function visibleRequest(r: PaymentRequest) {
+    if (!liveRequest(r) || decision(r) === 'declined') return false
+    if (!isContactAddress(r.to.address)) return Boolean(contactForRequest(contacts, r.from))
+    if (r.to.address !== handle) return false
+    return (
+      Boolean(contactForRequest(contacts, r.from)) ||
+      (!blockedSender(r.to.key, r.from.key) &&
+        !contacts.some((c) => c.requestKey === r.from.key || contactAddress(c.address) === r.from.address))
+    )
+  }
 
   useEffect(() => {
     setIssue(undefined)
     setInbox(({ requests }) => ({
-      requests: requests.filter(
-        (r) => contactForRequest(contacts, r.from) && liveRequest(r) && decision(r) !== 'declined',
-      ),
+      requests: requests.filter(visibleRequest),
       overflow: false,
     }))
     if (!linked) return
@@ -208,6 +274,7 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
         ...state,
         requests: state.requests.filter((r) => liveRequest(r) && decision(r) !== 'declined'),
       }))
+    const knownKeys = new Set(contacts.map((c) => c.requestKey))
     const stop = listenForRequests(
       session,
       own.address,
@@ -216,7 +283,10 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
         if (!active || decision(r) === 'declined') return
         setInbox((state) => {
           if (state.requests.some((it) => it.id === r.id)) return state
-          const next = [...state.requests, r].sort((a, b) => b.created - a.created)
+          const known = (row: PaymentRequest) => knownKeys.has(row.from.key)
+          const next = [...state.requests, r].sort(
+            (a, b) => Number(known(b)) - Number(known(a)) || b.created - a.created,
+          )
           return {
             requests: next.slice(0, inboxLimit),
             // Declining a visible request cannot recover an omitted envelope. Keep Retry until the next backfill.
@@ -227,20 +297,23 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
       (reason) => {
         if (active) setIssue((previous) => (previous === 'offline' ? previous : reason))
       },
+      handle,
     )
     const timer = setInterval(refresh, 30_000)
+    const unsubscribe = subscribeLnurlSends(refresh)
     window.addEventListener('storage', refresh)
     return () => {
       active = false
+      unsubscribe()
       stop()
       clearInterval(timer)
       window.removeEventListener('storage', refresh)
     }
-  }, [session, own, contacts, linked, attempt])
+  }, [session, own, contacts, linked, attempt, handle])
 
-  async function decline(r: PaymentRequest) {
+  async function decline(r: PaymentRequest, block = false) {
     try {
-      await declineRequest(r, session)
+      await declineRequest(r, session, block)
       setError(undefined)
       setInbox((state) => ({ ...state, requests: state.requests.filter((it) => it.id !== r.id) }))
     } catch (error) {
@@ -258,9 +331,8 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
     navigate(Pages.SendForm)
   }
 
-  const visible = inbox.requests.filter(
-    (r) => contactForRequest(contacts, r.from) && liveRequest(r) && decision(r) !== 'declined',
-  )
+  const visible = inbox.requests.filter(visibleRequest)
+  const receipts = handle ? lnurlSends() : []
   const statusText = {
     historyUnavailable: t('requests.historyUnavailable'),
     paid: t('requests.paid'),
@@ -304,9 +376,29 @@ export function ContactInbox({ identity, contacts }: { identity: Identity; conta
           )}
           {error ? <ErrorMessage error text={t(error)} /> : null}
           {visible.map((r) => {
-            const state = decision(r)
+            const state = decision(r, (txid) =>
+              receipts.some(
+                (s) =>
+                  s.txid === txid &&
+                  s.receiverConfirmed === true &&
+                  s.target === r.from.address &&
+                  s.amountSat === r.amount,
+              ),
+            )
             if (state === 'declined') return null
-            const contact = contactForRequest(contacts, r.from)!
+            const contact = contactForRequest(contacts, r.from)
+            if (!contact && handle)
+              return (
+                <article className='contact-request-card' key={r.id}>
+                  <strong>{t('requests.firstRequest')}</strong>
+                  <bdi className='wrap-anywhere'>{r.from.address}</bdi>
+                  <LinkInbox session={session} own={handle} target={r} onLinked={onLinked} />
+                  <div className='contact-detail-actions'>
+                    <Button secondary label={t('requests.decline')} onClick={() => void decline(r)} />
+                    <Button secondary label={t('requests.block')} onClick={() => void decline(r, true)} />
+                  </div>
+                </article>
+              )
             return (
               <article className='contact-request-card' key={r.id}>
                 <div className='contact-section-head'>

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BackupContext } from '../../providers/backup'
 import './Contacts.css'
 import ArrowIcon from '../../icons/Arrow'
@@ -32,8 +32,10 @@ import { NavigationContext, Pages } from '../../providers/navigation'
 import { useTranslation } from '../../providers/language'
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard'
 import { WalletContext } from '../../providers/wallet'
-import { codePrefix, parseContactCode } from '../../lib/contactRequests'
-import { ContactInbox, RequestMoney, useRequestIdentity } from './ContactRequests'
+import { blockedPrefix, codePrefix, parseContactCode, type ContactSession } from '../../lib/contactRequests'
+import { contactAddress } from '../../lib/contactDiscovery'
+import { ContactInbox, LinkInbox, RequestMoney, useRequestIdentity } from './ContactRequests'
+import { ContactDiscovery } from './ContactDiscovery'
 
 type EditorMode = 'new' | 'edit' | 'convert'
 
@@ -45,6 +47,15 @@ export default function Contacts() {
   const { setSendInfo } = useContext(FlowContext)
   const { txs } = useContext(WalletContext)
   const identity = useRequestIdentity()
+  const session = identity?.session
+  const [published, setPublished] = useState<{ session: ContactSession; address: string }>()
+  const ownHandle = session && published?.session === session ? published.address : undefined
+  const publish = useCallback(
+    (address?: string) => {
+      setPublished(session && address ? { session, address } : undefined)
+    },
+    [session],
+  )
   const { t } = useTranslation()
   const copyAddress = useCopyToClipboard()
   const [contacts, setContacts] = useState(readContacts)
@@ -73,7 +84,13 @@ export default function Contacts() {
 
   useEffect(() => {
     const onStorage = ({ key }: StorageEvent) => {
-      if (key === null || key === CONTACTS_KEY || key.startsWith(REQUEST_KEY_PREFIX) || key.startsWith(GRANT_PREFIX))
+      if (
+        key === null ||
+        key === CONTACTS_KEY ||
+        key.startsWith(REQUEST_KEY_PREFIX) ||
+        key.startsWith(GRANT_PREFIX) ||
+        key.startsWith(blockedPrefix)
+      )
         refresh()
     }
     window.addEventListener('storage', onStorage)
@@ -117,13 +134,14 @@ export default function Contacts() {
     setError('')
   }
 
+  const contactsChanged = () => {
+    backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
+    refresh()
+  }
   const finishChange = async (change: Promise<boolean>, target?: string) => {
     const version = ++editorVersion.current
     const saved = await change
-    if (saved) {
-      backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
-      refresh()
-    }
+    if (saved) contactsChanged()
     if (version !== editorVersion.current) return
     if (!saved) {
       const latest = readContacts()
@@ -188,6 +206,11 @@ export default function Contacts() {
       <Content>
         <Padded>
           <div className='settings-page contact-page'>
+            {identity ? (
+              <div hidden={Boolean(contact && (ownHandle || !contactAddress(contact.address)))}>
+                <ContactDiscovery session={identity.session} onChange={publish} />
+              </div>
+            ) : null}
             {contact ? (
               <>
                 <section className='contact-detail'>
@@ -229,7 +252,27 @@ export default function Contacts() {
                     </div>
                   </div>
                   <Button label={t('contacts.sendToName', { name: contactDisplayName(contact) })} onClick={send} />
-                  {identity ? (
+                  {identity && contactAddress(contact.address) ? (
+                    ownHandle ? (
+                      contact.requestKey ? (
+                        <RequestMoney
+                          key={contact.requestGrant}
+                          identity={{ session: identity.session, own: { ...identity.own, address: ownHandle } }}
+                          contact={contact}
+                        />
+                      ) : (
+                        <LinkInbox
+                          key={contact.address}
+                          session={identity.session}
+                          own={ownHandle}
+                          target={contact}
+                          onLinked={contactsChanged}
+                        />
+                      )
+                    ) : (
+                      <p className='contact-request-help'>{t('requests.enableFirst')}</p>
+                    )
+                  ) : identity ? (
                     <RequestMoney key={contact.requestGrant ?? contact.address} identity={identity} contact={contact} />
                   ) : null}
                   <div className='contact-detail-actions'>
@@ -254,7 +297,13 @@ export default function Contacts() {
             ) : (
               <>
                 {identity ? (
-                  <ContactInbox key={identity.own.key + identity.own.address} identity={identity} contacts={contacts} />
+                  <ContactInbox
+                    key={identity.own.key + identity.own.address}
+                    identity={identity}
+                    contacts={contacts}
+                    handle={ownHandle}
+                    onLinked={contactsChanged}
+                  />
                 ) : null}
                 <section className='settings-section'>
                   <div className='contact-section-head'>

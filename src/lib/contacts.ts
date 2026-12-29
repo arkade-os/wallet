@@ -301,6 +301,25 @@ function save(
 }
 
 export const saveContact = contactWriter(save)
+export function startInboxLink(active: () => boolean) {
+  const version = contactVersion()
+  const owner = readWalletFromStorage()?.pubkey
+  if (!version) return
+  return contactWriter(
+    (address: string, key: string, contact?: Contact) => {
+      if (owner !== readWalletFromStorage()?.pubkey || !active()) return false
+      if (!contact && contactForAddress(address)) return false
+      return save(
+        address,
+        contact?.name ?? '',
+        contact?.address,
+        key,
+        contact ? (contact.requestGrant ?? null) : undefined,
+      )
+    },
+    { version, active },
+  )
+}
 export const saveNewContact = contactWriter(
   (address: string, name: string, signal?: AbortSignal) =>
     !signal?.aborted && !contactForAddress(address.trim()) && save(address, name),

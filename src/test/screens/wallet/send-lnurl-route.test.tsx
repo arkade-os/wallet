@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { generateSecretKey } from 'nostr-tools/pure'
+import { IDBFactory } from 'fake-indexeddb'
 import { makeHandle } from '@arkade-os/sdk'
 import type { VerifyExpectation } from '@arkade-os/lnurl-client'
 import SendDetails from '../../../screens/Wallet/Send/Details'
@@ -15,6 +17,9 @@ import { LanguageContext, translate } from '../../../providers/language'
 import { Language } from '../../../lib/types'
 import { LNURL_ARKADE_RAIL, LNURL_LIGHTNING_RAIL } from '../../../lib/sendRouter'
 import { lnurlSends } from '../../../lib/lnurlSends'
+import * as requests from '../../../lib/contactRequests'
+import * as discovery from '../../../lib/contactDiscovery'
+import { saveContact } from '../../../lib/contacts'
 import {
   mockOperatorContextValue,
   mockConfigContextValue,
@@ -37,6 +42,7 @@ vi.mock('../../../lib/lnurlConfirmations', () => ({ pendingConfirmations: { add:
 
 const TARGET = 'alice@pay.example'
 const SATS = 5_000
+const inbox = requests.createContactSession(generateSecretKey(), 'regtest')
 
 const lnurlQuote = (
   railId: string,
@@ -78,7 +84,12 @@ const renderSign = (sendInfo: SendInfo, limits = mockLimitsContextValue, languag
               <FeesContext.Provider value={{ calcOnchainOutputFee: () => 500 } as never}>
                 <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo, setSendInfo }}>
                   <WalletContext.Provider
-                    value={{ ...mockWalletContextValue, balance: 1_000_000, svcWallet: mockSvcWallet as never }}
+                    value={{
+                      ...mockWalletContextValue,
+                      balance: 1_000_000,
+                      svcWallet: mockSvcWallet as never,
+                      contactSession: inbox,
+                    }}
                   >
                     <LimitsContext.Provider value={limits}>
                       <SendDetails />
@@ -103,6 +114,94 @@ describe('signing an LNURL send', () => {
     consoleError.mockClear()
     setSendInfo.mockClear()
     addConfirmation.mockClear()
+  })
+
+  describe('contact requests', () => {
+    const request = {
+      id: 'ticket',
+      created: Math.floor(Date.now() / 1000),
+      amount: SATS,
+      note: 'Ticket',
+      from: { address: TARGET, key: 'aa'.repeat(32) },
+      to: { address: 'bob@pay.example', key: inbox.pubkey },
+    }
+    const flow = { recipient: TARGET, lnUrl: TARGET, satoshis: SATS, contactRequest: request }
+    beforeEach(async () => {
+      vi.stubGlobal('indexedDB', new IDBFactory())
+      vi.stubGlobal('navigator', {
+        locks: {
+          request: async (name: string, options: LockOptions | (() => boolean), run?: LockGrantedCallback<unknown>) =>
+            typeof options === 'function' ? options() : run!({ name, mode: 'exclusive' }),
+        },
+      })
+      expect(await saveContact(TARGET, 'Alice', undefined, request.from.key)).toBe(true)
+      vi.spyOn(discovery, 'checkInboxes').mockResolvedValue(['wss://relay.example'])
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
+
+    it.each([LNURL_ARKADE_RAIL, LNURL_LIGHTNING_RAIL])(
+      'requires the journal and a signature for %s',
+      async (railId) => {
+        const sent = vi.fn()
+        const quote = lnurlQuote(railId, sent, { fee: 7 })
+        renderSign({ ...flow, pendingLnSend: quote })
+        expect(await screen.findByText('Tap to Sign')).toBeEnabled()
+        expect(sent).not.toHaveBeenCalled()
+        await sign()
+        await waitFor(() =>
+          expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ total: SATS + 7, railId })),
+        )
+        expect(discovery.checkInboxes).toHaveBeenCalledOnce()
+        expect(requests.decision(request)).toBe('submitted')
+        expect(sent).toHaveBeenCalledOnce()
+        expect(lnurlSends()).toMatchObject([{ target: TARGET, amountSat: SATS, feeSat: 7, railId }])
+      },
+    )
+
+    it('rechecks the displayed fee after discovery without locking out a retry', async () => {
+      const sent = vi.fn()
+      const quote = lnurlQuote(LNURL_LIGHTNING_RAIL, sent, { fee: 7 })
+      vi.mocked(discovery.checkInboxes).mockImplementationOnce(async () => {
+        quote.fee++
+        quote.total++
+        return ['wss://relay.example']
+      })
+      renderSign({ ...flow, pendingLnSend: quote })
+      await sign()
+      await waitFor(() => expect(sendFailure()).toBeDefined())
+      expect(sent).not.toHaveBeenCalled()
+      expect(requests.decision(request)).toBeUndefined()
+    })
+
+    it('discards late funding replies after reset', async () => {
+      const sent = vi.fn(() => localStorage.clear())
+      renderSign({ ...flow, pendingLnSend: lnurlQuote(LNURL_LIGHTNING_RAIL, sent) })
+      await sign()
+      expect(await screen.findByText(/Check Activity in the original wallet/)).toBeVisible()
+      expect(sent).toHaveBeenCalledOnce()
+      expect(lnurlSends()).toEqual([])
+      expect(setSendInfo).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['different target', { meta: { lnurl: { target: 'eve@pay.example', via: 'ark' } } }],
+      ['different rail', { meta: { lnurl: { target: TARGET, via: 'lightning' } } }],
+      ['changed amount', { amount: SATS - 1 }],
+      ['inconsistent fee', { fee: 99 }],
+      ['expired quote', { validUntil: Math.floor(Date.now() / 1000) - 1 }],
+      ['expired swap', { meta: { lnurl: { target: TARGET, via: 'ark' }, expiresAt: 1 } }],
+    ])('refuses a %s before reserving the request', async (_, changed) => {
+      const sent = vi.fn()
+      const pay = vi.spyOn(requests, 'payLnurlRequest')
+      renderSign({ ...flow, pendingLnSend: { ...lnurlQuote(LNURL_ARKADE_RAIL, sent), ...changed } })
+      await sign()
+      await waitFor(() => expect(sendFailure()).toBeDefined())
+      expect(pay).not.toHaveBeenCalled()
+      expect(sent).not.toHaveBeenCalled()
+    })
   })
 
   it('pays the Arkade leg the form quoted and records who was paid', async () => {

@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import Contacts from '../../../screens/Settings/Contacts'
 import * as inbox from '../../../screens/Settings/ContactRequests'
 import * as requests from '../../../lib/contactRequests'
+import * as owner from '../../../lib/contactOwner'
+import { markLnurlReceiverConfirmed } from '../../../lib/lnurlSends'
+import { LNURL_ARKADE_RAIL } from '../../../lib/sendRouter'
+import { LNURL_SENDS_STORAGE_KEY } from '../../../lib/storageKeys'
+import { nostrRelayUrls } from '../../../lib/nostr'
 import { generateSecretKey } from 'nostr-tools/pure'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
@@ -40,11 +45,13 @@ const alice = 'alice@pay.example'
 const coffee = 'bcrt1pj7fdvrpdsn0cl6722tmcvwcw4yqpe46020g43nhgzl90qq4aqjrs33du9f'
 
 const renderPage = ({
+  svcWallet,
   txs = [],
   setSendInfo = vi.fn(),
   navigate = vi.fn(),
   backupContacts = mockBackupContextValue.backupContacts,
 }: {
+  svcWallet?: { identity: object }
   txs?: Tx[]
   setSendInfo?: (info: unknown) => void
   navigate?: (page: Pages) => void
@@ -57,7 +64,7 @@ const renderPage = ({
           <ConfigContext.Provider value={mockConfigContextValue}>
             <FiatContext.Provider value={mockFiatContextValue}>
               <FlowContext.Provider value={{ ...mockFlowContextValue, setSendInfo }}>
-                <WalletContext.Provider value={{ ...mockWalletContextValue, txs } as any}>
+                <WalletContext.Provider value={{ ...mockWalletContextValue, svcWallet, txs } as any}>
                   <Contacts />
                 </WalletContext.Provider>
               </FlowContext.Provider>
@@ -70,6 +77,77 @@ const renderPage = ({
 
 describe('Contacts', () => {
   beforeEach(() => localStorage.clear())
+
+  it('opens a first request only after the sender opts in and their Lightning address verifies', async () => {
+    const receiver = requests.createContactSession(generateSecretKey(), 'regtest')
+    const sender = requests.createContactSession(generateSecretKey(), 'regtest')
+    const handle = 'bob@pay.example'
+    const own = { key: receiver.pubkey, address: 'ark' }
+    const event = sender.encode(alice, { address: handle, key: receiver.pubkey }, 150, 'Coffee')
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    })
+    vi.spyOn(inbox, 'useRequestIdentity').mockReturnValue({ session: receiver, own })
+    vi.spyOn(owner, 'ownedInboxes').mockResolvedValue([{ address: handle, status: 'on', toggle: vi.fn() }])
+    vi.spyOn(requests, 'listenForRequests').mockImplementation((session, address, contacts, receive, _issue, to) => {
+      const request = session.decode(event, address, contacts, to)
+      if (request) receive(request)
+      return vi.fn()
+    })
+    const http = vi.fn(async (url: string) => {
+      const from = url.endsWith('/alice')
+      return Response.json({
+        tag: 'payRequest',
+        callback: url + '/callback',
+        metadata: JSON.stringify([['text/identifier', from ? alice : handle]]),
+        contactRequests: {
+          version: 1,
+          network: 'regtest',
+          pubkey: from ? sender.pubkey : receiver.pubkey,
+          relays: nostrRelayUrls,
+        },
+      })
+    })
+    vi.stubGlobal('fetch', http)
+    const setSendInfo = vi.fn()
+    renderPage({ setSendInfo, svcWallet: { identity: {} } })
+    const accept = await screen.findByText('Verify and save contact')
+    expect(screen.queryByText('Coffee')).not.toBeInTheDocument()
+    expect(screen.queryByText('Review')).not.toBeInTheDocument()
+    expect(http).not.toHaveBeenCalled()
+    fireEvent.click(accept)
+    expect(await screen.findByText('Coffee')).toBeVisible()
+    expect(http).toHaveBeenCalledTimes(2)
+    expect(readContacts()[0]).toMatchObject({ address: alice, requestKey: sender.pubkey })
+    expect(setSendInfo).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Review'))
+    expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ recipient: alice, satoshis: 150 }))
+
+    const request = setSendInfo.mock.calls[0][0].contactRequest
+    const key = 'contacts.requests.v1.' + receiver.pubkey
+    const sent = {
+      txid: 'funding',
+      target: alice,
+      railId: LNURL_ARKADE_RAIL,
+      amountSat: 150,
+      feeSat: 0,
+      createdAt: 123,
+    }
+    localStorage.setItem(
+      key,
+      JSON.stringify({ [request.id]: { state: 'submitted', expires: request.created + 604800, txid: sent.txid } }),
+    )
+    localStorage.setItem(
+      LNURL_SENDS_STORAGE_KEY,
+      JSON.stringify([sent, { ...sent, txid: 'other', receiverConfirmed: true }]),
+    )
+    fireEvent(window, new StorageEvent('storage', { key }))
+    expect(screen.getByText(/Payment unconfirmed/)).toBeVisible()
+    expect(screen.queryByText('Review')).not.toBeInTheDocument()
+    act(() => markLnurlReceiverConfirmed(sent.txid, true))
+    expect(screen.getByText('Paid')).toBeVisible()
+  })
 
   it('removes requests and stops listening when another tab disables the last linked contact', async ({
     onTestFinished,

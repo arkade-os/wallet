@@ -792,8 +792,8 @@ describe('a changed recipient', () => {
 
   let current: SendInfo = emptySendInfo
   let setFlow: (update: (prev: SendInfo) => SendInfo) => void = () => {}
-  const StatefulForm = (options: TreeOptions) => {
-    const [sendInfo, setSendInfo] = useState<SendInfo>({ ...emptySendInfo, satoshis: SATS })
+  const StatefulForm = (options: TreeOptions & { initial?: SendInfo }) => {
+    const [sendInfo, setSendInfo] = useState<SendInfo>(options.initial ?? { ...emptySendInfo, satoshis: SATS })
     current = sendInfo
     setFlow = setSendInfo
     return sendFormTree({ ...options, flowContext: { ...mockFlowContextValue, sendInfo, setSendInfo } })
@@ -835,11 +835,12 @@ describe('a changed recipient', () => {
     return fetchMocker
   }
 
-  const renderStateful = (walletValue = walletContext) => {
+  const renderStateful = (walletValue = walletContext, initial?: SendInfo) => {
     const sendRouter = vi.fn(async () => createSendRouter({ wallet: svcWallet }))
     const navigate = vi.fn()
     const { container } = render(
       <StatefulForm
+        initial={initial}
         walletContext={walletValue}
         swapsContext={{ sendRouter }}
         navigationContext={{ ...mockNavigationContextValue, navigate }}
@@ -856,6 +857,82 @@ describe('a changed recipient', () => {
     await waitFor(() => expect(button).toBeEnabled(), settle)
     fireEvent.click(button)
   }
+
+  const request = {
+    id: 'ticket',
+    from: { address: LNURL, key: 'aa'.repeat(32) },
+    to: { address: 'bob@pay.example', key: 'bb'.repeat(32) },
+    created: Math.floor(Date.now() / 1000),
+    amount: SATS,
+    note: 'Ticket',
+  }
+  const locked = { recipient: LNURL, satoshis: SATS, contactRequest: request }
+
+  it('uses the linked unified contact and resets identification when the request changes', async () => {
+    localStorage.clear()
+    const body = { ...payRequest, payerData: { identifier: { mandatory: false } } }
+    const fetchMocker = lnurlServer(undefined, { body })
+    try {
+      expect(await saveContact(`bitcoin:?lightning=${LNURL}`, 'Alice', undefined, request.from.key)).toBe(true)
+      renderStateful(walletContext, locked)
+      expect(await screen.findByText('Alice')).toBeVisible()
+      await userEvent.setup().click(await screen.findByText(/bob@pay.example/))
+      expect(screen.getByRole('checkbox')).toBeChecked()
+      setFlow((prev) => ({ ...prev, contactRequest: { ...request, id: 'next', note: 'Second request' } }))
+      await screen.findByText('Second request')
+      expect(await screen.findByRole('checkbox')).not.toBeChecked()
+    } finally {
+      localStorage.clear()
+      fetchMocker.disableMocks()
+    }
+  })
+
+  it.each([false, true])('quotes the fixed request through the router with payer sharing = %s', async (share) => {
+    const body = {
+      ...payRequest,
+      minSendable: 1_000,
+      transferAmounts: [{ method: 'Ark', available: true }],
+      payerData: { identifier: { mandatory: false } },
+    }
+    const fetchMocker = lnurlServer(undefined, { body })
+    try {
+      const { navigate, sendRouter } = renderStateful(walletContext, locked)
+      const checkbox = await screen.findByRole('checkbox', { name: /bob@pay.example/ })
+      expect(checkbox).not.toBeChecked()
+      if (share) await userEvent.setup().click(screen.getByText(/bob@pay.example/))
+      expect(screen.getByRole('spinbutton')).toHaveValue(fromSatoshis(SATS))
+      expect(screen.getByRole('spinbutton')).toHaveAttribute('readonly')
+      expect(screen.getByDisplayValue(LNURL)).toHaveAttribute('readonly')
+      await clickContinue()
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(Pages.SendDetails), settle)
+      expect(sendRouter).toHaveBeenCalledWith({
+        swapsOptional: true,
+        contactRequest: request,
+        payerIdentifier: share ? request.to.address : undefined,
+      })
+      expect(current.pendingLnSend).toMatchObject({ railId: LNURL_ARKADE_RAIL, amount: SATS })
+      expect(fetchMocker.requests().some((r) => r.url.includes('method=ark'))).toBe(false)
+    } finally {
+      fetchMocker.disableMocks()
+    }
+  })
+
+  it('refuses fixed LNURL conditions that disagree with the request without changing its amount', async () => {
+    const body = { ...payRequest, minSendable: 9_000_000, maxSendable: 9_000_000 }
+    const fetchMocker = lnurlServer(undefined, { body })
+    try {
+      const { sendRouter } = renderStateful(walletContext, locked)
+      await waitFor(
+        () => expect(screen.getByText('Amount below LNURL min limit').closest('button')).toBeDisabled(),
+        settle,
+      )
+      expect(current.satoshis).toBe(SATS)
+      expect(screen.queryByRole('checkbox', { name: /bob@pay.example/ })).toBeNull()
+      expect(sendRouter).not.toHaveBeenCalled()
+    } finally {
+      fetchMocker.disableMocks()
+    }
+  })
 
   it('issues a voucher when the destination is left empty', async () => {
     let finish: () => void = () => {}

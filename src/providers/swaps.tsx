@@ -72,6 +72,8 @@ import { WalletContext } from './wallet'
 import { discoverMarkets, marketAssetDisplay, marketLegId, watchSwapMarkets } from '../lib/swapMarkets'
 import { getSolverCardsVersion, subscribeSolverCards } from '../lib/solverCards'
 import { createSendRouter, isLightningMarket } from '../lib/sendRouter'
+import { contactPaymentClient } from '../lib/contactDiscovery'
+import type { PaymentRequest } from '../lib/contactRequests'
 import { claimFeeRate } from '../lib/claimFee'
 import { onchainClaimEndpoint } from '../lib/onchainPayout'
 import { toInvoiceFacts } from '../lib/lnSwap'
@@ -147,6 +149,8 @@ interface SwapsContextProps {
    * opts out for a caller with no exit rail to fall to (LNURL): a tab not driving
    * the swap client gets a router without the solver rails instead. */
   sendRouter: (deps?: {
+    contactRequest?: PaymentRequest
+    payerIdentifier?: string
     outputFee?: () => number
     intentFee?: () => IntentFeeConfig | undefined
     assets?: Asset[]
@@ -1055,13 +1059,20 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
    *  take leg up by it, so a stale one short-pays the recipient. */
   const sendRouter = async ({
     swapsOptional,
-    ...deps
+    contactRequest,
+    payerIdentifier,
+    ...params
   }: {
+    contactRequest?: PaymentRequest
+    payerIdentifier?: string
     outputFee?: () => number
     intentFee?: () => IntentFeeConfig | undefined
     assets?: Asset[]
     swapsOptional?: boolean
   } = {}): Promise<PaymentRouter> => {
+    const deps = contactRequest
+      ? { ...params, lnurl: contactPaymentClient(contactRequest, operatorInfo.network, payerIdentifier) }
+      : params
     if (!held.current && granted.current) {
       await Promise.race([granted.current, new Promise((resolve) => setTimeout(resolve, LOCK_GRACE_MS))])
     }

@@ -1,10 +1,12 @@
 import {
   decision,
+  payLnurlRequest,
   payRequest,
   RequestChangeError,
   RequestHistoryError,
   RequestUnavailableError,
 } from '../../../lib/contactRequests'
+import { isContactAddress } from '../../../lib/contactDiscovery'
 import { withSendLock } from '../../../lib/sendLock'
 import { sameContactGeneration, trackContactPayment } from '../../../lib/contactLock'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -27,6 +29,7 @@ import Text from '../../../components/Text'
 import { operatorErrorText, InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/operator'
 import {
   ASSET_RAIL,
+  LIGHTNING_RAIL,
   LNURL_ARKADE_RAIL,
   ONCHAIN_ROUTE_LOG,
   ONCHAIN_SWAP_RAIL,
@@ -59,6 +62,29 @@ import {
   sendDestination,
 } from '../../../lib/contacts'
 import { BackupContext } from '../../../providers/backup'
+
+type Review = DetailsProps & { railId?: string }
+
+function matchesRequestQuote(quote: RouteQuote, details: Review, target: string) {
+  const meta = lnurlQuoteMeta(quote)
+  return (
+    !quote.assets &&
+    isLnurlRail(quote.railId) &&
+    quote.railId === details.railId &&
+    meta?.target === target &&
+    meta.via === (quote.railId === LNURL_ARKADE_RAIL ? 'ark' : LIGHTNING_RAIL) &&
+    quote.amount === details.satoshis &&
+    quote.fee === details.fees &&
+    Number.isSafeInteger(quote.total) &&
+    quote.total === details.total &&
+    quote.total === quote.amount + quote.fee &&
+    [quote.validUntil, quote.meta?.expiresAt].every(
+      (expiry) =>
+        expiry === undefined ||
+        (typeof expiry === 'number' && Number.isSafeInteger(expiry) && expiry > Date.now() / 1000),
+    )
+  )
+}
 
 export default function SendDetails() {
   const displayContext = useAmountDisplayContext()
@@ -93,7 +119,7 @@ export default function SendDetails() {
   const assetAmountValue = sendInfo.account?.amount ?? sendInfo.assets?.[0]?.amount ?? BigInt(0)
 
   const [buttonLabel, setButtonLabel] = useState('')
-  const [details, setDetails] = useState<DetailsProps>()
+  const [details, setDetails] = useState<Review>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pricing, setPricing] = useState(false)
@@ -113,6 +139,13 @@ export default function SendDetails() {
   }, [paid, replace])
 
   const { address, arkAddress, invoice, lnUrl, pendingLnSend, satoshis } = sendInfo
+  const reviewing = useRef<typeof sendInfo>()
+  useLayoutEffect(() => {
+    reviewing.current = sendInfo
+    return () => {
+      reviewing.current = undefined
+    }
+  }, [sendInfo])
   const lnurlRoute = Boolean(lnUrl && pendingLnSend && isLnurlRail(pendingLnSend.railId))
   const amountDisplay = buildTransactionAmountDisplay({
     ...displayContext,
@@ -201,6 +234,7 @@ export default function SendDetails() {
       destination,
       direction,
       fees,
+      railId: pendingLnSend?.railId,
       satoshis: amount,
       total,
     })
@@ -368,8 +402,12 @@ export default function SendDetails() {
     if (lnurlMeta?.target !== target || quote.amount !== satoshis)
       return handleError(t('send.quoteForDifferentPayment'))
     const handle = await quote.send()
-    recordLnurlSend(handle, quote, target)
+    if (!sendInfo.contactRequest) recordLnurlSend(handle, quote, target)
     const result = await fundedResult(handle)
+    if (sendInfo.contactRequest) {
+      if (!stillCurrent()) return
+      recordLnurlSend(handle, quote, target)
+    }
     // A rail whose destination cannot identify the payment supplies no verify
     // URL, and absence is "no answer available" rather than a failure.
     if (result?.txid && lnurlMeta.verify)
@@ -381,6 +419,7 @@ export default function SendDetails() {
         lnurlMeta.expect,
       )
     handleSent(result?.txid, quote.total, quote.fee, quote.railId)
+    return result?.txid
   }
 
   /** One rail and no counterparty; routed so every branch here has one shape. */
@@ -471,7 +510,7 @@ export default function SendDetails() {
     }
   }
 
-  const submit = async (details: DetailsProps, wallet: NonNullable<typeof svcWallet>) => {
+  const submit = async (details: Review, wallet: NonNullable<typeof svcWallet>) => {
     const request = sendInfo.contactRequest
     if (request || saveAsContact) {
       const owner = readWalletFromStorage()?.pubkey
@@ -494,17 +533,43 @@ export default function SendDetails() {
       try {
         if (
           !contactSession ||
+          contactSession.network !== operatorInfo.network ||
           appIntent ||
           isAssetSend ||
-          lnurlRoute ||
-          pendingLnSend ||
           address ||
           invoice ||
-          request.from.address !== arkAddress ||
           request.from.address !== details.destination ||
-          request.amount !== details.total ||
+          request.amount !== details.satoshis ||
           request.amount !== satoshis
         )
+          throw new RequestUnavailableError()
+        if (isContactAddress(request.from.address)) {
+          if (
+            !pendingLnSend ||
+            arkAddress ||
+            !lnUrl ||
+            request.from.address !== lnUrl ||
+            sendInfo.recipient !== lnUrl ||
+            !isContactAddress(request.to.address) ||
+            !vtxoTxsAllowed()
+          )
+            throw new RequestUnavailableError()
+          const valid = () =>
+            reviewing.current === sendInfo &&
+            paymentWallet.current?.isCurrent() === true &&
+            matchesRequestQuote(pendingLnSend, details, lnUrl)
+          if (!valid()) throw new RequestUnavailableError()
+          return await payLnurlRequest(
+            request,
+            contactSession,
+            async () => {
+              if (!valid()) throw new RequestUnavailableError()
+              return payLnurl(pendingLnSend, lnUrl)
+            },
+            valid,
+          )
+        }
+        if (lnUrl || pendingLnSend || request.from.address !== arkAddress || request.amount !== details.total)
           throw new RequestUnavailableError()
         const txid = await payRequest(request, contactSession, wallet, operatorInfo)
         if (!txid) {

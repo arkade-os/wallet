@@ -257,6 +257,13 @@ export const translations = {
     },
     requests: {
       title: 'Payment requests',
+      discoveryTitle: 'Requests by Lightning address',
+      discoveryInfo:
+        'Enabling requests links your public inbox key and Nostr relays to this address. You choose whose requests to accept.',
+      discoveryEnable: 'Enable requests',
+      discoveryDisable: 'Disable requests',
+      discoveryOther: 'This address lists another inbox. Disable it before connecting this wallet.',
+      discoveryError: 'Could not confirm your request settings. Try again to check their status.',
       myCode: 'My code',
       paste: 'You can also paste a request code from a trusted contact here.',
       verify:
@@ -274,7 +281,18 @@ export const translations = {
       send: 'Send request',
       share: 'Only share with people you trust. This code contains your Arkade address and public inbox key.',
       copy: 'Copy code',
-      setup: 'Exchange codes and paste theirs in the contact’s address field to receive encrypted requests over Nostr.',
+      shareIdentifier: 'Share {address} with the recipient’s provider when I continue, before signing',
+      link: 'Allow requests',
+      linkHelp: 'Check this Lightning address for an inbox and allow requests from it.',
+      linkError: 'Could not verify this inbox. Check both addresses or exchange codes for an Arkade contact.',
+      enableFirst: 'Enable requests for your Lightning address in Contacts first.',
+      firstRequest: 'New sender · unverified',
+      accept: 'Verify and save contact',
+      acceptHelp:
+        'Checking this address contacts its provider. Saving allows requests. Each payment needs your signature.',
+      block: 'Block sender',
+      lnExpires: 'Expires in 7 days. Your Lightning address is included in the encrypted request.',
+      setup: 'Save a Lightning address to set up requests, or exchange codes for direct Arkade payments.',
       offline: 'Inbox offline · Retry',
       partial: 'History incomplete · Retry',
       empty: 'No recent requests',
@@ -1381,6 +1399,13 @@ export const translations = {
     },
     requests: {
       title: 'Solicitudes de pago',
+      discoveryTitle: 'Solicitudes por dirección Lightning',
+      discoveryInfo:
+        'Al activar las solicitudes, la clave pública de tu buzón y tus relés de Nostr quedan vinculados a esta dirección. Tú decides de quién aceptar solicitudes.',
+      discoveryEnable: 'Activar solicitudes',
+      discoveryDisable: 'Desactivar solicitudes',
+      discoveryOther: 'Esta dirección tiene otro buzón. Desactívalo antes de conectar esta wallet.',
+      discoveryError: 'No se pudo confirmar la configuración de las solicitudes. Vuelve a intentarlo para comprobarla.',
       myCode: 'Mi código',
       paste: 'También puedes pegar aquí el código de solicitud de un contacto de confianza.',
       verify:
@@ -1400,8 +1425,19 @@ export const translations = {
       share:
         'Compártelo solo con personas de confianza. Contiene tu dirección de Arkade y la clave pública de tu buzón.',
       copy: 'Copiar código',
+      shareIdentifier: 'Compartir {address} con el proveedor del destinatario al continuar, antes de firmar',
+      link: 'Permitir solicitudes',
+      linkHelp: 'Comprueba si esta dirección Lightning tiene buzón y permite recibir sus solicitudes.',
+      linkError:
+        'No se pudo verificar el buzón. Comprueba ambas direcciones o intercambia códigos para un contacto Arkade.',
+      enableFirst: 'Primero activa las solicitudes para tu dirección Lightning en Contactos.',
+      firstRequest: 'Nuevo remitente · sin verificar',
+      accept: 'Verificar y guardar contacto',
+      acceptHelp: 'La verificación consulta a su proveedor. Guardar permite solicitudes. Cada pago requiere tu firma.',
+      block: 'Bloquear remitente',
+      lnExpires: 'Caduca en 7 días. La solicitud cifrada incluye tu dirección Lightning.',
       setup:
-        'Intercambien códigos y pega el suyo en la dirección del contacto para recibir solicitudes cifradas por Nostr.',
+        'Guarda una dirección Lightning para recibir solicitudes o intercambia códigos para pagos directos de Arkade.',
       offline: 'Buzón sin conexión · Reintentar',
       partial: 'Historial incompleto · Reintentar',
       empty: 'No hay solicitudes recientes',
@@ -2522,6 +2558,13 @@ export const translations = {
     },
     requests: {
       title: 'Pedidos de pagamento',
+      discoveryTitle: 'Pedidos por endereço Lightning',
+      discoveryInfo:
+        'Ao ativares os pedidos, a chave pública da tua caixa de entrada e os teus relés Nostr ficam associados a este endereço. Tu decides de quem aceitas pedidos.',
+      discoveryEnable: 'Ativar pedidos',
+      discoveryDisable: 'Desativar pedidos',
+      discoveryOther: 'Este endereço tem outra caixa de entrada. Desativa-a antes de ligares esta carteira.',
+      discoveryError: 'Não foi possível confirmar as definições dos pedidos. Tenta novamente para as verificar.',
       myCode: 'Meu código',
       paste: 'Também podes colar aqui o código de pedido de um contacto de confiança.',
       verify:
@@ -2540,7 +2583,19 @@ export const translations = {
       share:
         'Partilha apenas com pessoas de confiança. Contém o teu endereço Arkade e a chave pública da tua caixa de entrada.',
       copy: 'Copiar código',
-      setup: 'Troquem códigos e cola o do contacto no campo do endereço para receber pedidos encriptados via Nostr.',
+      shareIdentifier: 'Partilhar {address} com o serviço do destinatário ao continuar, antes de assinar',
+      link: 'Permitir pedidos',
+      linkHelp: 'Verifica se este endereço Lightning tem caixa de entrada e permite os seus pedidos.',
+      linkError:
+        'Não foi possível verificar a caixa de entrada. Verifica ambos os endereços ou troca códigos para um contacto Arkade.',
+      enableFirst: 'Ativa primeiro os pedidos para o teu endereço Lightning nos Contactos.',
+      firstRequest: 'Novo remetente · por verificar',
+      accept: 'Verificar e guardar contacto',
+      acceptHelp:
+        'A verificação consulta o seu serviço. Guardar permite pedidos. Cada pagamento exige a tua assinatura.',
+      block: 'Bloquear remetente',
+      lnExpires: 'Expira em 7 dias. O pedido encriptado inclui o teu endereço Lightning.',
+      setup: 'Guarda um endereço Lightning para receber pedidos ou troca códigos para pagamentos diretos Arkade.',
       offline: 'Caixa de entrada offline · Tentar de novo',
       partial: 'Histórico incompleto · Tentar de novo',
       empty: 'Sem pedidos recentes',

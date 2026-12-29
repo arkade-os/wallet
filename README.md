@@ -194,18 +194,21 @@ otherwise it will never run on CI.
 
 ## Payment requests in Contacts
 
-1. In **Contacts**, open **My code**. Exchange codes with someone you trust and verify the full codes with each other. Each code includes the network, Arkade receiving address and a dedicated public inbox key.
-2. Both people paste the other's code into the address field in **New contact**, or edit a saved contact with the same Arkade address. Regular addresses and recent payees do not enable requests. If the address or key changes, verify the new code before replacing the contact.
-3. Open the saved contact, choose **Request payment** and enter whole sats and an optional note. A relay acknowledgement confirms publication. It does not confirm delivery or payment. To prevent accidental repeats, the wallet waits 10 seconds between requests to the same contact in an unlocked session.
-4. Open **Contacts** to check incoming requests. Review the saved contact, address, amount and note. **Decline** hides a request locally. **Review** opens the normal Send flow with a fixed amount and destination. Payment still requires the final signing action.
+1. In **Contacts**, select your Lightning address and choose **Enable requests**. This publishes a dedicated inbox public key, its network and relay list on your address. Anyone who knows your Lightning address can look these up. Both providers must support [inbox discovery](https://github.com/ArkLabsHQ/lnurl-server/pull/138).
+2. Save their Lightning address, or a unified link containing one. Open the saved contact and choose **Allow requests**. The wallet verifies both listings and remembers the contact’s inbox key on this device. The saved destination stays intact for ordinary sends.
+3. Choose **Request payment** and enter whole sats and an optional note. The request includes your Lightning address. A relay acknowledgement confirms publication only. The wallet waits 10 seconds between requests to the same contact in an unlocked session.
+4. In **Contacts**, a new sender appears with an unverified address. **Verify and save contact** checks the sender’s provider and saves the address and key. You can also decline or block the sender without contacting their provider. A saved contact with requests turned off must be enabled from its details.
+5. Review the saved contact, note, fixed amount and destination. The usual LNURL router prefers an available Arkade route and can quote Lightning. Where offered, you can share your return address via [LUD-18](https://github.com/lnurl/luds/blob/luds/18.md). This is off by default. If checked, Continue sends the address to the recipient’s provider at quote time even if you cancel. Each payment requires **Tap to Sign** after fee review.
 
-To stop exchanging requests, edit the contact, turn off **Allow payment requests with this contact** and save. This keeps their address. To reconnect, exchange codes again.
+For contacts without discovery, you can always send to their ordinary payment address. For direct Arkade requests on the same operator, open **My code**, exchange and verify the full codes, then paste each other’s code into the address field in **New contact**. Each code includes the network, Arkade receiving address and public inbox key. These requests still work with earlier wallets that supported codes.
+
+To disconnect, edit a contact and turn off **Allow payment requests with this contact**. To stop listing your inbox, choose **Disable requests** on your own Lightning address. Removing the listing does not erase previously shared copies. A changed inbox key requires fresh approval.
 
 The wallet reads requests while Contacts is open and the wallet is unlocked. It uses its configured Nostr relays and [NIP-59 gift wrapping](https://github.com/nostr-protocol/nips/blob/master/59.md). Relays see a recipient inbox key and connection metadata. Signed requests expire after seven days and delivery depends on relay availability. The wallet verifies the sender against the saved key and address, and checks its own receiving address again when signing.
 
 The inbox reads up to five pages of 200 envelopes per relay and displays up to 200 recent requests. If history is incomplete, the inbox offers a retry. When older requests are hidden by the display limit, decline unwanted requests and tap **Retry** to load more. Live delivery continues on connected relays.
 
-Request permissions stay on this device, separate from the address book. An inbox key can belong to only one saved address. Saving the same verified code again keeps its permission. Turning requests off in one tab updates the other tabs. Forgetting a contact revokes its permission even if a stale tab later restores the old contact row. Backups preserve the address book and omit permissions. Exchange and verify codes again after a restore or when upgrading from a preview that tied permission only to the address.
+Request permissions stay on this device, separate from the address book. An inbox key can belong to only one saved address. Saving the same verified code again keeps its permission. Turning requests off in one tab updates the other tabs. Forgetting a contact revokes its permission even if a stale tab later restores the old contact row. Backups preserve the address book and omit permissions. Verify Lightning addresses or exchange codes again after a restore or when upgrading from a preview that tied permission only to the address.
 
 If another tab changes a permission while you edit it, reopen the contact and review the current setting. Turning requests off stops a pending request from reaching any relay that has not yet been sent the message. It cannot recall a message already handed to a relay.
 
@@ -221,13 +224,13 @@ If you reset the wallet in an older version and the first contact save fails aft
 
 While the wallet checks or submits a contact payment, another Send tab or manual settlement in the same browser must wait. If a send or settlement is already in progress, let it finish and tap to sign the request again. The wallet never queues the second payment. This coordination does not cover other devices or automatic operations in the background.
 
-The operator's offchain minimum and maximum apply when requesting and signing. A Bitcoin payment can be below the dust threshold if the operator allows it. The SDK still needs spendable inputs totaling at least the dust threshold, even for a 1-sat payment.
+For direct Arkade requests, the operator's offchain minimum and maximum apply when requesting and signing. A Bitcoin payment can be below the dust threshold if the operator allows it. The SDK still needs spendable inputs totaling at least the dust threshold, even for a 1-sat payment.
 
-At signing the wallet checks spendable funds and whether it can return change, including any assets on the inputs. A contact payment cannot spend extra sats as a change fee. If you need more funds to make change, you can top up and reopen the same request.
+At signing a direct Arkade request, the wallet checks spendable funds and whether it can return change, including any assets on the inputs. A direct contact payment cannot spend extra sats as a change fee. If you need more funds to make change, you can top up and reopen the same request.
 
-You can reopen a request after a failed check or an explicit refusal before submission. If the wallet cannot read the local request history, it blocks payment and shows a storage warning. If the wallet closes during signing, it may have recorded the attempt without receiving a result from the service worker. The request stays blocked as **Payment unconfirmed** to prevent a duplicate payment. Check Activity before paying again. A confirmed payment stays paid even if you disable requests during the send.
+For Lightning addresses the wallet rechecks both inboxes and the quote before submitting. Funding alone leaves a request unconfirmed. The inbox displays Paid when Activity confirms the matching payment. You can reopen a request after a failed check before reservation. If the wallet cannot read the local request history, it blocks payment and shows a storage warning. If the wallet closes during signing, it may have recorded the attempt without receiving a result from the service worker. The request stays blocked as **Payment unconfirmed** to prevent a duplicate payment. Check Activity before paying again. A confirmed payment stays paid even if you disable requests during the send.
 
-Reset removes local declines and payment status. After restoring or switching devices and exchanging codes again, even a paid request can reappear until it expires. The request review screen reminds you to check Activity before paying.
+Reset removes local declines and payment status. After restoring or switching devices and reconnecting, even a paid request can reappear until it expires. The request review screen reminds you to check Activity before paying.
 
 ## App links
 
