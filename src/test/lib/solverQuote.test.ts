@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { previewSolverQuote } from '../../lib/solverQuote'
-import { btcUsdt } from './swapFixtures'
-import { quoteOffer, solverDirectionKey, solverId } from '@arkade-os/solver-discovery'
+import { previewSolverQuote, validateSwapPlan } from '../../lib/solverQuote'
+import { btcUsdt, btcUsdtOneWay } from './swapFixtures'
+import { planOffer, quoteOffer, solverDirectionKey, solverId } from '@arkade-os/solver-discovery'
 import { ASSET_CARRIER_SATS, findMarket, QUOTE_OPTIONS } from '@arkade-os/swap/protocol'
 import { saveSolverCardEnabled, saveSolverRouting } from '../../lib/solverRouting'
 import { assetSwapRepository } from '../../lib/swapRepository'
@@ -333,5 +333,41 @@ describe('solver quote preview', () => {
     const fetchImpl = vi.fn() as typeof fetch
     await expect(previewSolverQuote([btcUsdt], 'unknown', 'btc', '1', 'bitcoin', fetchImpl)).rejects.toThrow()
     expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { from: 'btc', to: btcUsdt.quote_asset.id, amount: '0.0001', row: btcUsdtOneWay[0] },
+    { from: btcUsdt.quote_asset.id, to: 'btc', amount: '10', row: btcUsdtOneWay[1] },
+  ])('quotes $amount against the one-way row that serves it', async ({ from, to, amount, row }) => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ bid: 99_000, ask: 101_000 }))) as typeof fetch
+    const plan = await previewSolverQuote(btcUsdtOneWay, from, to, amount, 'mutinynet', fetchImpl)
+    expect(plan.market).toEqual(row)
+  })
+})
+
+describe('validateSwapPlan', () => {
+  const base_asset = { ...btcUsdt.base_asset, id: 'arkade:mutinynet/slip44:1' }
+  const oneWay = { ...btcUsdtOneWay[0], base_asset }
+  const check = (market: typeof btcUsdt, giveAmount: bigint, balance = giveAmount, dust = 330n) =>
+    validateSwapPlan(
+      planOffer({ market, give: 'base', giveAmount, feedValue: 100_000, ...QUOTE_OPTIONS }),
+      balance,
+      dust,
+    )
+
+  it('checks everything but the deposit bound on a one-way row', () => {
+    expect(check(oneWay, 10_000n)).toBeUndefined()
+    expect(check(oneWay, 10_000n, 9_999n)).toBe('insufficient-balance')
+    expect(check(oneWay, 500n)).toBe('below-min')
+    expect(check(oneWay, 6_000_000n)).toBe('above-max')
+    expect(check(oneWay, 10_000n, 10_000n, 10_001n)).toBe('below-dust')
+  })
+
+  it.each([
+    ['a payout side the solver disabled', { min_quote_amount: '0', max_quote_amount: '0' }, 'side-disabled'],
+    ['a malformed deposit bound', { min_base_amount: '0' }, 'side-disabled'],
+    ['a deposit under the bound the card sets', { min_base_amount: '20000' }, 'below-min'],
+  ])('still refuses %s', (_, bounds, error) => {
+    expect(check({ ...btcUsdt, ...bounds }, 10_000n)).toBe(error)
   })
 })
