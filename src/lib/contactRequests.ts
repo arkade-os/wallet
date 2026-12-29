@@ -106,6 +106,8 @@ function addressed(tags: string[][], key: string) {
   return tags.length === 1 && tags[0].length === 2 && tags[0][0] === 'p' && tags[0][1] === key
 }
 
+export const requestDeadline = (request: PaymentRequest) => request.created + lifetime
+
 export function liveRequest(request: PaymentRequest) {
   return Number.isSafeInteger(request.created) && request.created > now() - lifetime && request.created <= now() + 120
 }
@@ -439,7 +441,7 @@ function recordDecision(r: PaymentRequest, state: 'declined' | 'submitted', sess
     const expires = records[id]?.expires
     if (Number.isSafeInteger(expires) && expires < now()) delete records[id]
   }
-  records[r.id] = { state, expires: r.created + lifetime }
+  records[r.id] = { state, expires: requestDeadline(r) }
   try {
     localStorage.setItem(journal(r), JSON.stringify(records))
   } catch {
@@ -473,8 +475,14 @@ async function updateJournal(current: () => boolean, write: () => void) {
 }
 
 export const blockedPrefix = 'contacts.blocked.v1.'
-export function blockedSender(inbox: string, sender: string) {
-  return localStorage.getItem(blockedPrefix + inbox + '.' + sender) !== null
+const blockKey = (inbox: string, sender: string) => blockedPrefix + inbox + '.' + sender
+
+export function blockedSender(inbox: string, sender: string): boolean | 'historyUnavailable' {
+  try {
+    return localStorage.getItem(blockKey(inbox, sender)) !== null
+  } catch {
+    return 'historyUnavailable'
+  }
 }
 
 export async function declineRequest(r: PaymentRequest, session: ContactSession, block = false) {
@@ -483,10 +491,18 @@ export async function declineRequest(r: PaymentRequest, session: ContactSession,
   return navigator.locks.request(journal(r), () =>
     updateJournal(current, () => {
       if (grant && grantFor(r.from) !== grant) throw new RequestUnavailableError()
-      if (block && (contactForRequest(readContacts(), r.from) || !isContactAddress(r.to.address)))
-        throw new RequestUnavailableError()
-      recordDecision(r, 'declined', session)
-      if (block) localStorage.setItem(blockedPrefix + r.to.key + '.' + r.from.key, '1')
+      const key = blockKey(r.to.key, r.from.key)
+      if (grant || contactForRequest(readContacts(), r.from)) {
+        if (block) throw new RequestUnavailableError()
+      } else if (localStorage.getItem(key) !== null) throw new RequestUnavailableError()
+      if (!block) return recordDecision(r, 'declined', session)
+      localStorage.setItem(key, '1')
+      try {
+        recordDecision(r, 'declined', session)
+      } catch (error) {
+        localStorage.removeItem(key)
+        throw error
+      }
     }),
   )
 }
@@ -496,6 +512,7 @@ export async function payLnurlRequest(
   session: ContactSession,
   send: () => Promise<string | void>,
   validate?: () => boolean,
+  arkade?: { wallet: Pick<IWallet, 'getSpendableVtxos'>; limits: RequestLimits },
 ): Promise<string | void> {
   const grant = grantFor(r.from)
   const current = await trackJournal()
@@ -514,12 +531,22 @@ export async function payLnurlRequest(
       throw new RequestUnavailableError()
     const active = await checkInboxes(r.from, r.to, session.network, session.signal).catch(() => undefined)
     if (!active) throw new RequestUnavailableError()
+    if (arkade) await checkArkadeFunds(arkade.wallet, r.amount, arkade.limits)
     await updateJournal(current, () => {
       if (validate && !validate()) throw new RequestUnavailableError()
       recordDecision(r, 'submitted', session, grant)
     })
-    // Funding does not prove receipt. Keep the reservation even when the response is lost.
-    const txid = await send()
+    if (!current() || session.signal.aborted || !liveRequest(r) || (validate && !validate())) {
+      await updateJournal(current, () => finishSubmission(r, false))
+      throw new RequestUnavailableError()
+    }
+    let txid: string | void
+    try {
+      txid = await send()
+    } catch (error) {
+      if (arkade && refusedBeforeSubmission(error)) await updateJournal(current, () => finishSubmission(r, false))
+      throw error
+    }
     if (txid) {
       try {
         await updateJournal(current, () => {
@@ -547,6 +574,11 @@ function finishSubmission(r: PaymentRequest, paid: boolean) {
 
 type RequestLimits = Pick<OperatorInfo, 'dust' | 'vtxoMinAmount' | 'vtxoMaxAmount'>
 
+// A generic worker error can follow a successful submission. Only these refusals precede it.
+function refusedBeforeSubmission(error: unknown) {
+  return error instanceof SendDeadlineExceededError || (error instanceof Error && error.name === 'VtxoReservedError')
+}
+
 // Bitcoin-only outputs can be below dust. The operator sets their allowed range separately.
 export function requestAmountError(amount: number, limits: RequestLimits) {
   if (limits.vtxoMaxAmount === 0n) return 'send.sendingOffchainNotAllowed'
@@ -557,7 +589,14 @@ export function requestAmountError(amount: number, limits: RequestLimits) {
 
 // The worker reports an impossible change output as a generic send error. Check before reserving,
 // without pinning inputs or bypassing the worker's own selection and spendability checks.
-function checkRequestFunds(coins: ExtendedVirtualCoin[], amount: number, limits: RequestLimits) {
+async function checkArkadeFunds(wallet: Pick<IWallet, 'getSpendableVtxos'>, amount: number, limits: RequestLimits) {
+  const amountError = requestAmountError(amount, limits)
+  if (amountError) throw new RequestUnavailableError(amountError)
+  const coins = await wallet.getSpendableVtxos({
+    withRecoverable: false,
+    genericallySpendableOnly: true,
+    requireSynced: true,
+  })
   const dust = Number(limits.dust)
   const minimum = Number(limits.vtxoMinAmount ?? 0n)
   const plain = (coin: ExtendedVirtualCoin) => !coin.assets?.length
@@ -591,14 +630,7 @@ export async function payRequest(
   const current = await trackJournal()
   return navigator.locks.request(journal(r), async () => {
     if (session.signal.aborted || session.pubkey !== r.to.key || decision(r)) throw new RequestUnavailableError()
-    const amountError = requestAmountError(r.amount, limits)
-    if (amountError) throw new RequestUnavailableError(amountError)
-    const coins = await wallet.getSpendableVtxos({
-      withRecoverable: false,
-      genericallySpendableOnly: true,
-      requireSynced: true,
-    })
-    checkRequestFunds(coins, r.amount, limits)
+    await checkArkadeFunds(wallet, r.amount, limits)
     if (r.to.address !== (await wallet.getAddress())) throw new RequestUnavailableError()
     await updateJournal(current, () => recordDecision(r, 'submitted', session, grant))
     let txid: string
@@ -606,12 +638,10 @@ export async function payRequest(
       txid = await wallet.send({
         recipients: [{ address: r.from.address, amount: r.amount }],
         maxChangeFee: 0,
-        validUntil: r.created + lifetime,
+        validUntil: requestDeadline(r),
       })
     } catch (error) {
-      // Generic worker errors can follow a successful submission. Only these refusals precede it.
-      if (error instanceof SendDeadlineExceededError || (error instanceof Error && error.name === 'VtxoReservedError'))
-        await updateJournal(current, () => finishSubmission(r, false))
+      if (refusedBeforeSubmission(error)) await updateJournal(current, () => finishSubmission(r, false))
       throw error
     }
     if (txid) {

@@ -73,7 +73,7 @@ import { discoverMarkets, marketAssetDisplay, marketLegId, watchSwapMarkets } fr
 import { getSolverCardsVersion, subscribeSolverCards } from '../lib/solverCards'
 import { createSendRouter, isLightningMarket } from '../lib/sendRouter'
 import { contactPaymentClient } from '../lib/contactDiscovery'
-import type { PaymentRequest } from '../lib/contactRequests'
+import { requestDeadline, type PaymentRequest } from '../lib/contactRequests'
 import { claimFeeRate } from '../lib/claimFee'
 import { onchainClaimEndpoint } from '../lib/onchainPayout'
 import { toInvoiceFacts } from '../lib/lnSwap'
@@ -1071,7 +1071,11 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     swapsOptional?: boolean
   } = {}): Promise<PaymentRouter> => {
     const deps = contactRequest
-      ? { ...params, lnurl: contactPaymentClient(contactRequest, operatorInfo.network, payerIdentifier) }
+      ? {
+          ...params,
+          lnurl: contactPaymentClient(contactRequest, operatorInfo.network, payerIdentifier),
+          requestDeadline: requestDeadline(contactRequest),
+        }
       : params
     if (!held.current && granted.current) {
       await Promise.race([granted.current, new Promise((resolve) => setTimeout(resolve, LOCK_GRACE_MS))])

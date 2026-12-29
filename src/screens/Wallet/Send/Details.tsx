@@ -2,6 +2,7 @@ import {
   decision,
   payLnurlRequest,
   payRequest,
+  requestDeadline,
   RequestChangeError,
   RequestHistoryError,
   RequestUnavailableError,
@@ -553,19 +554,19 @@ export default function SendDetails() {
             !vtxoTxsAllowed()
           )
             throw new RequestUnavailableError()
+          const arkade = pendingLnSend.railId === LNURL_ARKADE_RAIL
           const valid = () =>
             reviewing.current === sendInfo &&
             paymentWallet.current?.isCurrent() === true &&
+            (!arkade || (pendingLnSend.validUntil === requestDeadline(request) && pendingLnSend.fee === 0)) &&
             matchesRequestQuote(pendingLnSend, details, lnUrl)
           if (!valid()) throw new RequestUnavailableError()
           return await payLnurlRequest(
             request,
             contactSession,
-            async () => {
-              if (!valid()) throw new RequestUnavailableError()
-              return payLnurl(pendingLnSend, lnUrl)
-            },
+            () => payLnurl(pendingLnSend, lnUrl),
             valid,
+            arkade ? { wallet, limits: operatorInfo } : undefined,
           )
         }
         if (lnUrl || pendingLnSend || request.from.address !== arkAddress || request.amount !== details.total)

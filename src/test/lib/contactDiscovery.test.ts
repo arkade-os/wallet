@@ -3,12 +3,14 @@ import { IDBFactory } from 'fake-indexeddb'
 import { generateSecretKey, type Event } from 'nostr-tools/pure'
 import { contactAddress, contactPaymentClient, discoverInbox, matchingInbox } from '../../lib/contactDiscovery'
 import {
+  blockedPrefix,
   createContactSession,
   decision,
   declineRequest,
   linkInbox,
   payLnurlRequest,
   payRequest,
+  RequestHistoryError,
   RequestUnavailableError,
 } from '../../lib/contactRequests'
 import { readContacts, saveContact } from '../../lib/contacts'
@@ -131,11 +133,42 @@ it.each(['first payment', 'wallet reset', 'storage clear'])('checks a queued fir
   }
 })
 
+it.each([blockedPrefix, 'contacts.requests.v1.'])('keeps blocking retryable if writing %s fails', async (prefix) => {
+  const request = deliver()
+  const set = Storage.prototype.setItem
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (key.startsWith(prefix)) throw new Error('Storage full')
+    set.call(this, key, value)
+  })
+  await expect(declineRequest(request, b, true)).rejects.toBeInstanceOf(RequestHistoryError)
+  write.mockRestore()
+  expect(decision(request)).toBeUndefined()
+  expect(receive(envelope())).toBeDefined()
+  await declineRequest(request, b, true)
+  expect(decision(request)).toBe('declined')
+  expect(receive(envelope())).toBeUndefined()
+})
+
+it('cannot decode or accept a first request when the block list becomes unreadable', async () => {
+  const request = deliver()
+  const get = Storage.prototype.getItem
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
+    if (key.startsWith(blockedPrefix)) throw new Error('Unavailable')
+    return get.call(this, key)
+  })
+  expect(receive(envelope())).toBeUndefined()
+  expect(await linkInbox(b, bob, request, b.signal)).toBe(false)
+  await expect(declineRequest(request, b, true)).rejects.toBeInstanceOf(RequestHistoryError)
+  expect(decision(request)).toBeUndefined()
+  expect(http).not.toHaveBeenCalled()
+})
+
 it('keeps untrusted messages separate and blocks a sender without a network lookup', async () => {
   const first = deliver()
   await declineRequest(first, b)
   expect(decision(first)).toBe('declined')
   await declineRequest(deliver(), b, true)
+  await expect(declineRequest(first, b, true)).rejects.toBeInstanceOf(RequestUnavailableError)
   expect(receive(envelope())).toBeUndefined()
   expect(http).not.toHaveBeenCalled()
   expect(readContacts()).toEqual([])

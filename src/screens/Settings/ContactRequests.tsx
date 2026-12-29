@@ -251,20 +251,22 @@ export function ContactInbox({
   const linked = Boolean(handle) || contacts.some((c) => peerFor(c, own, session.network))
 
   function visibleRequest(r: PaymentRequest) {
-    if (!liveRequest(r) || decision(r) === 'declined') return false
+    const state = decision(r)
+    if (!liveRequest(r) || state === 'declined') return false
     if (!isContactAddress(r.to.address)) return Boolean(contactForRequest(contacts, r.from))
     if (r.to.address !== handle) return false
-    return (
-      Boolean(contactForRequest(contacts, r.from)) ||
-      (!blockedSender(r.to.key, r.from.key) &&
-        !contacts.some((c) => c.requestKey === r.from.key || contactAddress(c.address) === r.from.address))
-    )
+    if (contactForRequest(contacts, r.from)) return true
+    if (contacts.some((c) => c.requestKey === r.from.key || contactAddress(c.address) === r.from.address)) return false
+    const blocked = blockedSender(r.to.key, r.from.key)
+    if (blocked === true) return false
+    if (blocked === 'historyUnavailable' || state === 'historyUnavailable') return 'historyUnavailable'
+    return true
   }
 
   useEffect(() => {
     setIssue(undefined)
     setInbox(({ requests }) => ({
-      requests: requests.filter(visibleRequest),
+      requests: requests.filter((r) => visibleRequest(r) !== false),
       overflow: false,
     }))
     if (!linked) return
@@ -331,7 +333,12 @@ export function ContactInbox({
     navigate(Pages.SendForm)
   }
 
-  const visible = inbox.requests.filter(visibleRequest)
+  let message = error
+  const visible = inbox.requests.filter((r) => {
+    const show = visibleRequest(r)
+    if (show === 'historyUnavailable') message = 'requests.historyUnavailable'
+    return show === true
+  })
   const receipts = handle ? lnurlSends() : []
   const statusText = {
     historyUnavailable: t('requests.historyUnavailable'),
@@ -371,10 +378,10 @@ export function ContactInbox({
               onClick={() => setAttempt((n) => n + 1)}
             />
           ) : null}
-          {visible.length === 0 && !issue && !inbox.overflow && (
+          {visible.length === 0 && !issue && !inbox.overflow && !message && (
             <p className='contact-request-help'>{t('requests.empty')}</p>
           )}
-          {error ? <ErrorMessage error text={t(error)} /> : null}
+          {message ? <ErrorMessage error text={t(message)} /> : null}
           {visible.map((r) => {
             const state = decision(r, (txid) =>
               receipts.some(

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey } from 'nostr-tools/pure'
 import { IDBFactory } from 'fake-indexeddb'
-import { makeHandle } from '@arkade-os/sdk'
+import { makeHandle, SendDeadlineExceededError } from '@arkade-os/sdk'
 import type { VerifyExpectation } from '@arkade-os/lnurl-client'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import { OperatorContext } from '../../../providers/operator'
@@ -74,6 +74,11 @@ const lnurlQuote = (
 })
 
 const setSendInfo = vi.fn()
+const getSpendableVtxos = vi.fn(async () => [{ value: SATS }])
+const operator = {
+  ...mockOperatorContextValue,
+  operatorInfo: { ...mockOperatorContextValue.operatorInfo, vtxoMinAmount: 330n },
+}
 
 const renderSign = (
   sendInfo: SendInfo,
@@ -86,14 +91,14 @@ const renderSign = (
       <NavigationContext.Provider value={mockNavigationContextValue}>
         <ConfigContext.Provider value={mockConfigContextValue}>
           <FiatContext.Provider value={mockFiatContextValue}>
-            <OperatorContext.Provider value={mockOperatorContextValue}>
+            <OperatorContext.Provider value={operator}>
               <FeesContext.Provider value={{ calcOnchainOutputFee: () => 500 } as never}>
                 <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo, setSendInfo }}>
                   <WalletContext.Provider
                     value={{
                       ...mockWalletContextValue,
                       balance: 1_000_000,
-                      svcWallet: mockSvcWallet as never,
+                      svcWallet: { ...mockSvcWallet, getSpendableVtxos } as never,
                       contactSession,
                     }}
                   >
@@ -120,6 +125,7 @@ describe('signing an LNURL send', () => {
     consoleError.mockClear()
     setSendInfo.mockClear()
     addConfirmation.mockClear()
+    getSpendableVtxos.mockReset()
   })
 
   describe('contact requests', () => {
@@ -132,6 +138,7 @@ describe('signing an LNURL send', () => {
       to: { address: 'bob@pay.example', key: inbox.pubkey },
     }
     const flow = { recipient: TARGET, lnUrl: TARGET, satoshis: SATS, contactRequest: request }
+    const deadline = request.created + 7 * 86400
     beforeEach(async () => {
       vi.stubGlobal('indexedDB', new IDBFactory())
       vi.stubGlobal('navigator', {
@@ -152,18 +159,20 @@ describe('signing an LNURL send', () => {
       'requires the journal and a signature for %s',
       async (railId) => {
         const sent = vi.fn()
-        const quote = lnurlQuote(railId, sent, { fee: 7 })
+        const fee = railId === LNURL_ARKADE_RAIL ? 0 : 7
+        const quote = { ...lnurlQuote(railId, sent, { fee }), validUntil: deadline }
         renderSign({ ...flow, pendingLnSend: quote })
         expect(await screen.findByText('Tap to Sign')).toBeEnabled()
         expect(sent).not.toHaveBeenCalled()
         await sign()
         await waitFor(() =>
-          expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ total: SATS + 7, railId })),
+          expect(setSendInfo).toHaveBeenCalledWith(expect.objectContaining({ total: SATS + fee, railId })),
         )
         expect(discovery.checkInboxes).toHaveBeenCalledOnce()
         expect(requests.decision(request)).toBe('submitted')
         expect(sent).toHaveBeenCalledOnce()
-        expect(lnurlSends()).toMatchObject([{ target: TARGET, amountSat: SATS, feeSat: 7, railId }])
+        expect(lnurlSends()).toMatchObject([{ target: TARGET, amountSat: SATS, feeSat: fee, railId }])
+        expect(getSpendableVtxos).toHaveBeenCalledTimes(railId === LNURL_ARKADE_RAIL ? 1 : 0)
       },
     )
 
@@ -178,6 +187,54 @@ describe('signing an LNURL send', () => {
       renderSign({ ...flow, pendingLnSend: quote })
       await sign()
       await waitFor(() => expect(sendFailure()).toBeDefined())
+      expect(sent).not.toHaveBeenCalled()
+      expect(requests.decision(request)).toBeUndefined()
+    })
+
+    it('releases the reservation when the reviewed quote changes just before funding', async () => {
+      const sent = vi.fn()
+      const quote = lnurlQuote(LNURL_LIGHTNING_RAIL, sent)
+      const write = Storage.prototype.setItem
+      const changed = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+        write.call(this, key, value)
+        if (key.startsWith('contacts.requests.') && value.includes('submitted')) quote.fee++
+      })
+      const page = renderSign({ ...flow, pendingLnSend: quote })
+      await sign()
+      await waitFor(() => expect(sendFailure()).toBeDefined())
+      expect(sent).not.toHaveBeenCalled()
+      expect(requests.decision(request)).toBeUndefined()
+      changed.mockRestore()
+      page.unmount()
+      renderSign({ ...flow, pendingLnSend: lnurlQuote(LNURL_LIGHTNING_RAIL, sent) })
+      await sign()
+      await waitFor(() => expect(sent).toHaveBeenCalledOnce())
+    })
+
+    it.each([
+      [LNURL_LIGHTNING_RAIL, new requests.RequestUnavailableError(), 'submitted'],
+      [LNURL_ARKADE_RAIL, new SendDeadlineExceededError(deadline), undefined],
+      [LNURL_ARKADE_RAIL, new Error(new SendDeadlineExceededError(deadline).message), 'submitted'],
+    ] as const)('handles %s funding failure %s without guessing from its text', async (rail, failure, expected) => {
+      const send = vi.fn(async () =>
+        makeHandle(rail, async () => {
+          throw failure
+        }),
+      )
+      renderSign({ ...flow, pendingLnSend: { ...lnurlQuote(rail), validUntil: deadline, send } })
+      await sign()
+      await waitFor(() => expect(sendFailure()).toBeDefined())
+      expect(send).toHaveBeenCalledOnce()
+      expect(requests.decision(request)).toBe(expected)
+    })
+
+    it('rejects unusable Arkade change before reserving a request', async () => {
+      const sent = vi.fn()
+      const pendingLnSend = { ...lnurlQuote(LNURL_ARKADE_RAIL, sent), validUntil: deadline }
+      getSpendableVtxos.mockResolvedValueOnce([{ value: SATS + 100 }])
+      renderSign({ ...flow, pendingLnSend })
+      await sign()
+      await waitFor(() => expect(sendFailure()).toBe(translate(Language.English, 'requests.change')))
       expect(sent).not.toHaveBeenCalled()
       expect(requests.decision(request)).toBeUndefined()
     })
@@ -244,11 +301,17 @@ describe('signing an LNURL send', () => {
       ['changed amount', { amount: SATS - 1 }],
       ['inconsistent fee', { fee: 99 }],
       ['expired quote', { validUntil: Math.floor(Date.now() / 1000) - 1 }],
+      ['missing request deadline', { validUntil: undefined }],
+      ['different request deadline', { validUntil: deadline + 60 }],
+      ['unexpected Arkade fee', { fee: 10, total: SATS + 10 }],
       ['expired swap', { meta: { lnurl: { target: TARGET, via: 'ark' }, expiresAt: 1 } }],
     ])('refuses a %s before reserving the request', async (_, changed) => {
       const sent = vi.fn()
       const pay = vi.spyOn(requests, 'payLnurlRequest')
-      renderSign({ ...flow, pendingLnSend: { ...lnurlQuote(LNURL_ARKADE_RAIL, sent), ...changed } })
+      renderSign({
+        ...flow,
+        pendingLnSend: { ...lnurlQuote(LNURL_ARKADE_RAIL, sent), validUntil: deadline, ...changed },
+      })
       await sign()
       await waitFor(() => expect(sendFailure()).toBeDefined())
       expect(pay).not.toHaveBeenCalled()

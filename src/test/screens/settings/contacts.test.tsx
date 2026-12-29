@@ -149,6 +149,45 @@ describe('Contacts', () => {
     expect(screen.getByText('Paid')).toBeVisible()
   })
 
+  it.each([requests.blockedPrefix, 'contacts.requests.v1.'])(
+    'withholds first request actions while %s is unreadable',
+    (prefix) => {
+      const session = requests.createContactSession(generateSecretKey(), 'regtest')
+      const own = { key: session.pubkey, address: 'ark' }
+      const handle = 'bob@pay.example'
+      const from = { key: 'ab'.repeat(32), address: alice }
+      onTestFinished(() => {
+        vi.restoreAllMocks()
+      })
+      vi.spyOn(requests, 'listenForRequests').mockImplementation((_, __, ___, receive) => {
+        receive({
+          id: 'one',
+          from,
+          to: { ...own, address: handle },
+          amount: 150,
+          note: '',
+          created: Math.floor(Date.now() / 1000),
+        })
+        return vi.fn()
+      })
+      render(<inbox.ContactInbox identity={{ session, own }} contacts={[]} handle={handle} onLinked={vi.fn()} />)
+      expect(screen.getByText('Verify and save contact')).toBeVisible()
+      const get = Storage.prototype.getItem
+      const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
+        if (key.startsWith(prefix)) throw new Error('Unavailable')
+        return get.call(this, key)
+      })
+      fireEvent(window, new StorageEvent('storage'))
+      expect(screen.getByText(/Request history is unavailable/)).toBeVisible()
+      expect(screen.queryByText('Verify and save contact')).not.toBeInTheDocument()
+      expect(screen.queryByText('Block sender')).not.toBeInTheDocument()
+      expect(screen.queryByText('Decline')).not.toBeInTheDocument()
+      read.mockRestore()
+      fireEvent(window, new StorageEvent('storage'))
+      expect(screen.getByText('Verify and save contact')).toBeVisible()
+    },
+  )
+
   it('removes requests and stops listening when another tab disables the last linked contact', async ({
     onTestFinished,
   }) => {

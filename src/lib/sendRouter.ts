@@ -110,6 +110,30 @@ export const assetRail = (deps: { assets: Asset[] }): PaymentRail => ({
   }),
 })
 
+function requestArkRail(validUntil: number): PaymentRail {
+  const ark = arkRail()
+  return {
+    ...ark,
+    async quote(req, ctx) {
+      const quote = await ark.quote(req, ctx)
+      const address = arkTarget(req.raw)
+      if (!address || quote.fee !== 0) throw new Error('Invalid Arkade request quote')
+      const { amount } = quote
+      return {
+        ...quote,
+        validUntil,
+        send: async () =>
+          makeHandle(ark.id, async (emit) => {
+            const txid = await ctx.wallet.send({ recipients: [{ address, amount }], maxChangeFee: 0, validUntil })
+            const result = { railId: ark.id, txid }
+            emit({ status: 'settled', result })
+            return result
+          }),
+      }
+    },
+  }
+}
+
 /** Optional per-rail deps: a rail whose deps are absent is not registered,
  *  which is the drop `available()` performs, one step earlier. */
 export interface SendRouterDeps {
@@ -125,6 +149,7 @@ export interface SendRouterDeps {
   dust?: () => number
   assets?: Asset[]
   lnurl?: LnurlClient
+  requestDeadline?: number
 }
 
 export const createSendRouter = (deps: SendRouterDeps): PaymentRouter => {
@@ -158,7 +183,7 @@ export const createSendRouter = (deps: SendRouterDeps): PaymentRouter => {
   // an LNURL send from a tab that is not driving swaps (`sendRouter({ swapsOptional })`).
   const lnurl = lnurlRails({
     client: deps.lnurl ?? createLnurlClient(),
-    arkade: arkRail(),
+    arkade: deps.requestDeadline === undefined ? arkRail() : requestArkRail(deps.requestDeadline),
     ...(deps.client ? { lightning: lightningRail(deps.client) } : {}),
   })
   for (const rail of lnurl) router.use(rail)

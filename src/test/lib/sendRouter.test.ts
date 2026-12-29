@@ -702,6 +702,19 @@ describe('LNURL targets', () => {
     expect(accept).not.toHaveBeenCalled()
   })
 
+  it('caps change fees and applies the request expiry at the LNURL Arkade wallet boundary', async () => {
+    const requestDeadline = Math.floor(Date.now() / 1000) + 60
+    const r = lnurlRouter(lnurlServer([LN, ARK]), { requestDeadline, client: undefined })
+    const quote = await quoteLnurl(r, ADDRESS, INVOICE_SATS)
+    await expect(fundedResult(await quote.send())).resolves.toMatchObject({ txid: 'ark-txid' })
+    expect(walletSend).toHaveBeenCalledExactlyOnceWith({
+      recipients: [{ address: ARK_ADDRESS, amount: INVOICE_SATS }],
+      maxChangeFee: 0,
+      validUntil: requestDeadline,
+    })
+    expect(quote).toMatchObject({ railId: LNURL_ARKADE_RAIL, fee: 0, total: INVOICE_SATS, validUntil: requestDeadline })
+  })
+
   it('pays a lightning-only address through the wallet’s own lightning rail', async () => {
     const r = lnurlRouter(lnurlServer([LN]))
     expect(await railIds(r, ADDRESS, INVOICE_SATS)).toEqual([LNURL_LIGHTNING_RAIL])

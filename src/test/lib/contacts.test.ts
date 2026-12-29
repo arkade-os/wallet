@@ -16,6 +16,7 @@ import {
   saveRecentAsContact,
   savableActivityAddress,
   sendDestination,
+  startInboxLink,
 } from '../../lib/contacts'
 
 const alice = 'alice@pay.example'
@@ -400,6 +401,35 @@ describe('contacts', () => {
     expect(stale).toBeTruthy()
     expect(readContacts().find((c) => c.address === ark)?.requestKey).toBeUndefined()
     expect(saved).toBe(false)
+  })
+
+  it('retries an invitation after a failed key write without disturbing a different contact', async () => {
+    const key = 'aa'.repeat(32)
+    expect(await saveContact(ark, 'Alex', undefined, 'bb'.repeat(32))).toBe(true)
+    const before = readContacts()
+    const link = () => startInboxLink(() => true)!(alice, key)
+    beforePermissionWrite(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    expect(await link()).toBe(false)
+    expect(readContacts()).toEqual(before)
+    expect(await link()).toBe(true)
+    expect(readContacts()).toContainEqual(before[0])
+    expect(readContacts()).toContainEqual(expect.objectContaining({ address: alice, requestKey: key }))
+  })
+
+  it('keeps a concurrent contact and its permission when an invitation fails', async () => {
+    const newerKey = 'bb'.repeat(32)
+    const link = () => startInboxLink(() => true)!(alice, 'aa'.repeat(32))
+    let replaced: Promise<boolean> | undefined
+    beforePermissionWrite(() => {
+      forgetContact(alice)
+      replaced = saveContact(alice, 'Other', undefined, newerKey)
+    })
+    expect(await link()).toBe(false)
+    expect(await replaced).toBe(true)
+    expect(await link()).toBe(false)
+    expect(readContacts()).toMatchObject([{ address: alice, name: 'Other', requestKey: newerKey }])
   })
 
   it('keeps the existing permission when verifying the same code under a storage quota', async () => {

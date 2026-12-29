@@ -93,8 +93,8 @@ function clearRequestKeys(): boolean {
 
 const byLastSent = (a: Recent, b: Recent) => b.lastSentAt - a.lastSentAt || a.address.localeCompare(b.address)
 
-const readList = (key: string): Contact[] => {
-  const stored = getStorageItem<unknown>(key, [], JSON.parse)
+const readList = (key: string, snapshot?: string | null): Contact[] => {
+  const stored: unknown = snapshot === undefined ? getStorageItem(key, [], JSON.parse) : JSON.parse(snapshot ?? '[]')
   if (!Array.isArray(stored)) return []
   return stored
     .filter(
@@ -262,11 +262,14 @@ function save(
   previousAddress?: string,
   requestKey?: string | null,
   reviewedGrant?: string | null,
+  invitation = false,
 ): boolean {
   const target = address.trim()
   if (!isReusableContact(target) || (requestKey != null && !validRequestKey(requestKey))) return false
-  const contacts = readList(CONTACTS_KEY)
+  const book = invitation ? localStorage.getItem(CONTACTS_KEY) : undefined
+  const contacts = readList(CONTACTS_KEY, book)
   const previous = contacts.find((contact) => contact.address === (previousAddress ?? target))
+  if (invitation && previous) return false
   if (reviewedGrant !== undefined) {
     const changesPermission = previousAddress !== target || requestKey !== undefined
     if (!previous || (changesPermission && (previous.requestGrant ?? null) !== reviewedGrant)) return false
@@ -293,7 +296,14 @@ function save(
   ]
   if (!requestKey || !requestGrant || keepGrant) return writeList(CONTACTS_KEY, next)
   if (!writeVerified(GRANT_PREFIX + requestGrant, target)) return false
-  const written = writeList(CONTACTS_KEY, next) && writeVerified(REQUEST_KEY_PREFIX + requestGrant, requestKey)
+  const writeKey = () => writeVerified(REQUEST_KEY_PREFIX + requestGrant, requestKey)
+  // A plain contact hides its invitation, so publish that row only after the key is durable.
+  const written = invitation
+    ? writeKey() &&
+      contactVersion()?.book === book &&
+      getStorageItem(GRANT_PREFIX + requestGrant, undefined, (value) => value) === target &&
+      writeList(CONTACTS_KEY, next)
+    : writeList(CONTACTS_KEY, next) && writeKey()
   const matches = written ? readList(CONTACTS_KEY).filter((c) => c.requestKey === requestKey) : []
   const saved = matches.length === 1 && matches[0].address === target && matches[0].requestGrant === requestGrant
   if (!saved) removeGrant(requestGrant)
@@ -308,13 +318,13 @@ export function startInboxLink(active: () => boolean) {
   return contactWriter(
     (address: string, key: string, contact?: Contact) => {
       if (owner !== readWalletFromStorage()?.pubkey || !active()) return false
-      if (!contact && contactForAddress(address)) return false
       return save(
         address,
         contact?.name ?? '',
         contact?.address,
         key,
         contact ? (contact.requestGrant ?? null) : undefined,
+        !contact,
       )
     },
     { version, active },
