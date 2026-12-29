@@ -17,6 +17,7 @@ import { LanguageContext, translate } from '../../../providers/language'
 import { Language } from '../../../lib/types'
 import { LNURL_ARKADE_RAIL, LNURL_LIGHTNING_RAIL } from '../../../lib/sendRouter'
 import { lnurlSends } from '../../../lib/lnurlSends'
+import { clearStorage } from '../../../lib/storage'
 import * as requests from '../../../lib/contactRequests'
 import * as discovery from '../../../lib/contactDiscovery'
 import { saveContact } from '../../../lib/contacts'
@@ -74,7 +75,12 @@ const lnurlQuote = (
 
 const setSendInfo = vi.fn()
 
-const renderSign = (sendInfo: SendInfo, limits = mockLimitsContextValue, language = Language.English) =>
+const renderSign = (
+  sendInfo: SendInfo,
+  limits = mockLimitsContextValue,
+  language = Language.English,
+  contactSession = inbox,
+) =>
   render(
     <LanguageContext.Provider value={{ language, t: (key, params) => translate(language, key, params) }}>
       <NavigationContext.Provider value={mockNavigationContextValue}>
@@ -88,7 +94,7 @@ const renderSign = (sendInfo: SendInfo, limits = mockLimitsContextValue, languag
                       ...mockWalletContextValue,
                       balance: 1_000_000,
                       svcWallet: mockSvcWallet as never,
-                      contactSession: inbox,
+                      contactSession,
                     }}
                   >
                     <LimitsContext.Provider value={limits}>
@@ -174,6 +180,52 @@ describe('signing an LNURL send', () => {
       await waitFor(() => expect(sendFailure()).toBeDefined())
       expect(sent).not.toHaveBeenCalled()
       expect(requests.decision(request)).toBeUndefined()
+    })
+
+    it.each(['navigation', 'lock', 'reset'])('keeps funding tied to the original wallet across %s', async (action) => {
+      const session = requests.createContactSession(generateSecretKey(), 'regtest')
+      const ticket = { ...request, to: { ...request.to, key: session.pubkey } }
+      const railId = LNURL_LIGHTNING_RAIL
+      const result = { railId, txid: 'funding' }
+      const verify = 'https://alice.example/verify/1'
+      let fund!: () => void
+      let settle!: () => void
+      const funding = new Promise<void>((resolve) => (fund = resolve))
+      const settlement = new Promise<void>((resolve) => (settle = resolve))
+      const handle = makeHandle(railId, async (emit) => {
+        await funding
+        emit({ status: 'sent', result })
+        await settlement
+        emit({ status: 'settled', result })
+        return result
+      })
+      const send = vi.fn(async () => handle)
+      const quote = { ...lnurlQuote(railId, vi.fn(), { verify }), send }
+      const page = renderSign({ ...flow, contactRequest: ticket, pendingLnSend: quote }, undefined, undefined, session)
+      await sign()
+      await waitFor(() => expect(send).toHaveBeenCalledOnce())
+      expect(requests.decision(ticket)).toBe('submitted')
+      if (action === 'reset') await clearStorage()
+      else page.unmount()
+      if (action === 'lock') session.close()
+      fund()
+      if (action === 'reset') {
+        expect(await screen.findByText(/Check Activity in the original wallet/)).toBeVisible()
+        expect(lnurlSends()).toEqual([])
+        expect(addConfirmation).not.toHaveBeenCalled()
+        expect(requests.decision(ticket)).toBeUndefined()
+      } else {
+        await waitFor(() => expect(addConfirmation).toHaveBeenCalledOnce())
+        expect(lnurlSends()).toMatchObject([{ txid: result.txid, target: TARGET, verify }])
+        addConfirmation.mock.calls[0][0].onSettled()
+        const confirmed = (id: string) => lnurlSends().some((row) => row.txid === id && row.receiverConfirmed)
+        await waitFor(() => expect(requests.decision(ticket, confirmed)).toBe('paid'))
+        await clearStorage()
+      }
+      settle()
+      await handle.settled()
+      expect(lnurlSends()).toEqual([])
+      expect(setSendInfo).not.toHaveBeenCalled()
     })
 
     it('discards late funding replies after reset', async () => {

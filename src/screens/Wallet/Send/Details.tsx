@@ -126,7 +126,7 @@ export default function SendDetails() {
   const [sending, setSending] = useState(false)
   const [sendDone, setSendDone] = useState(false)
   const [afterPayment, setAfterPayment] = useState<'accepted' | 'unsaved' | 'retrying' | 'skipped' | 'walletChanged'>()
-  const paymentWallet = useRef<{ isCurrent: () => boolean; canSave: boolean }>()
+  const paymentWallet = useRef<{ isCurrent: () => boolean; ownsReceipt: () => boolean; canSave: boolean }>()
   const saveAsContact =
     sendInfo.saveAsContact && sendInfo.saveAsContact.address === sendDestination(sendInfo)
       ? sendInfo.saveAsContact
@@ -401,25 +401,24 @@ export default function SendDetails() {
     const lnurlMeta = lnurlQuoteMeta(quote)
     if (lnurlMeta?.target !== target || quote.amount !== satoshis)
       return handleError(t('send.quoteForDifferentPayment'))
+    const ownsReceipt = sendInfo.contactRequest ? paymentWallet.current?.ownsReceipt : undefined
     const handle = await quote.send()
-    if (!sendInfo.contactRequest) recordLnurlSend(handle, quote, target)
+    recordLnurlSend(handle, quote, target, ownsReceipt)
     const result = await fundedResult(handle)
-    if (sendInfo.contactRequest) {
-      if (!stillCurrent()) return
-      recordLnurlSend(handle, quote, target)
-    }
+    const txid = !ownsReceipt || ownsReceipt() ? result?.txid : undefined
     // A rail whose destination cannot identify the payment supplies no verify
     // URL, and absence is "no answer available" rather than a failure.
-    if (result?.txid && lnurlMeta.verify)
+    if (txid && lnurlMeta.verify)
       watchLnurlConfirmation(
-        result.txid,
+        txid,
         lnurlMeta.verify,
         lnurlMeta.verifyBatch,
-        lnurlSends().find((sent) => sent.txid === result.txid)?.createdAt,
+        lnurlSends().find((sent) => sent.txid === txid)?.createdAt,
         lnurlMeta.expect,
       )
-    handleSent(result?.txid, quote.total, quote.fee, quote.railId)
-    return result?.txid
+    if (!sendInfo.contactRequest || reviewing.current === sendInfo)
+      handleSent(txid, quote.total, quote.fee, quote.railId)
+    return txid
   }
 
   /** One rail and no counterparty; routed so every branch here has one shape. */
@@ -519,12 +518,12 @@ export default function SendDetails() {
         setNotice(t('requests.historyUnavailable'))
         return setSending(false)
       }
+      const ownsReceipt = () =>
+        owner === readWalletFromStorage()?.pubkey && (current ? current() : sameContactGeneration(null))
       paymentWallet.current = {
         canSave: false,
-        isCurrent: () =>
-          !contactSession?.signal.aborted &&
-          owner === readWalletFromStorage()?.pubkey &&
-          (current ? current() : sameContactGeneration(null)),
+        ownsReceipt,
+        isCurrent: () => !contactSession?.signal.aborted && ownsReceipt(),
       }
       if (!stillCurrent()) return
       paymentWallet.current.canSave = Boolean(current)

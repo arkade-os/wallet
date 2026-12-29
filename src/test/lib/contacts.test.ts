@@ -438,6 +438,9 @@ describe('contacts', () => {
 
   it('keeps the saved contact but rejects a malformed key even when its grant ID matches', async () => {
     expect(await saveContact(ark, 'Alex', undefined, 'aa'.repeat(32))).toBe(true)
+    const [stored] = JSON.parse(localStorage.getItem(CONTACTS_KEY)!)
+    localStorage.setItem(CONTACTS_KEY, JSON.stringify([{ ...stored, requestKey: 'bb'.repeat(32) }]))
+    expect(readContacts()[0].requestKey).toBe('aa'.repeat(32))
     const grant = Object.keys(localStorage).find((key) => key.startsWith(REQUEST_KEY_PREFIX))!
     localStorage.setItem(grant, 'invalid')
     expect(readContacts()).toMatchObject([{ address: ark, name: 'Alex', requestKey: undefined }])

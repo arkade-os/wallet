@@ -12,6 +12,8 @@ import {
   RequestUnavailableError,
 } from '../../lib/contactRequests'
 import { readContacts, saveContact } from '../../lib/contacts'
+import { trackContactPayment } from '../../lib/contactLock'
+import { clearStorage } from '../../lib/storage'
 import * as nostr from '../../lib/nostr'
 
 const alice = 'alice@pay.example'
@@ -71,7 +73,12 @@ it('discovers a saved unified address without discarding it and publishes only t
   vi.spyOn(nostr, 'sharedNostrPool').mockReturnValue({ ensureRelay } as unknown as ReturnType<
     typeof nostr.sharedNostrPool
   >)
-  expect(await a.publish(alice, recipient, 1000, 'Lunch', saved.requestGrant!)).toBe(true)
+  http.mockClear()
+  const first = a.publish(alice, recipient, 1000, 'Lunch', saved.requestGrant!)
+  expect(await a.publish(alice, recipient, 1000, 'Again', saved.requestGrant!)).toBe(false)
+  expect(await first).toBe(true)
+  expect(http).toHaveBeenCalledTimes(2)
+  expect(publish).toHaveBeenCalledOnce()
   expect(ensureRelay.mock.calls.map(([url]) => url)).toEqual([nostr.nostrRelayUrls[0]])
   const event = publish.mock.calls[0][0]
   expect(event.content).not.toContain(alice)
@@ -98,6 +105,30 @@ it('requires local acceptance and fresh bindings before signing and refuses a re
   await expect(payLnurlRequest(request, b, send)).rejects.toThrow(RequestUnavailableError)
   await expect(payRequest(request, b, {} as never, {} as never)).rejects.toThrow(RequestUnavailableError)
   expect(send).toHaveBeenCalledTimes(1)
+})
+
+it.each(['first payment', 'wallet reset', 'storage clear'])('checks a queued first block across %s', async (action) => {
+  const request = deliver()
+  let release!: () => void
+  const ready = new Promise<void>((resolve) => (release = resolve))
+  const lock = vi.fn((name: string, run: () => void) => (name === 'wallet.contacts' ? run() : ready.then(run)))
+  vi.stubGlobal('navigator', { locks: { request: lock } })
+  expect(localStorage.getItem('wallet.contactGeneration')).toBeNull()
+  const pending = declineRequest(request, b, true)
+  await vi.waitFor(() => expect(lock).toHaveBeenCalledWith('contacts.requests.v1.' + b.pubkey, expect.any(Function)))
+  if (action === 'wallet reset') await clearStorage()
+  else if (action === 'storage clear') localStorage.clear()
+  else expect((await trackContactPayment())?.()).toBe(true)
+  release()
+  if (action === 'first payment') {
+    await pending
+    expect(decision(request)).toBe('declined')
+    expect(receive(envelope())).toBeUndefined()
+  } else {
+    await expect(pending).rejects.toBeInstanceOf(RequestUnavailableError)
+    expect(decision(request)).toBeUndefined()
+    expect(receive(envelope())).toBeDefined()
+  }
 })
 
 it('keeps untrusted messages separate and blocks a sender without a network lookup', async () => {
