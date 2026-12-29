@@ -70,6 +70,18 @@ describe('Connect screen — restoring flag', () => {
   })
 })
 
+describe('Connect screen — birthday', () => {
+  const birthday = new Date('2026-12-29T00:00:00Z')
+
+  it.each([{ password: 'pw' }, { passkeyPrf: true }])(
+    'passes the birthday of a new wallet through (%o)',
+    async (unlock) => {
+      const initWallet = renderConnect({ mnemonic: validMnemonic, restoring: false, birthday, ...unlock })
+      await waitFor(() => expect(initWallet).toHaveBeenCalledWith(expect.objectContaining({ birthday })))
+    },
+  )
+})
+
 describe('Connect screen — passkey wallets', () => {
   beforeEach(() => localStorage.clear())
 

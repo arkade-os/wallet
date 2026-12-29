@@ -9,6 +9,8 @@ export interface InitInfo {
   privateKey?: Uint8Array
   mnemonic?: string
   restoring?: boolean
+  /** When the seed was generated. Create flows only: a later date than the real one hides coins. */
+  birthday?: Date
   walletMode?: ServiceWorkerWalletMode
   /** The words come from a passkey and are derived again on each unlock, so they are never stored. */
   passkeyPrf?: boolean
