@@ -6,8 +6,10 @@
  * amount.
  */
 import {
+  COLLAB_EXIT_RAIL,
   PaymentRouter,
   arkRail,
+  collabExitRail,
   arkTarget,
   btcTarget,
   invoiceTarget,
@@ -20,6 +22,7 @@ import {
   type PaymentRequest,
   type RouteQuote,
   type RouteResult,
+  type Wallet,
 } from '@arkade-os/sdk'
 import {
   LIGHTNING_RAIL,
@@ -54,7 +57,7 @@ export const ASSET_RAIL = 'asset'
 
 export const ONCHAIN_ROUTE_LOG = 'onchain send:'
 
-export { LIGHTNING_RAIL, LNURL_ARKADE_RAIL, LNURL_LIGHTNING_RAIL, ONCHAIN_SWAP_RAIL }
+export { COLLAB_EXIT_RAIL, LIGHTNING_RAIL, LNURL_ARKADE_RAIL, LNURL_LIGHTNING_RAIL, ONCHAIN_SWAP_RAIL }
 
 /** Not the SDK's `onchainRail`: that offboards with its own coin selection. */
 export const walletExitRail = (deps: {
@@ -133,6 +136,7 @@ export const createSendRouter = (deps: SendRouterDeps): PaymentRouter => {
     prefs: {
       priority: [
         ONCHAIN_SWAP_RAIL,
+        COLLAB_EXIT_RAIL,
         WALLET_EXIT_RAIL,
         LNURL_ARKADE_RAIL,
         LNURL_LIGHTNING_RAIL,
@@ -145,6 +149,12 @@ export const createSendRouter = (deps: SendRouterDeps): PaymentRouter => {
   if (deps.client && deps.claimFeeRateSatVb) {
     router.use(onchainSwapRail(deps.client, { claimFeeRateSatVb: deps.claimFeeRateSatVb }))
   }
+  // Drops itself when the wallet has no Executor or the Executor lists no collab_exit template.
+  router.use(
+    collabExitRail({
+      executor: async () => (deps.wallet as Partial<Pick<Wallet, 'getExecutorManager'>>).getExecutorManager?.(),
+    }),
+  )
   if (deps.outputFee) {
     // Refused at wiring rather than dropped: without them an exit underpays or emits a change arkd refuses.
     if (!deps.intentFee || !deps.dust) {
@@ -247,13 +257,20 @@ export const previewOnchainCost = async (
   address: string,
   amount: number,
   railId?: string,
-): Promise<Pick<RouteQuote, 'amount' | 'fee' | 'total'> | undefined> => {
+): Promise<Pick<RouteQuote, 'railId' | 'amount' | 'minAmount' | 'fee' | 'total'> | undefined> => {
   for (const option of await router.options({ raw: address, amount })) {
     if (railId && option.railId !== railId) continue
     try {
       const quote = await option.quote()
       // A rail paying something else is not the one being priced.
-      if (quote.amount === amount) return { amount: quote.amount, fee: quote.fee, total: quote.total }
+      if (quote.amount === amount)
+        return {
+          railId: option.railId,
+          amount: quote.amount,
+          minAmount: quote.minAmount,
+          fee: quote.fee,
+          total: quote.total,
+        }
     } catch (err) {
       // Not left to the spend: it can reach a different answer, and then the
       // screen is committed to this pass's price with nobody having logged why.
@@ -262,6 +279,11 @@ export const previewOnchainCost = async (
   }
   return undefined
 }
+
+/** The most a payout can fall short of `quote.amount`. Only the Executor's exit can: it takes its actual fee out of
+ *  what was funded, and says so with `minAmount`. */
+export const payoutShortfall = ({ amount, minAmount = amount }: Pick<RouteQuote, 'amount' | 'minAmount'>): number =>
+  amount - minAmount
 
 /** `options()` drops a rail that refuses, nothing bounds one that never answers,
  *  and this runs BEFORE Tap to Sign appears — the RFQ's deadline is 30s. Expiring
@@ -320,6 +342,7 @@ export const onchainSendNeedsDriver = (sendInfo: SendInfo, outcomeOf: (id: strin
   !sendInfo.account &&
   !sendInfo.assets?.length &&
   sendInfo.railId !== WALLET_EXIT_RAIL &&
+  sendInfo.railId !== COLLAB_EXIT_RAIL &&
   Boolean(sendInfo.swapId || sendInfo.txid || sendInfo.railId === ONCHAIN_SWAP_RAIL) &&
   (!sendInfo.swapId || outcomeOf(sendInfo.swapId) !== 'claimed')
 

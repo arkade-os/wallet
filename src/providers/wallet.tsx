@@ -45,6 +45,7 @@ import { assetNameChanged, referencedAssetIds } from '../lib/assets'
 import { consoleError } from '../lib/logs'
 import { Tx, Vtxo, Wallet } from '../lib/types'
 import { activitiesToTxs, getActivities, mergeCashActivities } from '../lib/activityHistory'
+import { adoptCollabExits, pendingCollabExitSats, refreshCollabExits } from '../lib/collabExits'
 import { arkTransactionToTx } from '../lib/transactionHistory'
 import { Indexer } from '../lib/indexer'
 import { lnSendViews, swapRecordResolver, type LnSendView } from '../lib/swapRecords'
@@ -809,6 +810,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       // what it learns, and the history memo reads a snapshot taken here, so a
       // write that lands after this line stays invisible until the next reload.
       const exits = await resolveExits(unrolledVtxos, networkRef.current)
+      await adoptCollabExits(swWallet, vtxos.spendable)
+      await refreshCollabExits(swWallet)
       const metadata = readAllTransactionActivityMetadata()
       // Read, never resolved here: the swap client owns a send's outcome and
       // has already written it (see providers/swaps), so this pass only picks
@@ -816,8 +819,14 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       const lnSends = await lnSendViews()
       if (isFirstLoad) setLoadingStatus(t('loading.updatingBalance'))
       const { total, available, assets, availableAssets, unrolled, boarding } = await getBalance(swWallet)
+      // Coins on their way out through the Executor are netted out too: history already shows them sent.
+      // Read again after the total: a coin that left since the first read is not in it, and must not be netted twice.
+      let exiting = pendingCollabExitSats(vtxos.spendable, metadata)
+      if (exiting > 0)
+        exiting = Math.min(exiting, pendingCollabExitSats((await getVtxos(swWallet)).spendable, metadata))
+      const owned = total - unrolled - exiting
       if (boarding?.loaded === false) setBalance(-1)
-      else setBalance(total - unrolled)
+      else setBalance(owned)
       // An exited coin is no longer Arkade money: it cannot be spent offchain,
       // no batch can lift it back, and this wallet has no path that moves it —
       // the sweep belongs to the exit tool. The SDK's `total` is right for what
@@ -843,7 +852,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       if (!stillThisWallet()) return
       referencedAssetIdsRef.current = referenced
       if (isFirstLoad && referenced.size > 0) setLoadingStatus(t('loading.loadingAssetMetadata'))
-      if (boarding?.loaded !== false && pubkeyAtStart) saveLastSats(pubkeyAtStart, total - unrolled)
+      if (boarding?.loaded !== false && pubkeyAtStart) saveLastSats(pubkeyAtStart, owned)
       setAvailableBalance(available)
       setAssetBalances(ownedAssets)
       setAvailableAssetBalances(availableAssets)

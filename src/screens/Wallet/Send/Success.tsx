@@ -22,6 +22,7 @@ import {
   LNURL_ARKADE_RAIL,
   LNURL_LIGHTNING_RAIL,
   onchainSendNeedsDriver,
+  COLLAB_EXIT_RAIL,
   WALLET_EXIT_RAIL,
 } from '../../../lib/sendRouter'
 import { SwapsContext } from '../../../providers/swaps'
@@ -91,7 +92,7 @@ export default function SendSuccess() {
   const detail =
     appNeedsDriver && appIntent?.status === 'send' && appIntent.committedOnchain?.swapId !== sendInfo.swapId
       ? pendingWarning
-      : isOnchainSend && (!appIntent || needsDriver)
+      : isOnchainSend && sendInfo.railId !== COLLAB_EXIT_RAIL && (!appIntent || needsDriver)
         ? t('send.onTheWayKeepOpen', { amount: displayAmount })
         : returnHost
           ? t('appIntent.sentReturn', { amount: displayAmount, host: returnHost })

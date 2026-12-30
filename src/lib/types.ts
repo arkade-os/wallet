@@ -135,6 +135,8 @@ export type Tx = {
   assetAction?: 'issued' | 'reissued' | 'burned'
   assets?: Asset[]
   boardingTxid: string
+  /** Present on an onchain send the Executor completes, and on the receive that returns one it did not. */
+  collabExit?: { status: 'pending' | 'exited' | 'returned'; txid?: string }
   createdAt: number
   destination?: string
   explorable: string | undefined

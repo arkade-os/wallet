@@ -20,6 +20,9 @@ export const arkTransactionToTx = (tx: ArkTransaction, activityMetadata?: Transa
     assetAction: activityMetadata?.assetAction,
     assets,
     boardingTxid: key.boardingTxid,
+    ...(type === 'SENT' && activityMetadata?.collabExit
+      ? { collabExit: { status: activityMetadata.collabExit.status, txid: activityMetadata.collabExit.txid } }
+      : {}),
     destination: type === 'SENT' ? activityMetadata?.destination : undefined,
     lnSend: type === 'SENT' ? activityMetadata?.lnSend : undefined,
     redeemTxid: key.arkTxid,

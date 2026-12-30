@@ -60,7 +60,7 @@ export default function Transaction() {
   const { txInfo } = useContext(FlowContext)
   const { cancelSwap, recoverSwap, swaps } = useContext(SwapsContext)
   const { operatorInfo, calcBestMarketHour } = useContext(OperatorContext)
-  const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, vtxos, vtxoManager, wallet, svcWallet } =
+  const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, txs, vtxos, vtxoManager, wallet, svcWallet } =
     useContext(WalletContext)
   const { language, t } = useTranslation()
 
@@ -253,6 +253,16 @@ export default function Transaction() {
         : statusSettled
           ? t('transaction.settled')
           : t('transaction.preconfirmed')
+  // Display only: the send itself is settled, so the actions above it stay as they are.
+  // From the current row: the exit can end while its receipt is open.
+  const currentRow = tx.historyKey ? txs.find((row) => row.historyKey === tx.historyKey) : undefined
+  const collabExit = tx.type === 'sent' ? (currentRow ?? tx).collabExit : undefined
+  const collabExitStatus =
+    collabExit?.status === 'pending'
+      ? t('transaction.pending')
+      : collabExit?.status === 'returned'
+        ? t('transaction.refunded')
+        : undefined
 
   const fees = tx.networkFee ?? (tx.type === 'sent' ? defaultFee : 0)
   // On asset transfers tx.amount is only the data carrier, not the asset value.
@@ -362,7 +372,10 @@ export default function Transaction() {
         // Details' fallback row only (amountDisplay owns the rendered rows):
         // gross, matching the hook's convention
         satoshis: assetTransfer ? undefined : tx.amount,
-        status,
+        status: collabExitStatus ?? status,
+        claimTxid: collabExit?.status === 'exited' ? collabExit.txid : undefined,
+        spendLabel: collabExit?.status === 'returned' ? t('transaction.refunded') : undefined,
+        spendTxid: collabExit?.status === 'returned' ? collabExit.txid : undefined,
         total: assetTransfer ? undefined : tx.amount,
         // An ordinary payment PLUS swap facts, so it spreads here rather than
         // getting a third branch that would restate ten rows to add six.

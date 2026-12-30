@@ -7,6 +7,7 @@ import { ONCHAIN_SWAP_RAIL, claimFeeSats, type SwapRailClient } from '@arkade-os
 import { decodeBolt11, lightningCorridor, resolveRoute } from '@arkade-os/swap/advanced'
 import {
   ASSET_RAIL,
+  COLLAB_EXIT_RAIL,
   createSendRouter,
   LIGHTNING_RAIL,
   LNURL_ARKADE_RAIL,
@@ -188,6 +189,84 @@ describe('the send router replaces the refusal enum with ranking', () => {
   })
 })
 
+describe('the Executor’s collaborative exit rail', () => {
+  const registerCollabExit = vi.fn(async () => ({ address: ARK_ADDRESS }))
+  const executor = {
+    supportsCollabExit: async () => true,
+    registerCollabExit,
+    collabExitStatus: async () => ({ status: 'pending' }),
+  }
+  const send = vi.fn(async () => 'funding-txid')
+  const walletWith = (manager: unknown, coinLifeMinutes = 24 * 60) =>
+    ({
+      getExecutorManager: async () => manager,
+      getSpendableVtxos: async () => [
+        {
+          txid: 'coin',
+          vout: 0,
+          value: 100_000,
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + coinLifeMinutes * 60_000),
+        },
+      ],
+      getOperatorInfo: async () => ({
+        utxoMinAmount: 330n,
+        utxoMaxAmount: -1n,
+        vtxoMaxAmount: -1n,
+        fees: { intentFee: { onchainOutput: '200.0' } },
+      }),
+      getContractManager: async () => ({ isDisposed: false, onContractEvent: () => () => {} }),
+      send,
+    }) as never
+
+  it('ranks between the solver and the interactive exit', async () => {
+    expect(await railIds(router({ wallet: walletWith(executor) }))).toEqual([
+      ONCHAIN_SWAP_RAIL,
+      COLLAB_EXIT_RAIL,
+      WALLET_EXIT_RAIL,
+    ])
+  })
+
+  it('takes a segwit v0 payout, which the solver rail refuses', async () => {
+    expect(await railIds(router({ wallet: walletWith(executor) }), SEGWIT_V0)).toEqual([
+      COLLAB_EXIT_RAIL,
+      WALLET_EXIT_RAIL,
+    ])
+  })
+
+  it.each([
+    ['the wallet has no Executor', undefined],
+    ['the Executor lists no template for it', { ...executor, supportsCollabExit: async () => false }],
+    [
+      'the Executor cannot be reached',
+      { ...executor, supportsCollabExit: async () => Promise.reject(new Error('unreachable')) },
+    ],
+  ])('leaves the interactive exit to pay when %s', async (_, manager) => {
+    expect(await railIds(router({ wallet: walletWith(manager) }), SEGWIT_V0)).toEqual([WALLET_EXIT_RAIL])
+  })
+
+  it('leaves the interactive exit to pay when the coins could expire before a failed exit is taken back', async () => {
+    expect(await railIds(router({ wallet: walletWith(executor, 60) }), SEGWIT_V0)).toEqual([WALLET_EXIT_RAIL])
+  })
+
+  it('reports the send once its contract is funded, with what asking for its outcome needs', async () => {
+    const [option] = await router({ wallet: walletWith(executor) }).options({ raw: SEGWIT_V0, amount: 50_000 })
+    const quote = await option.quote()
+    // Twice the fee is under the 500 sats of headroom, so 500 is the most the payout can lose.
+    expect(quote).toMatchObject({ amount: 50_000, minAmount: 49_500, fee: 200, total: 50_200 })
+
+    expect(await fundedResult(await quote.send())).toEqual({
+      railId: COLLAB_EXIT_RAIL,
+      txid: 'funding-txid',
+      contractAddress: ARK_ADDRESS,
+    })
+    expect(registerCollabExit).toHaveBeenCalledWith(SEGWIT_V0, expect.anything())
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ recipients: [{ address: ARK_ADDRESS, amount: 50_200 }] }),
+    )
+  })
+})
+
 describe('the collaborative exit rail only claims on-chain targets', () => {
   it('does not match an ark address or an invoice', async () => {
     const exitOnly = router({ client: undefined })
@@ -256,7 +335,12 @@ describe('previewOnchainCost: what the screen is allowed to show', () => {
       option('onchain-swap', { amount: 40_000, fee: 754, total: 40_754 }),
       option(WALLET_EXIT_RAIL, { amount: 40_000, fee: 0, total: 40_000 }),
     )
-    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({ amount: 40_000, fee: 754, total: 40_754 })
+    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({
+      railId: 'onchain-swap',
+      amount: 40_000,
+      fee: 754,
+      total: 40_754,
+    })
   })
 
   // Or the screen shows — and the guard then admits — a total quoted for a
@@ -266,13 +350,23 @@ describe('previewOnchainCost: what the screen is allowed to show', () => {
       option('onchain-swap', { amount: 5_000, fee: 45_000, total: 50_000 }),
       option(WALLET_EXIT_RAIL, { amount: 40_000, fee: 0, total: 40_000 }),
     )
-    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({ amount: 40_000, fee: 0, total: 40_000 })
+    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({
+      railId: WALLET_EXIT_RAIL,
+      amount: 40_000,
+      fee: 0,
+      total: 40_000,
+    })
   })
 
   it('skips a rail that cannot quote, and reports nothing when none can', async () => {
     const throws = { railId: 'onchain-swap', quote: async () => Promise.reject(new Error('no solver')) }
     const priced = from(throws, option(WALLET_EXIT_RAIL, { amount: 40_000, fee: 0, total: 40_000 }))
-    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({ amount: 40_000, fee: 0, total: 40_000 })
+    expect(await previewOnchainCost(priced, RECIPIENT, 40_000)).toEqual({
+      railId: WALLET_EXIT_RAIL,
+      amount: 40_000,
+      fee: 0,
+      total: 40_000,
+    })
     expect(await previewOnchainCost(from(throws), RECIPIENT, 40_000)).toBeUndefined()
   })
 

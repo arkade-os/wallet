@@ -279,6 +279,12 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
   const { swaps, metadata, network, assetDisplay, lnSends = [], exits = [] } = options
   const rows: Tx[] = []
   const groupsOf = new Map<string, number>()
+  // The transactions that took an unprocessed exit back: their receive is that send's money, not a payment.
+  const exitReturns = new Set(
+    Object.values(metadata).flatMap(({ collabExit }) =>
+      collabExit?.status === 'returned' && collabExit.txid ? [collabExit.txid] : [],
+    ),
+  )
   for (const tx of activities.flatMap((activity) => activity.txs)) {
     const txid = txidOfArkTransaction(tx)
     groupsOf.set(txid, (groupsOf.get(txid) ?? 0) + 1)
@@ -354,6 +360,7 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
       rows.push({
         ...arkTransactionToTx(tx, metadata[txid]),
         ...(lnurl ? { lnurl } : {}),
+        ...(tx.type === 'RECEIVED' && exitReturns.has(txid) ? { collabExit: { status: 'returned' as const } } : {}),
         historyKey: n === 0 ? base : `${base}:${n}`,
       })
     }

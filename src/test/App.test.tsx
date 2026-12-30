@@ -379,6 +379,21 @@ describe('Escape during an onchain app send', () => {
     expect(redirectToCallback).toHaveBeenCalledWith(appIntent.callback, { status: 'sent', txid: 'funding-txid' })
   })
 
+  it.each([
+    { recipient: appIntent.request, params: { status: 'sent', txid: 'funding-txid' } },
+    { recipient: 'bitcoin:bcrt1qother', params: { error: 'denied' } },
+  ])('reports $params before the success screen for a payment to $recipient', async ({ recipient, params }) => {
+    renderApp({
+      authState: 'authenticated',
+      initialized: true,
+      screen: Pages.SendDetails,
+      flow: { appIntent, sendInfo: { ...sendInfo, railId: 'collab-exit', swapId: undefined, recipient } },
+    })
+    await screen.findByTestId('app')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(redirectToCallback).toHaveBeenCalledWith(appIntent.callback, params)
+  })
+
   it('reports sent from the wallet after returning internally from a claimed swap', async () => {
     const resetFlow = vi.fn()
     renderApp({

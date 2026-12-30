@@ -406,6 +406,59 @@ describe('Transaction screen', () => {
     expect(screen.getByTestId('sheet-modal')).toBeInTheDocument()
   })
 
+  it.each([
+    { exit: { status: 'pending' as const }, status: 'Pending', row: undefined },
+    { exit: { status: 'exited' as const, txid: 'batch-txid' }, status: 'Settled', row: 'Paid on-chain' },
+    { exit: { status: 'returned' as const, txid: 'return-txid' }, status: 'Refunded', row: 'Refunded' },
+  ])('shows where an Executor exit stands ($status)', ({ exit, status, row }) => {
+    const txInfo = { ...mockTxInfo, boardingTxid: '', redeemTxid: 'funding-txid', type: 'sent', collabExit: exit }
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <OperatorContext.Provider value={mockOperatorContextValue}>
+          <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo }}>
+            <WalletContext.Provider value={mockWalletContextValue as any}>
+              <LimitsContext.Provider value={mockLimitsContextValue}>
+                <Transaction />
+              </LimitsContext.Provider>
+            </WalletContext.Provider>
+          </FlowContext.Provider>
+        </OperatorContext.Provider>
+      </NavigationContext.Provider>,
+    )
+    expect(screen.getByTestId('Status')).toHaveTextContent(status)
+    if (row) expect(screen.getByTestId(row)).toBeInTheDocument()
+    else expect(screen.queryByTestId('Paid on-chain')).not.toBeInTheDocument()
+  })
+
+  it('follows an Executor exit that ends while its receipt is open', () => {
+    const txInfo = {
+      ...mockTxInfo,
+      boardingTxid: '',
+      redeemTxid: 'funding-txid',
+      historyKey: 'send:funding-txid',
+      type: 'sent',
+      collabExit: { status: 'pending' as const },
+    }
+    const receipt = (txs: object[]) => (
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <OperatorContext.Provider value={mockOperatorContextValue}>
+          <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo }}>
+            <WalletContext.Provider value={{ ...mockWalletContextValue, txs } as any}>
+              <LimitsContext.Provider value={mockLimitsContextValue}>
+                <Transaction />
+              </LimitsContext.Provider>
+            </WalletContext.Provider>
+          </FlowContext.Provider>
+        </OperatorContext.Provider>
+      </NavigationContext.Provider>
+    )
+    const { rerender } = render(receipt([txInfo]))
+    expect(screen.getByTestId('Status')).toHaveTextContent('Pending')
+    rerender(receipt([{ ...txInfo, collabExit: { status: 'exited', txid: 'batch-txid' } }]))
+    expect(screen.getByTestId('Status')).toHaveTextContent('Settled')
+    expect(screen.getByTestId('Paid on-chain')).toBeInTheDocument()
+  })
+
   it('labels a unilateral exit and links it to the block explorer, not to Arkade', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
     const exitTxInfo = {
