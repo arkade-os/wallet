@@ -31,6 +31,7 @@ describe('Reset screen', () => {
     await vi.waitFor(() => expect(screen.getByTestId('error-message')).toBeInTheDocument())
     expect(screen.getByTestId('error-message')).toHaveTextContent('Could not reset the wallet')
     expect(screen.getByTestId('error-message')).not.toHaveTextContent('indexeddb unavailable')
+    expect(screen.getByTestId('error-message')).toHaveTextContent('clear site data')
     expect(button).not.toBeDisabled()
   })
 
@@ -38,5 +39,15 @@ describe('Reset screen', () => {
     renderReset(vi.fn().mockResolvedValue(undefined))
 
     expect(screen.queryByTestId('error-message')).not.toBeInTheDocument()
+  })
+
+  it('keeps retry available even when the log store cannot be written', async () => {
+    const button = renderReset(vi.fn().mockRejectedValue(new Error('storage unavailable')))
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    fireEvent.click(button)
+    expect(await screen.findByTestId('error-message')).toHaveTextContent('Could not reset the wallet')
+    expect(button).toBeEnabled()
   })
 })

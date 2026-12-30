@@ -47,6 +47,7 @@ import { LimitsContext } from '../../../providers/limits'
 import { createLnurlClient, isValidLnUrl, LnurlError, type PayRequest } from '@arkade-os/lnurl-client'
 import { lnurlPayableRanges } from '@arkade-os/lnurl-client/arkade'
 import { fetchArkAddress } from '../../../lib/lnurl'
+import { isContactAddress, offersPayerIdentifier } from '../../../lib/contactDiscovery'
 import { extractError } from '../../../lib/error'
 import { decodeInvoice } from '../../../lib/bolt11'
 import { appSendNeedsDriver, LIGHTNING_RAIL, lnSendRefusal, lnSendRequest, quoteLnurl } from '../../../lib/sendRouter'
@@ -84,7 +85,8 @@ import { CashContext } from '../../../providers/cash'
 import ContactPicker from '../../../components/ContactPicker'
 import Checkbox from '../../../components/Checkbox'
 import InputContainer from '../../../components/InputContainer'
-import { contactForAddress, isReusableContact, sendDestination } from '../../../lib/contacts'
+import { contactForAddress, isReusableContact, readContacts, sendDestination } from '../../../lib/contacts'
+import { contactForRequest, RequestUnavailableError } from '../../../lib/contactRequests'
 
 const isProductionEnv = !testDomains.some((d) => window.location.hostname.includes(d))
 
@@ -209,9 +211,11 @@ export default function SendForm() {
     svcWallet,
   } = useContext(WalletContext)
 
+  const request = sendInfo.contactRequest
+  const [shareIdentifier, setShareIdentifier] = useState(false)
   const [amount, setAmount] = useState<number>()
   const [amountTextValue, setAmountTextValue] = useState('')
-  const [amountIsReadOnly, setAmountIsReadOnly] = useState(false)
+  const [amountIsReadOnly, setAmountIsReadOnly] = useState(Boolean(request))
   const [assetOptions, setAssetOptions] = useState<AssetOption[]>([])
   const [deductFromAmount, setDeductFromAmount] = useState(false)
   const [error, setError] = useState('')
@@ -276,6 +280,7 @@ export default function SendForm() {
   // No destination at all is not a missing recipient: it issues an Arkade Cash
   // voucher. A pre-filled target (deep link, previous step) still wins.
   const isCash =
+    !request &&
     !isAssetSend &&
     !recipient.trim() &&
     !sendInfo.address &&
@@ -306,7 +311,9 @@ export default function SendForm() {
   // Prefer display-currency entry when conversion is available; otherwise
   // fall back to the wallet's bitcoin unit without reinterpreting the text.
   const currencyConversionUseful = canConvertCurrency(config.currency, toFiat, fromFiat)
-  const [entryMode, setEntryMode] = useState<InputAmountMode>(useFiat && currencyConversionUseful ? 'fiat' : 'unit')
+  const [entryMode, setEntryMode] = useState<InputAmountMode>(
+    !sendInfo.contactRequest && useFiat && currencyConversionUseful ? 'fiat' : 'unit',
+  )
   const fiatEntry = entryMode === 'fiat' && useFiat && currencyConversionUseful
 
   useEffect(() => {
@@ -597,12 +604,10 @@ export default function SendForm() {
     const { minSendable: min, maxSendable: max } = lnUrlResponse
     if (!min || !max) return
     if (min > balance) return setError(t('send.insufficientFundsForLnurl'))
-    if (min === max) {
-      setAmountIsReadOnly(true)
-    } else {
-      setAmountIsReadOnly(false)
-    }
-  }, [lnUrlResponse])
+    setAmountIsReadOnly(Boolean(request) || min === max)
+  }, [lnUrlResponse, request])
+
+  useEffect(() => setShareIdentifier(false), [lnUrlResponse, request])
 
   // check lnurl conditions
   useEffect(() => {
@@ -618,9 +623,9 @@ export default function SendForm() {
       .resolve(sendInfo.lnUrl)
       .then((conditions) => {
         if (!live) return
-        const legacyArk = (conditions as LnUrlConditions).transferAmounts?.some(
-          (method) => method.method === 'Ark' && method.available,
-        )
+        const legacyArk =
+          !request &&
+          (conditions as LnUrlConditions).transferAmounts?.some((method) => method.method === 'Ark' && method.available)
         // The top-level pair belongs to default Lightning; Arkade can offer a wider range.
         const {
           ranges: sendRanges,
@@ -628,12 +633,11 @@ export default function SendForm() {
           max,
           fixed,
         } = lnurlPayableRanges(legacyArk ? { ...conditions, paymentOptions: undefined } : conditions)
-        setAmountIsReadOnly(fixed)
-        if (fixed) {
+        setAmountIsReadOnly(Boolean(request) || fixed)
+        if (fixed && !request) {
           setSendInfo((prev) => ({ ...prev, satoshis: min }))
           setAmountTextValue(getTextValue(min))
           setValueSats(min)
-          setAmountIsReadOnly(true)
         }
         return setLnUrlResponse({ ...conditions, sendRanges, minSendable: min, maxSendable: max })
       })
@@ -650,7 +654,7 @@ export default function SendForm() {
     return () => {
       live = false
     }
-  }, [sendInfo.arkAddress, sendInfo.lnUrl])
+  }, [sendInfo.arkAddress, sendInfo.lnUrl, request])
 
   // check if user wants to send all funds
   useEffect(() => {
@@ -863,6 +867,7 @@ export default function SendForm() {
   }
 
   const handleAmountChange = (value: string) => {
+    if (request) return
     setValueSats(undefined)
     setSendAll(false)
     setAmountTextValue(value)
@@ -956,7 +961,8 @@ export default function SendForm() {
 
   // Until the field's text is parsed, sendInfo still describes the previous recipient.
   const canSaveRecipient = Boolean(
-    sendInfo.recipient === recipient &&
+    !request &&
+      sendInfo.recipient === recipient &&
       destination &&
       isReusableContact(destination) &&
       !contactForAddress(destination),
@@ -976,15 +982,38 @@ export default function SendForm() {
     setContactSheetFor(undefined)
   }
   const lnUrlArkMethodAvailable = Boolean(
-    lnUrlResponse?.transferAmounts?.some((method) => method.method === 'Ark' && method.available),
+    !request && lnUrlResponse?.transferAmounts?.some((method) => method.method === 'Ark' && method.available),
   )
+  const canShareIdentifier =
+    request &&
+    request.from.address === sendInfo.lnUrl &&
+    isContactAddress(request.from.address) &&
+    isContactAddress(request.to.address) &&
+    lnUrlResponse &&
+    offersPayerIdentifier(lnUrlResponse)
 
   const handleContinue = async () => {
+    if (
+      request &&
+      (appIntent ||
+        isAssetSend ||
+        sendInfo.address ||
+        sendInfo.invoice ||
+        request.amount !== sendInfo.satoshis ||
+        request.from.address !== recipient ||
+        (sendInfo.lnUrl
+          ? !lnUrlResponse || sendInfo.arkAddress || !isContactAddress(recipient) || recipient !== sendInfo.lnUrl
+          : recipient !== sendInfo.arkAddress))
+    )
+      return setError(t('requests.unavailable'))
     setProcessing(true)
     const satoshis = sendInfo.satoshis ?? 0
     // The recipient and amount stay editable during the awaits below; a result for either's old value is dropped.
     const target = sendInfo.lnUrl
-    const stale = () => sendInfoRef.current.lnUrl !== target || (sendInfoRef.current.satoshis ?? 0) !== satoshis
+    const stale = () =>
+      sendInfoRef.current.lnUrl !== target ||
+      (sendInfoRef.current.satoshis ?? 0) !== satoshis ||
+      sendInfoRef.current.contactRequest !== request
     try {
       if (sendInfo.lnUrl && lnUrlResponse) {
         // ?method=ark wins over the router's rails; it pays a plain Arkade send, so no receiver confirmation.
@@ -1011,16 +1040,24 @@ export default function SendForm() {
         } else {
           // The client refuses an invoice for any other amount before a solver is asked.
           if (satoshis < 1) return handleError(t('send.amountTooLow'))
-          const router = await sendRouter({ swapsOptional: true })
+          const router = await sendRouter({
+            swapsOptional: true,
+            ...(request && {
+              contactRequest: request,
+              payerIdentifier: canShareIdentifier && shareIdentifier ? request.to.address : undefined,
+            }),
+          })
+          if (stale()) return setProcessing(false)
           let pendingLnSend = await quoteLnurl(router, sendInfo.lnUrl, Number(satoshis))
           // Max means everything leaves the wallet, so a rail's fee comes out of the amount, not on top.
-          for (let tries = 0; sendAll && satoshis === liquidBalance && tries < 2; tries++) {
+          for (let tries = 0; !request && sendAll && satoshis === liquidBalance && tries < 2; tries++) {
             if (pendingLnSend.total <= liquidBalance) break
             pendingLnSend = await quoteLnurl(router, sendInfo.lnUrl, liquidBalance - pendingLnSend.fee)
           }
           if (stale()) return setProcessing(false)
           const sent = pendingLnSend.amount
           if (sent !== satoshis) {
+            if (request) return handleError(t('send.quoteForDifferentPayment'))
             setAmount(sent)
             setValueSats(sent)
             setAmountTextValue(getTextValue(sent))
@@ -1033,7 +1070,7 @@ export default function SendForm() {
       setProceed(true)
     } catch (error) {
       if (stale()) return setProcessing(false)
-      handleError(error)
+      handleError(error instanceof RequestUnavailableError ? t(error.reason) : error)
     }
   }
 
@@ -1071,6 +1108,7 @@ export default function SendForm() {
   }
 
   const handleSendAll = () => {
+    if (request) return
     if (reserveApplied) setShowReserveModal(true)
     else applySendAll()
   }
@@ -1247,24 +1285,54 @@ export default function SendForm() {
             <FlexCol gap='1.25rem' className='send-form-stack'>
               <ErrorMessage error={Boolean(error || carrierError)} text={error || carrierError} />
               <OpenInApp />
-              <InputAddress
-                disabled={processing}
-                error={recipientError}
-                focus={focus === 'recipient'}
-                label={t('send.recipientAddress')}
-                name='send-address'
-                onChange={handleRecipientChange}
-                onEnter={handleEnter}
-                openScan={() => {
-                  setKeys(false)
-                  setScan(true)
-                }}
-                value={recipient}
-              />
-              <Text smaller color='neutral-500'>
-                {isCash ? t('send.voucherDestination') : t('send.recipientOrVoucher')}
-              </Text>
-              <ContactPicker disabled={processing} onSelect={handleSelectContact} />
+              {sendInfo.contactRequest ? (
+                <FlexCol gap='0.5rem'>
+                  <InputContainer label={t('send.recipientAddress')} error={recipientError}>
+                    <input
+                      className='input'
+                      name='send-address'
+                      readOnly
+                      aria-label={t('send.recipientAddress')}
+                      value={recipient}
+                    />
+                  </InputContainer>
+                  <bdi className='wrap-anywhere'>
+                    {contactForRequest(readContacts(), sendInfo.contactRequest.from)?.name}
+                  </bdi>
+                  <bdi className='wrap-anywhere'>{sendInfo.contactRequest.note}</bdi>
+                  <Text color='neutral-500' small wrap>
+                    {t('requests.checkActivity')}
+                  </Text>
+                  {canShareIdentifier && !processing ? (
+                    <Checkbox
+                      checked={shareIdentifier}
+                      onChange={() => setShareIdentifier(!shareIdentifier)}
+                      text={t('requests.shareIdentifier', { address: sendInfo.contactRequest.to.address })}
+                    />
+                  ) : null}
+                </FlexCol>
+              ) : (
+                <>
+                  <InputAddress
+                    disabled={processing}
+                    error={recipientError}
+                    focus={focus === 'recipient'}
+                    label={t('send.recipientAddress')}
+                    name='send-address'
+                    onChange={handleRecipientChange}
+                    onEnter={handleEnter}
+                    openScan={() => {
+                      setKeys(false)
+                      setScan(true)
+                    }}
+                    value={recipient}
+                  />
+                  <Text smaller color='neutral-500'>
+                    {isCash ? t('send.voucherDestination') : t('send.recipientOrVoucher')}
+                  </Text>
+                  <ContactPicker disabled={processing} onSelect={handleSelectContact} />
+                </>
+              )}
               {canSaveRecipient ? (
                 <Checkbox checked={savingAsContact} onChange={toggleSaveAsContact} text={t('contacts.saveAsContact')} />
               ) : null}
@@ -1317,7 +1385,7 @@ export default function SendForm() {
                     )
                   })()
                 : null}
-              {verifiedAssetOptions.length > 0 || selectedAsset ? (
+              {!sendInfo.contactRequest && (verifiedAssetOptions.length > 0 || selectedAsset) ? (
                 <FlexCol gap='0.5rem' className='send-asset-field'>
                   <Text smaller color='neutral-500'>
                     {t('send.asset')}
@@ -1395,12 +1463,14 @@ export default function SendForm() {
                 <InputAmount
                   label={t('common.amount')}
                   name='send-amount'
-                  valueSats={valueSats}
+                  valueSats={sendInfo.contactRequest?.amount ?? valueSats}
                   right={<Available />}
                   onEnter={handleEnter}
                   onFocus={handleFocus}
                   onMax={handleSendAll}
-                  value={amountTextValue}
+                  value={
+                    sendInfo.contactRequest ? getTextValue(sendInfo.contactRequest.amount, false) : amountTextValue
+                  }
                   readOnly={amountIsReadOnly}
                   onChange={handleAmountChange}
                   onModeChange={handleEntryModeChange}

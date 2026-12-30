@@ -1,9 +1,10 @@
-import { useContext, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BackupContext } from '../../providers/backup'
 import './Contacts.css'
 import ArrowIcon from '../../icons/Arrow'
 import BackIcon from '../../icons/Back'
 import Button from '../../components/Button'
+import Checkbox from '../../components/Checkbox'
 import Content from '../../components/Content'
 import ErrorMessage from '../../components/Error'
 import Header from './Header'
@@ -13,6 +14,9 @@ import SheetModal from '../../components/SheetModal'
 import TransactionsList from '../../components/TransactionsList'
 import UsersRound from '../../icons/UsersRound'
 import {
+  CONTACTS_KEY,
+  GRANT_PREFIX,
+  REQUEST_KEY_PREFIX,
   contactAddressForActivity,
   contactDisplayName,
   forgetContact,
@@ -20,6 +24,7 @@ import {
   readContacts,
   readRecents,
   saveContact,
+  type Contact,
 } from '../../lib/contacts'
 import { consoleError } from '../../lib/logs'
 import { emptySendInfo, FlowContext } from '../../providers/flow'
@@ -27,6 +32,10 @@ import { NavigationContext, Pages } from '../../providers/navigation'
 import { useTranslation } from '../../providers/language'
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard'
 import { WalletContext } from '../../providers/wallet'
+import { blockedPrefix, codePrefix, parseContactCode, type ContactSession } from '../../lib/contactRequests'
+import { contactAddress } from '../../lib/contactDiscovery'
+import { ContactInbox, LinkInbox, RequestMoney, useRequestIdentity } from './ContactRequests'
+import { ContactDiscovery } from './ContactDiscovery'
 
 type EditorMode = 'new' | 'edit' | 'convert'
 
@@ -37,6 +46,16 @@ export default function Contacts() {
   const { navigate } = useContext(NavigationContext)
   const { setSendInfo } = useContext(FlowContext)
   const { txs } = useContext(WalletContext)
+  const identity = useRequestIdentity()
+  const session = identity?.session
+  const [published, setPublished] = useState<{ session: ContactSession; address: string }>()
+  const ownHandle = session && published?.session === session ? published.address : undefined
+  const publish = useCallback(
+    (address?: string) => {
+      setPublished(session && address ? { session, address } : undefined)
+    },
+    [session],
+  )
   const { t } = useTranslation()
   const copyAddress = useCopyToClipboard()
   const [contacts, setContacts] = useState(readContacts)
@@ -46,21 +65,43 @@ export default function Contacts() {
   const [mode, setMode] = useState<EditorMode>('new')
   const [address, setAddress] = useState('')
   const [name, setName] = useState('')
-  const [editTarget, setEditTarget] = useState<string>()
+  const [editContact, setEditContact] = useState<Contact>()
+  const editTarget = editContact?.address
+  const [unlink, setUnlink] = useState(false)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
   const contact = contacts.find(({ address }) => address === selected)
+  const editorVersion = useRef(0)
+
+  useLayoutEffect(() => {
+    editorVersion.current++
+  }, [selected, editing, address, name, unlink])
 
   const refresh = () => {
     setContacts(readContacts())
     setRecents(readRecents())
   }
 
+  useEffect(() => {
+    const onStorage = ({ key }: StorageEvent) => {
+      if (
+        key === null ||
+        key === CONTACTS_KEY ||
+        key.startsWith(REQUEST_KEY_PREFIX) ||
+        key.startsWith(GRANT_PREFIX) ||
+        key.startsWith(blockedPrefix)
+      )
+        refresh()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   const closeEditor = () => {
     setEditing(false)
     setAddress('')
     setName('')
-    setEditTarget(undefined)
+    setEditContact(undefined)
     setError('')
   }
 
@@ -68,7 +109,7 @@ export default function Contacts() {
     setMode(preset ? 'convert' : 'new')
     setAddress(preset ?? '')
     setName('')
-    setEditTarget(undefined)
+    setEditContact(undefined)
     setError('')
     setEditing(true)
   }
@@ -77,9 +118,10 @@ export default function Contacts() {
     const item = contacts.find((contact) => contact.address === target)
     if (!item) return
     setMode('edit')
+    setUnlink(false)
     setAddress(item.address)
     setName(item.name ?? '')
-    setEditTarget(item.address)
+    setEditContact(item)
     setError('')
     setEditing(true)
   }
@@ -92,26 +134,56 @@ export default function Contacts() {
     setError('')
   }
 
+  const contactsChanged = () => {
+    backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
+    refresh()
+  }
+  const finishChange = async (change: Promise<boolean>, target?: string) => {
+    const version = ++editorVersion.current
+    const saved = await change
+    if (saved) contactsChanged()
+    if (version !== editorVersion.current) return
+    if (!saved) {
+      const latest = readContacts()
+      setContacts(latest)
+      const current = latest.find((c) => c.address === editTarget)
+      if (editContact && (!current || current.requestGrant !== editContact.requestGrant))
+        return setError(t('contacts.permissionChanged'))
+      return setError(t('contacts.saveFailed'))
+    }
+    setSelected(target)
+    setDeleting(false)
+    closeEditor()
+  }
+
   const save = () => {
     setError('')
-    const target = address.trim()
+    const input = address.trim()
+    const code = identity && parseContactCode(input, identity.own, identity.session.network)
+    if (
+      input.startsWith(codePrefix) &&
+      (!code ||
+        (editTarget && code.address !== editTarget) ||
+        contacts.some(
+          (c) =>
+            c.requestKey &&
+            ((c.address === code.address && c.requestKey !== code.key) ||
+              (c.requestKey === code.key && c.address !== code.address)),
+        ))
+    )
+      return setError(t('requests.invalidCode'))
+    const target = code?.address ?? input
     if (!isReusableContact(target)) return setError(t('contacts.invalidAddress'))
     if (contacts.some((contact) => contact.address === target && contact.address !== editTarget)) {
       return setError(t('contacts.addressTaken'))
     }
-    if (!saveContact(target, name, editTarget)) return setError(t('contacts.saveFailed'))
-    backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
-    refresh()
-    setSelected(target)
-    closeEditor()
+    const requestKey = mode === 'edit' && unlink && target === editTarget && !code ? null : code?.key
+    const reviewedGrant = editContact ? (editContact.requestGrant ?? null) : undefined
+    return finishChange(saveContact(target, name, editTarget, requestKey, reviewedGrant), target)
   }
 
   const remove = () => {
-    if (!selected || !forgetContact(selected)) return setError(t('contacts.saveFailed'))
-    backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
-    refresh()
-    setSelected(undefined)
-    setDeleting(false)
+    if (selected) return finishChange(forgetContact(selected))
   }
 
   const send = () => {
@@ -134,6 +206,11 @@ export default function Contacts() {
       <Content>
         <Padded>
           <div className='settings-page contact-page'>
+            {identity ? (
+              <div hidden={Boolean(contact && (ownHandle || !contactAddress(contact.address)))}>
+                <ContactDiscovery session={identity.session} onChange={publish} />
+              </div>
+            ) : null}
             {contact ? (
               <>
                 <section className='contact-detail'>
@@ -175,6 +252,29 @@ export default function Contacts() {
                     </div>
                   </div>
                   <Button label={t('contacts.sendToName', { name: contactDisplayName(contact) })} onClick={send} />
+                  {identity && contactAddress(contact.address) ? (
+                    ownHandle ? (
+                      contact.requestKey ? (
+                        <RequestMoney
+                          key={contact.requestGrant}
+                          identity={{ session: identity.session, own: { ...identity.own, address: ownHandle } }}
+                          contact={contact}
+                        />
+                      ) : (
+                        <LinkInbox
+                          key={contact.address}
+                          session={identity.session}
+                          own={ownHandle}
+                          target={contact}
+                          onLinked={contactsChanged}
+                        />
+                      )
+                    ) : (
+                      <p className='contact-request-help'>{t('requests.enableFirst')}</p>
+                    )
+                  ) : identity ? (
+                    <RequestMoney key={contact.requestGrant ?? contact.address} identity={identity} contact={contact} />
+                  ) : null}
                   <div className='contact-detail-actions'>
                     <Button label={t('contacts.edit')} secondary onClick={() => openEdit(contact.address)} />
                     <Button
@@ -196,6 +296,15 @@ export default function Contacts() {
               </>
             ) : (
               <>
+                {identity ? (
+                  <ContactInbox
+                    key={identity.own.key + identity.own.address}
+                    identity={identity}
+                    contacts={contacts}
+                    handle={ownHandle}
+                    onLinked={contactsChanged}
+                  />
+                ) : null}
                 <section className='settings-section'>
                   <div className='contact-section-head'>
                     <p className='settings-section-label'>{t('contacts.saved')}</p>
@@ -299,6 +408,13 @@ export default function Contacts() {
               rows={3}
             />
           </InputContainer>
+          {editContact?.requestKey && address.trim() === editTarget ? (
+            <Checkbox text={t('requests.allow')} checked={!unlink} onChange={() => setUnlink(!unlink)} />
+          ) : identity ? (
+            <p className='contact-request-help'>
+              {address.trim().startsWith(codePrefix) ? t('requests.verify') : t('requests.paste')}
+            </p>
+          ) : null}
           <Button label={t('contacts.save')} onClick={save} />
           <Button label={t('common.cancel')} secondary onClick={closeEditor} />
         </div>

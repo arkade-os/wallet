@@ -1,4 +1,16 @@
-import { useContext, useEffect, useState } from 'react'
+import {
+  decision,
+  payLnurlRequest,
+  payRequest,
+  requestDeadline,
+  RequestChangeError,
+  RequestHistoryError,
+  RequestUnavailableError,
+} from '../../../lib/contactRequests'
+import { isContactAddress } from '../../../lib/contactDiscovery'
+import { withSendLock } from '../../../lib/sendLock'
+import { sameContactGeneration, trackContactPayment } from '../../../lib/contactLock'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { FlowContext } from '../../../providers/flow'
@@ -14,9 +26,11 @@ import { defaultFee } from '../../../lib/constants'
 import { prettyNumber } from '../../../lib/format'
 import Content from '../../../components/Content'
 import FlexCol from '../../../components/FlexCol'
+import Text from '../../../components/Text'
 import { operatorErrorText, InsufficientFundsError, maxCollaborativeExit, sendOffChain } from '../../../lib/operator'
 import {
   ASSET_RAIL,
+  LIGHTNING_RAIL,
   LNURL_ARKADE_RAIL,
   ONCHAIN_ROUTE_LOG,
   ONCHAIN_SWAP_RAIL,
@@ -38,15 +52,44 @@ import { FeesContext } from '../../../providers/fees'
 import { buildTransactionAmountDisplay } from '../../../lib/transactionAmountDisplay'
 import { useAmountDisplayContext } from '../../../hooks/useTransactionAmountDisplay'
 import TransactionAmountSummary from '../../../components/TransactionAmountSummary'
-import { saveTransactionActivityMetadata } from '../../../lib/storage'
+import { readWalletFromStorage, saveTransactionActivityMetadata } from '../../../lib/storage'
 import { lnurlSends, recordLnurlSend, watchLnurlConfirmation } from '../../../lib/lnurlSends'
 import { useTranslation } from '../../../providers/language'
-import { readContacts, rememberSentDestination } from '../../../lib/contacts'
+import {
+  contactForAddress,
+  readContacts,
+  rememberSentDestination,
+  saveNewContact,
+  sendDestination,
+} from '../../../lib/contacts'
 import { BackupContext } from '../../../providers/backup'
+
+type Review = DetailsProps & { railId?: string }
+
+function matchesRequestQuote(quote: RouteQuote, details: Review, target: string) {
+  const meta = lnurlQuoteMeta(quote)
+  return (
+    !quote.assets &&
+    isLnurlRail(quote.railId) &&
+    quote.railId === details.railId &&
+    meta?.target === target &&
+    meta.via === (quote.railId === LNURL_ARKADE_RAIL ? 'ark' : LIGHTNING_RAIL) &&
+    quote.amount === details.satoshis &&
+    quote.fee === details.fees &&
+    Number.isSafeInteger(quote.total) &&
+    quote.total === details.total &&
+    quote.total === quote.amount + quote.fee &&
+    [quote.validUntil, quote.meta?.expiresAt].every(
+      (expiry) =>
+        expiry === undefined ||
+        (typeof expiry === 'number' && Number.isSafeInteger(expiry) && expiry > Date.now() / 1000),
+    )
+  )
+}
 
 export default function SendDetails() {
   const displayContext = useAmountDisplayContext()
-  const { navigate } = useContext(NavigationContext)
+  const { navigate, replace } = useContext(NavigationContext)
   const { appIntent, sendInfo, setAppIntent, setSendInfo } = useContext(FlowContext)
   const { calcOnchainOutputFee, intentFee } = useContext(FeesContext)
   const isAssetSend = Boolean(sendInfo.account || sendInfo.assets?.length)
@@ -54,6 +97,7 @@ export default function SendDetails() {
   const {
     assetMetadataCache,
     availableBalance,
+    contactSession,
     balance,
     reloadWallet,
     svcWallet,
@@ -76,14 +120,33 @@ export default function SendDetails() {
   const assetAmountValue = sendInfo.account?.amount ?? sendInfo.assets?.[0]?.amount ?? BigInt(0)
 
   const [buttonLabel, setButtonLabel] = useState('')
-  const [details, setDetails] = useState<DetailsProps>()
+  const [details, setDetails] = useState<Review>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pricing, setPricing] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendDone, setSendDone] = useState(false)
+  const [afterPayment, setAfterPayment] = useState<'accepted' | 'unsaved' | 'retrying' | 'skipped' | 'walletChanged'>()
+  const paymentWallet = useRef<{ isCurrent: () => boolean; ownsReceipt: () => boolean; canSave: boolean }>()
+  const saveAsContact =
+    sendInfo.saveAsContact && sendInfo.saveAsContact.address === sendDestination(sendInfo)
+      ? sendInfo.saveAsContact
+      : undefined
+  const paid = Boolean(afterPayment)
+
+  useLayoutEffect(() => {
+    // Drop the signing form from browser history while an optional save is pending.
+    if (paid) replace(Pages.SendDetails, Pages.Wallet)
+  }, [paid, replace])
 
   const { address, arkAddress, invoice, lnUrl, pendingLnSend, satoshis } = sendInfo
+  const reviewing = useRef<typeof sendInfo>()
+  useLayoutEffect(() => {
+    reviewing.current = sendInfo
+    return () => {
+      reviewing.current = undefined
+    }
+  }, [sendInfo])
   const lnurlRoute = Boolean(lnUrl && pendingLnSend && isLnurlRail(pendingLnSend.railId))
   const amountDisplay = buildTransactionAmountDisplay({
     ...displayContext,
@@ -172,6 +235,7 @@ export default function SendDetails() {
       destination,
       direction,
       fees,
+      railId: pendingLnSend?.railId,
       satoshis: amount,
       total,
     })
@@ -231,13 +295,31 @@ export default function SendDetails() {
     }
   }, [pricing, details?.destination, details?.satoshis])
 
+  const stillCurrent = () => {
+    if (!paymentWallet.current || paymentWallet.current.isCurrent()) return true
+    setAfterPayment('walletChanged')
+    setSending(false)
+    return false
+  }
+
   const handleTxid = (txid: string) => {
+    if (!stillCurrent()) return
     if (!txid) return handleError(t('send.errorSendingTransaction'))
-    rememberDestination()
-    saveTransactionActivityMetadata(txid, {
-      destination: details?.destination,
-      networkFee: details?.fees,
-    })
+    setSendInfo({ ...sendInfo, total: details?.total, txid })
+    void recordPayment(txid, details?.fees)
+  }
+
+  const backUpSavedContact = () =>
+    backupContacts(readContacts()).catch(() => console.error('Failed to back up contacts'))
+
+  const recordPayment = async (txid?: string, networkFee?: number) => {
+    const skipSave = paymentWallet.current?.canSave === false
+    try {
+      if (txid) saveTransactionActivityMetadata(txid, { destination: details?.destination, networkFee })
+    } catch {
+      // The payment is final and the wallet logger needs the same storage.
+      console.error('Failed to save transaction activity metadata')
+    }
     // Refresh now instead of waiting on the worker's VTXO_UPDATE broadcast:
     // that message rides on the indexer subscription, and for a transaction
     // this wallet submitted itself it can arrive late or not at all, leaving
@@ -245,16 +327,25 @@ export default function SendDetails() {
     // The worker persists the spent inputs and the change VTXO before it hands
     // back the txid, so its cache is already current — and the metadata saved
     // just above is what the refreshed history grafts onto this row.
-    reloadWallet().catch(consoleError)
-    setSendInfo({ ...sendInfo, total: details?.total, txid })
+    reloadWallet().catch(() => console.error('Failed to refresh wallet after payment'))
+    if (skipSave) return setAfterPayment('skipped')
+    if (paymentWallet.current) setAfterPayment('accepted')
+    if (!saveAsContact) setSendDone(true)
+    const saved = await rememberSentDestination(sendInfo, Date.now(), contactSession?.signal)
+    if (!saveAsContact || !stillCurrent()) return
+    if (!saved && !contactForAddress(saveAsContact.address)) return setAfterPayment('unsaved')
+    if (saved) void backUpSavedContact()
     setSendDone(true)
   }
 
-  /** Every reusable destination becomes a recent; only the opt-in tick makes
-   *  it a contact, so the list stays a choice rather than a side effect. */
-  const rememberDestination = () => {
-    if (!rememberSentDestination(sendInfo)) return
-    backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
+  const retryContact = async () => {
+    if (!saveAsContact || afterPayment !== 'unsaved' || !stillCurrent()) return
+    setAfterPayment('retrying')
+    const saved = await saveNewContact(saveAsContact.address, saveAsContact.name, contactSession?.signal)
+    if (!stillCurrent()) return
+    if (saved) void backUpSavedContact()
+    if (saved || contactForAddress(saveAsContact.address)) replace(Pages.SendSuccess, Pages.Wallet)
+    else setAfterPayment('unsaved')
   }
 
   /** Unlike {@link handleTxid} a missing txid is not an error: the solver rail
@@ -265,11 +356,7 @@ export default function SendDetails() {
    *  txid, so anything else would never be looked up. What made this miss was
    *  WHEN it ran — on the terminal outcome, minutes after the user had gone. */
   const handleSent = (txid: string | undefined, total: number, fee: number, railId: string, swapId?: string) => {
-    rememberDestination()
-    if (txid) {
-      saveTransactionActivityMetadata(txid, { destination: details?.destination, networkFee: fee })
-    }
-    reloadWallet().catch(consoleError)
+    if (!stillCurrent()) return
     if (
       railId === ONCHAIN_SWAP_RAIL &&
       appIntent?.status === 'send' &&
@@ -280,12 +367,16 @@ export default function SendDetails() {
       setAppIntent({ ...appIntent, committedOnchain: { swapId, fundingTxid: txid } })
     }
     setSendInfo({ ...sendInfo, total, txid, railId, swapId })
-    setSendDone(true)
+    void recordPayment(txid, fee)
   }
 
   const handleExitComplete = () => {
+    if (paid) {
+      if (stillCurrent()) replace(Pages.SendSuccess, Pages.Wallet)
+      return
+    }
     if (error) return setSending(false)
-    else navigate(Pages.SendSuccess)
+    navigate(Pages.SendSuccess)
   }
 
   const handleError = (err: any) => {
@@ -311,20 +402,24 @@ export default function SendDetails() {
     const lnurlMeta = lnurlQuoteMeta(quote)
     if (lnurlMeta?.target !== target || quote.amount !== satoshis)
       return handleError(t('send.quoteForDifferentPayment'))
+    const ownsReceipt = sendInfo.contactRequest ? paymentWallet.current?.ownsReceipt : undefined
     const handle = await quote.send()
-    recordLnurlSend(handle, quote, target)
+    recordLnurlSend(handle, quote, target, ownsReceipt)
     const result = await fundedResult(handle)
+    const txid = !ownsReceipt || ownsReceipt() ? result?.txid : undefined
     // A rail whose destination cannot identify the payment supplies no verify
     // URL, and absence is "no answer available" rather than a failure.
-    if (result?.txid && lnurlMeta.verify)
+    if (txid && lnurlMeta.verify)
       watchLnurlConfirmation(
-        result.txid,
+        txid,
         lnurlMeta.verify,
         lnurlMeta.verifyBatch,
-        lnurlSends().find((sent) => sent.txid === result.txid)?.createdAt,
+        lnurlSends().find((sent) => sent.txid === txid)?.createdAt,
         lnurlMeta.expect,
       )
-    handleSent(result?.txid, quote.total, quote.fee, quote.railId)
+    if (!sendInfo.contactRequest || reviewing.current === sendInfo)
+      handleSent(txid, quote.total, quote.fee, quote.railId)
+    return txid
   }
 
   /** One rail and no counterparty; routed so every branch here has one shape. */
@@ -390,7 +485,7 @@ export default function SendDetails() {
   }
 
   const handleContinue = async () => {
-    if (!details || !svcWallet || pricing || operatorError) return
+    if (!details || !svcWallet || sending || paid || pricing || operatorError) return
     if (!isAssetSend && (!details.total || !details.satoshis)) return
     if (isAssetSend && !arkAddress) {
       setError(t('send.assetsOnlyToArkade'))
@@ -400,35 +495,166 @@ export default function SendDetails() {
     setNotice('')
     setSending(true)
 
+    try {
+      const mode = sendInfo.contactRequest ? 'exclusive' : 'shared'
+      await withSendLock(
+        mode,
+        () => submit(details, svcWallet),
+        (reason) => {
+          setNotice(reason === 'busy' ? t('send.paymentInProgress') : t('requests.unavailable'))
+          setSending(false)
+        },
+      )
+    } catch (error) {
+      handleError(error)
+    }
+  }
+
+  const submit = async (details: Review, wallet: NonNullable<typeof svcWallet>) => {
+    const request = sendInfo.contactRequest
+    if (request || saveAsContact) {
+      const owner = readWalletFromStorage()?.pubkey
+      const current = await trackContactPayment()
+      if (!current && request) {
+        setNotice(t('requests.historyUnavailable'))
+        return setSending(false)
+      }
+      const ownsReceipt = () =>
+        owner === readWalletFromStorage()?.pubkey && (current ? current() : sameContactGeneration(null))
+      paymentWallet.current = {
+        canSave: false,
+        ownsReceipt,
+        isCurrent: () => !contactSession?.signal.aborted && ownsReceipt(),
+      }
+      if (!stillCurrent()) return
+      paymentWallet.current.canSave = Boolean(current)
+    }
+    if (request) {
+      try {
+        if (
+          !contactSession ||
+          contactSession.network !== operatorInfo.network ||
+          appIntent ||
+          isAssetSend ||
+          address ||
+          invoice ||
+          request.from.address !== details.destination ||
+          request.amount !== details.satoshis ||
+          request.amount !== satoshis
+        )
+          throw new RequestUnavailableError()
+        if (isContactAddress(request.from.address)) {
+          if (
+            !pendingLnSend ||
+            arkAddress ||
+            !lnUrl ||
+            request.from.address !== lnUrl ||
+            sendInfo.recipient !== lnUrl ||
+            !isContactAddress(request.to.address) ||
+            !vtxoTxsAllowed()
+          )
+            throw new RequestUnavailableError()
+          const arkade = pendingLnSend.railId === LNURL_ARKADE_RAIL
+          const valid = () =>
+            reviewing.current === sendInfo &&
+            paymentWallet.current?.isCurrent() === true &&
+            (!arkade || (pendingLnSend.validUntil === requestDeadline(request) && pendingLnSend.fee === 0)) &&
+            matchesRequestQuote(pendingLnSend, details, lnUrl)
+          if (!valid()) throw new RequestUnavailableError()
+          return await payLnurlRequest(
+            request,
+            contactSession,
+            () => payLnurl(pendingLnSend, lnUrl),
+            valid,
+            arkade ? { wallet, limits: operatorInfo } : undefined,
+          )
+        }
+        if (lnUrl || pendingLnSend || request.from.address !== arkAddress || request.amount !== details.total)
+          throw new RequestUnavailableError()
+        const txid = await payRequest(request, contactSession, wallet, operatorInfo)
+        if (!txid) {
+          if (stillCurrent()) handleError(t('requests.submitted'))
+          return
+        }
+        return handleTxid(txid)
+      } catch (error) {
+        const state = decision(request)
+        if (state === 'historyUnavailable' || error instanceof RequestHistoryError) {
+          setNotice(t('requests.historyUnavailable'))
+          return setSending(false)
+        }
+        if (error instanceof RequestChangeError) return handleError(t('requests.change'))
+        if (error instanceof RequestUnavailableError) return handleError(t(error.reason))
+        return handleError(state === 'submitted' ? t('requests.submitted') : error)
+      }
+    }
+
     if (isAssetSend && arkAddress) {
       if (!sendInfo.assets || sendInfo.assets.length === 0) return handleError('Missing assets list')
-      payAssets(arkAddress, sendInfo.assets).catch(handleError)
+      return payAssets(arkAddress, sendInfo.assets)
     } else if (lnurlRoute && details.destination === lnUrl) {
-      payLnurl(pendingLnSend!, lnUrl!).catch(handleError)
+      return payLnurl(pendingLnSend!, lnUrl!)
     } else if (lnurlRoute && !address) {
       return handleError(t('send.sendingOffchainNotAllowed'))
     } else if (arkAddress) {
       if (!details.total) return handleError(t('send.missingTotalAmount'))
-      sendOffChain(svcWallet, details.total, arkAddress)
-        .then((txId: string) => handleTxid(txId))
-        .catch(handleError)
+      return sendOffChain(wallet, details.total, arkAddress).then(handleTxid)
     } else if (invoice && pendingLnSend) {
       // RFQ Lightning send. The address the rail funds is the wallet's OWN
       // derivation of the lockup covenant (the client refuses a mismatched
       // quote), so funding it IS the acceptance — no further message exists.
-      payLightning(pendingLnSend, invoice).catch(handleError)
+      return payLightning(pendingLnSend, invoice)
     } else if (address) {
       if (!details.total) return handleError(t('send.missingTotalAmount'))
       if (!details.satoshis) return handleError(t('send.missingSatoshisAmount'))
       // Blanked by the limit, not by routing: every rail fails `quoteIsForThisSend`.
       if (!details.destination) return handleError('On-chain sends are not permitted on this account')
-      payOnchain(address, details).catch(handleError)
+      return payOnchain(address, details)
     }
+  }
+
+  if (afterPayment && afterPayment !== 'accepted') {
+    const changed = afterPayment === 'walletChanged'
+    const retrying = afterPayment === 'retrying'
+    const skipped = afterPayment === 'skipped'
+    return (
+      <>
+        <Header text={changed ? t('send.title') : t('transaction.success')} />
+        <Content>
+          <Padded>
+            <div role='status'>
+              <Text centered wrap>
+                {changed
+                  ? t('requests.walletChanged')
+                  : skipped
+                    ? t('send.contactSaveUnavailable')
+                    : t('send.contactNotSaved')}
+              </Text>
+            </div>
+          </Padded>
+        </Content>
+        <ButtonsOnBottom>
+          {changed ? (
+            <Button label={t('requests.done')} onClick={() => navigate(Pages.Wallet)} />
+          ) : (
+            <>
+              {!skipped && <Button label={t('send.retryContact')} onClick={retryContact} loading={retrying} />}
+              <Button
+                label={t('common.continue')}
+                secondary={!skipped}
+                disabled={retrying}
+                onClick={handleExitComplete}
+              />
+            </>
+          )}
+        </ButtonsOnBottom>
+      </>
+    )
   }
 
   return (
     <>
-      <Header text={t('send.signTransaction')} back />
+      <Header text={t('send.signTransaction')} back={!sending || !(saveAsContact || sendInfo.contactRequest)} />
       <Content>
         {sending ? (
           <LoadingLogo

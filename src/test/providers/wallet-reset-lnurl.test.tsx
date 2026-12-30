@@ -1,6 +1,7 @@
 import { act, render } from '@testing-library/react'
 import { useContext } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { makeHandle } from '@arkade-os/sdk'
 import { LNURL_LIGHTNING_RAIL } from '@arkade-os/lnurl-client/arkade'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
@@ -85,6 +86,21 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps the newly opened wallet authenticated and closes the contact inbox at lock', async () => {
+  await renderWallet()
+  expect(wallet.authState).toBe('authenticated')
+  expect(wallet.contactSession).toBeUndefined()
+  act(() => wallet.dismissLoadError())
+  expect(wallet.contactSession).toBeDefined()
+  const session = wallet.contactSession!
+  expect(session.signal.aborted).toBe(false)
+  await act(async () => {
+    await wallet.lockWallet()
+  })
+  expect(session.signal.aborted).toBe(true)
+  expect(wallet.contactSession).toBeUndefined()
+})
+
 describe('wallet LNURL destination refresh', () => {
   it('binds what getAddress() answers, the Executor twin once renewal is registered', async () => {
     mocks.service.getAddress.mockResolvedValue('ark1twin')
@@ -138,6 +154,67 @@ describe('wallet LNURL destination refresh', () => {
 })
 
 describe('wallet reset LNURL boundary', () => {
+  it('checks contact storage before purging preimages or stopping the inbox', async () => {
+    await renderWallet()
+    act(() => wallet.dismissLoadError())
+    const session = wallet.contactSession!
+    const request = async (_name: string, run: () => void) => run()
+    vi.stubGlobal('navigator', { serviceWorker: navigator.serviceWorker, locks: { request } })
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        throw new Error('revision database unavailable')
+      },
+    })
+    await expect(wallet.resetWallet()).rejects.toThrow('revision database unavailable')
+    expect(mocks.purge).not.toHaveBeenCalled()
+    expect(session.signal.aborted).toBe(false)
+    expect(navigator.serviceWorker.removeEventListener).not.toHaveBeenCalled()
+    expect(mocks.service.clear).not.toHaveBeenCalled()
+  })
+
+  it('finishes service cleanup and allows retry if the revision commit fails after the purge', async () => {
+    await renderWallet()
+    localStorage.setItem('reset-marker', 'to be removed')
+    const request = async (_name: string, run: () => void) => run()
+    vi.stubGlobal('navigator', { serviceWorker: navigator.serviceWorker, locks: { request } })
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    mocks.purge.mockImplementationOnce(async () => {
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+        throw new Error('post-clear failure')
+      })
+    })
+    await act(async () => {
+      await expect(wallet.resetWallet()).rejects.toThrow('post-clear failure')
+    })
+    expect(localStorage.getItem('reset-marker')).toBeNull()
+    expect(wallet.resetIncomplete).toBe(true)
+    expect(mocks.service.clear).toHaveBeenCalledOnce()
+    expect(mocks.service.walletRepository.clear).toHaveBeenCalledOnce()
+    expect(mocks.service.contractRepository.clear).toHaveBeenCalledOnce()
+    await act(() => wallet.resetWallet())
+    expect(mocks.service.contractRepository.clear).toHaveBeenCalledTimes(2)
+    expect(wallet.resetIncomplete).toBe(false)
+  })
+
+  it('attempts both repository clears if the worker fails and preserves the failure for retry', async () => {
+    await renderWallet()
+    act(() => wallet.dismissLoadError())
+    expect(wallet.dataReady).toBe(true)
+    mocks.service.clear.mockRejectedValueOnce(new Error('worker clear failed'))
+    await act(async () => {
+      await expect(wallet.resetWallet()).rejects.toThrow('worker clear failed')
+    })
+    expect(mocks.service.walletRepository.clear).toHaveBeenCalledOnce()
+    expect(mocks.service.contractRepository.clear).toHaveBeenCalledOnce()
+    expect(wallet.dataReady).toBe(false)
+    expect(wallet.resetIncomplete).toBe(true)
+    mocks.purge.mockRejectedValueOnce(new Error('retry failed'))
+    await expect(wallet.resetWallet()).rejects.toThrow('retry failed')
+    expect(wallet.resetIncomplete).toBe(true)
+    await act(() => wallet.resetWallet())
+    expect(mocks.service.clear).toHaveBeenCalledTimes(2)
+    expect(wallet.resetIncomplete).toBe(false)
+  })
   it('leaves persisted wallet and service repositories intact when the preimage purge fails', async () => {
     await renderWallet()
     localStorage.setItem('reset-marker', 'wallet intact')
@@ -153,15 +230,24 @@ describe('wallet reset LNURL boundary', () => {
 
   it('keeps the wallet listening for balance updates when the preimage purge fails', async () => {
     await renderWallet()
+    act(() => wallet.dismissLoadError())
+    const session = wallet.contactSession!
     mocks.purge.mockRejectedValueOnce(new Error('preimage purge failed'))
 
-    await expect(wallet.resetWallet()).rejects.toThrow('preimage purge failed')
+    await act(async () => {
+      await expect(wallet.resetWallet()).rejects.toThrow('preimage purge failed')
+    })
 
+    expect(session.signal.aborted).toBe(false)
+    expect(wallet.contactSession).toBe(session)
+    expect(wallet.resetIncomplete).toBe(false)
     expect(navigator.serviceWorker.removeEventListener).not.toHaveBeenCalled()
   })
 
   it('invalidates old send subscriptions after purge and before localStorage is cleared', async () => {
     await renderWallet()
+    act(() => wallet.dismissLoadError())
+    const session = wallet.contactSession!
     const order: string[] = []
     mocks.purge.mockImplementationOnce(async () => {
       order.push('purge')
@@ -185,6 +271,7 @@ describe('wallet reset LNURL boundary', () => {
     emit({ status: 'sent', result: { railId: LNURL_LIGHTNING_RAIL, txid: 'old-send' } })
     const clear = localStorage.clear.bind(localStorage)
     vi.spyOn(Storage.prototype, 'clear').mockImplementation(() => {
+      expect(session.signal.aborted).toBe(true)
       order.push('storage clear')
       clear()
       emit({ status: 'settled', result: { railId: LNURL_LIGHTNING_RAIL, txid: 'old-send', preimage: 'ab'.repeat(32) } })

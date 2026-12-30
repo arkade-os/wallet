@@ -335,7 +335,7 @@ describe('Transaction screen', () => {
     fireEvent.change(screen.getByLabelText('Name (optional)'), { target: { value: 'Alice' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save contact' }))
 
-    expect(readContacts()).toMatchObject([{ address, name: 'Alice' }])
+    await waitFor(() => expect(readContacts()).toMatchObject([{ address, name: 'Alice' }]))
     expect(screen.queryByRole('button', { name: 'Save as contact' })).not.toBeInTheDocument()
     expect(screen.getByText('Alice')).toBeInTheDocument()
     expect(screen.queryByTestId('sheet-modal')).not.toBeInTheDocument()
@@ -343,9 +343,9 @@ describe('Transaction screen', () => {
     await waitFor(() => expect(console.error).toHaveBeenCalledWith('failed to backup contacts: Relay unavailable'))
   })
 
-  it('badges a destination that is already a saved contact', () => {
+  it('badges a destination that is already a saved contact', async () => {
     const address = 'bob@pay.example'
-    saveContact(address, 'Bob')
+    await saveContact(address, 'Bob')
     const sentTx = {
       ...mockTxInfo,
       boardingTxid: '',

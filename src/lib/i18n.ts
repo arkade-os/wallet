@@ -255,6 +255,59 @@ export const translations = {
       toggleVisibility: 'Toggle visibility',
       unexpectedError: 'The app ran into an unexpected error',
     },
+    requests: {
+      title: 'Payment requests',
+      discoveryTitle: 'Requests by Lightning address',
+      discoveryInfo:
+        'Enabling requests links your public inbox key and Nostr relays to this address. You choose whose requests to accept.',
+      discoveryEnable: 'Enable requests',
+      discoveryDisable: 'Disable requests',
+      discoveryOther: 'This address lists another inbox. Disable it before connecting this wallet.',
+      discoveryError: 'Could not confirm your request settings. Try again to check their status.',
+      myCode: 'My code',
+      paste: 'You can also paste a request code from a trusted contact here.',
+      verify:
+        'Verify the entire code with your contact. Saving it enables requests on this device. After restoring, exchange codes again.',
+      invalidCode: 'Check the code, network and saved address. A different code needs a new contact.',
+      ask: 'Request payment',
+      allow: 'Allow payment requests with this contact',
+      from: 'Request from {name}',
+      sent: 'A relay accepted the request. Delivery and payment are still unconfirmed.',
+      done: 'Done',
+      amount: 'Amount in sats',
+      note: 'Note (optional)',
+      expires: 'Expires in 7 days. Both people must save each other’s code.',
+      failed: 'Could not confirm delivery. Check with your contact before trying again.',
+      send: 'Send request',
+      share: 'Only share with people you trust. This code contains your Arkade address and public inbox key.',
+      copy: 'Copy code',
+      shareIdentifier: 'Share {address} with the recipient’s provider when I continue, before signing',
+      link: 'Allow requests',
+      linkHelp: 'Check this Lightning address for an inbox and allow requests from it.',
+      linkError: 'Could not verify this inbox. Check both addresses or exchange codes for an Arkade contact.',
+      enableFirst: 'Enable requests for your Lightning address in Contacts first.',
+      firstRequest: 'New sender · unverified',
+      accept: 'Verify and save contact',
+      acceptHelp:
+        'Checking this address contacts its provider. Saving allows requests. Each payment needs your signature.',
+      block: 'Block sender',
+      lnExpires: 'Expires in 7 days. Your Lightning address is included in the encrypted request.',
+      setup: 'Save a Lightning address to set up requests, or exchange codes for direct Arkade payments.',
+      offline: 'Inbox offline · Retry',
+      partial: 'History incomplete · Retry',
+      empty: 'No recent requests',
+      unavailable: 'Request unavailable or changed. Check your payment history.',
+      paid: 'Paid',
+      submitted: 'Payment unconfirmed. Check Activity before paying again.',
+      checkActivity:
+        'Paid requests can reappear after you restore your wallet or switch devices. Check Activity before paying.',
+      historyUnavailable: 'Request history is unavailable on this device. Check Activity before paying.',
+      cooldown: 'Wait a few seconds before sending another request to this contact.',
+      walletChanged: 'The wallet changed during payment. Check Activity in the original wallet before paying again.',
+      change: 'The wallet cannot make change for this payment. Add funds and try again.',
+      decline: 'Decline',
+      review: 'Review',
+    },
     contacts: {
       addNew: 'New contact',
       addressTaken: 'That address is already saved as another contact',
@@ -277,7 +330,8 @@ export const translations = {
       recentsEmpty: 'Payees you send to appear here, ready to be saved.',
       save: 'Save contact',
       saveAsContact: 'Save this payee as a contact',
-      saveFailed: 'Could not save contact. Storage is full or unavailable.',
+      saveFailed: 'Could not save contact. Check available storage, reload this tab and try again.',
+      permissionChanged: 'Request permissions changed. Close this form and edit the contact again to review them.',
       saved: 'Saved contacts',
       sendTo: 'Send to a contact',
       sendToName: 'Send to {name}',
@@ -363,6 +417,13 @@ export const translations = {
       restoreSuccessText: 'Your wallet, settings and swaps have been successfully restored.',
       restoreWallet: 'Restore wallet',
       restoringWallet: 'Restoring wallet...',
+      contactsMissing:
+        'We found a backup but couldn’t save your contacts on this device. Check available storage and try again.',
+      contactsUnreadable:
+        'We couldn’t read the contacts on this device. Check browser storage, then restart setup and enter your recovery phrase or key again.',
+      restartSetup: 'Restart wallet setup',
+      retryContacts: 'Retry restoring contacts',
+      skipContacts: 'Continue without contacts',
       rotateReceiveAddresses: 'Rotate receive addresses',
       rotateReceiveSubtext:
         'Derive a fresh address for every incoming payment (HD wallet). Improves on-chain privacy. Best used with Nostr backup enabled so rotated addresses are recoverable on restore. For advanced users.',
@@ -587,6 +648,11 @@ export const translations = {
       tryAgain: 'Try again',
     },
     send: {
+      contactNotSaved:
+        'Your payment was submitted, but the contact wasn’t saved. You can try saving the contact again without sending another payment.',
+      retryContact: 'Retry saving contact',
+      contactSaveUnavailable:
+        'Your payment was submitted, but the contact wasn’t saved. Add the payee in Contacts when storage is available.',
       amountAboveLnurlMax: 'Amount above LNURL max limit',
       amountAboveMax: 'Amount above max limit',
       amountBelowLnurlMin: 'Amount below LNURL min limit',
@@ -606,6 +672,7 @@ export const translations = {
       directionSendingAssets: 'Sending assets',
       errorSendingTransaction: 'Error sending transaction',
       feeChanged: 'The network fee changed. Review the new total and tap to sign again.',
+      paymentInProgress: 'Another payment is in progress. Try again when it finishes.',
       feesDeductedFromAmount: 'Fees will be deducted from the amount sent',
       gettingQuote: 'Getting quote',
       insufficientAssetBalance: 'Insufficient asset balance',
@@ -724,7 +791,8 @@ export const translations = {
       receiveViaTokens: 'Accept tokens',
       receiveViaTokensSubtext:
         'With an amount set, payers can also send {units}, which a third party swaps to Arkade BTC.',
-      resetFailed: 'Could not reset the wallet. Some data may have been cleared — close any other tabs and try again.',
+      resetFailed:
+        'Could not reset the wallet. Some data may have been cleared. Close other wallet tabs and retry. If reset keeps failing, verify your backup, close all wallet tabs and clear site data for this wallet in your browser settings.',
       resetWallet: 'Reset wallet',
       sameOperator: 'Same operator',
       secureChat: 'Secure Chat',
@@ -1329,6 +1397,64 @@ export const translations = {
       toggleVisibility: 'Cambiar visibilidad',
       unexpectedError: 'La app encontró un error inesperado',
     },
+    requests: {
+      title: 'Solicitudes de pago',
+      discoveryTitle: 'Solicitudes por dirección Lightning',
+      discoveryInfo:
+        'Al activar las solicitudes, la clave pública de tu buzón y tus relés de Nostr quedan vinculados a esta dirección. Tú decides de quién aceptar solicitudes.',
+      discoveryEnable: 'Activar solicitudes',
+      discoveryDisable: 'Desactivar solicitudes',
+      discoveryOther: 'Esta dirección tiene otro buzón. Desactívalo antes de conectar esta wallet.',
+      discoveryError: 'No se pudo confirmar la configuración de las solicitudes. Vuelve a intentarlo para comprobarla.',
+      myCode: 'Mi código',
+      paste: 'También puedes pegar aquí el código de solicitud de un contacto de confianza.',
+      verify:
+        'Verifica el código completo con tu contacto. Al guardarlo habilitas las solicitudes en este dispositivo. Tras restaurar la wallet, intercambiad los códigos de nuevo.',
+      invalidCode:
+        'Comprueba el código, la red y la dirección guardada. Un código diferente requiere un nuevo contacto.',
+      ask: 'Solicitar pago',
+      allow: 'Permitir solicitudes de pago con este contacto',
+      from: 'Solicitar a {name}',
+      sent: 'Un relé aceptó la solicitud. La entrega y el pago siguen sin confirmar.',
+      done: 'Listo',
+      amount: 'Importe en sats',
+      note: 'Nota (opcional)',
+      expires: 'Caduca en 7 días. Ambos deben guardar el código del otro.',
+      failed: 'No se pudo confirmar la entrega. Consulta con tu contacto antes de volver a intentarlo.',
+      send: 'Enviar solicitud',
+      share:
+        'Compártelo solo con personas de confianza. Contiene tu dirección de Arkade y la clave pública de tu buzón.',
+      copy: 'Copiar código',
+      shareIdentifier: 'Compartir {address} con el proveedor del destinatario al continuar, antes de firmar',
+      link: 'Permitir solicitudes',
+      linkHelp: 'Comprueba si esta dirección Lightning tiene buzón y permite recibir sus solicitudes.',
+      linkError:
+        'No se pudo verificar el buzón. Comprueba ambas direcciones o intercambia códigos para un contacto Arkade.',
+      enableFirst: 'Primero activa las solicitudes para tu dirección Lightning en Contactos.',
+      firstRequest: 'Nuevo remitente · sin verificar',
+      accept: 'Verificar y guardar contacto',
+      acceptHelp: 'La verificación consulta a su proveedor. Guardar permite solicitudes. Cada pago requiere tu firma.',
+      block: 'Bloquear remitente',
+      lnExpires: 'Caduca en 7 días. La solicitud cifrada incluye tu dirección Lightning.',
+      setup:
+        'Guarda una dirección Lightning para recibir solicitudes o intercambia códigos para pagos directos de Arkade.',
+      offline: 'Buzón sin conexión · Reintentar',
+      partial: 'Historial incompleto · Reintentar',
+      empty: 'No hay solicitudes recientes',
+      unavailable: 'Solicitud no disponible o modificada. Revisa tu historial de pagos.',
+      paid: 'Pagado',
+      submitted: 'Pago sin confirmar. Revisa la actividad antes de volver a pagar.',
+      checkActivity:
+        'Las solicitudes ya pagadas pueden reaparecer al restaurar la cartera o cambiar de dispositivo. Revisa la actividad antes de pagar.',
+      historyUnavailable:
+        'El historial de solicitudes no está disponible en este dispositivo. Revisa la actividad antes de pagar.',
+      cooldown: 'Espera unos segundos antes de enviar otra solicitud a este contacto.',
+      walletChanged:
+        'La wallet cambió durante el pago. Revisa la actividad de la wallet original antes de volver a pagar.',
+      change: 'La cartera no puede generar el cambio para este pago. Añade fondos e inténtalo de nuevo.',
+      decline: 'Rechazar',
+      review: 'Revisar',
+    },
     contacts: {
       addNew: 'Nuevo contacto',
       addressTaken: 'Esa dirección ya está guardada como otro contacto',
@@ -1351,7 +1477,10 @@ export const translations = {
       recentsEmpty: 'Los destinatarios a quienes envíes aparecerán aquí, listos para guardarlos.',
       save: 'Guardar contacto',
       saveAsContact: 'Guardar este destinatario como contacto',
-      saveFailed: 'No se pudo guardar el contacto. El almacenamiento está lleno o no disponible.',
+      saveFailed:
+        'No se pudo guardar el contacto. Comprueba el espacio disponible, recarga esta pestaña e inténtalo de nuevo.',
+      permissionChanged:
+        'Cambiaron los permisos de solicitud. Cierra el formulario y vuelve a editar el contacto para revisarlos.',
       saved: 'Contactos guardados',
       sendTo: 'Enviar a un contacto',
       sendToName: 'Enviar a {name}',
@@ -1439,6 +1568,13 @@ export const translations = {
       restoreSuccessText: 'Tu wallet, configuraciones y swaps se han restaurado correctamente.',
       restoreWallet: 'Restaurar wallet',
       restoringWallet: 'Restaurando wallet...',
+      contactsMissing:
+        'Encontramos una copia de seguridad, pero no pudimos guardar tus contactos en este dispositivo. Comprueba el espacio disponible e inténtalo de nuevo.',
+      contactsUnreadable:
+        'No pudimos leer los contactos de este dispositivo. Comprueba el almacenamiento del navegador, reinicia la configuración y vuelve a introducir tu frase de recuperación o clave.',
+      restartSetup: 'Reiniciar la configuración de la wallet',
+      retryContacts: 'Volver a restaurar los contactos',
+      skipContacts: 'Continuar sin contactos',
       rotateReceiveAddresses: 'Rotar direcciones de recepción',
       rotateReceiveSubtext:
         'Deriva una dirección nueva para cada pago entrante (wallet HD). Mejora la privacidad on-chain. Recomendado con el respaldo Nostr activado para que las direcciones rotadas se puedan recuperar al restaurar. Para usuarios avanzados.',
@@ -1664,6 +1800,11 @@ export const translations = {
       tryAgain: 'Reintentar',
     },
     send: {
+      contactNotSaved:
+        'Se envió el pago, pero no se guardó el contacto. Puedes volver a guardarlo sin enviar otro pago.',
+      retryContact: 'Volver a guardar el contacto',
+      contactSaveUnavailable:
+        'Se envió el pago, pero no se guardó el contacto. Añade al destinatario en Contactos cuando haya espacio disponible.',
       amountAboveLnurlMax: 'Monto por encima del máximo LNURL',
       amountAboveMax: 'Monto por encima del máximo',
       amountBelowLnurlMin: 'Monto por debajo del mínimo LNURL',
@@ -1683,6 +1824,7 @@ export const translations = {
       directionSendingAssets: 'Enviando activos',
       errorSendingTransaction: 'Error al enviar la transacción',
       feeChanged: 'La comisión de red cambió. Revisa el nuevo total y vuelve a tocar para firmar.',
+      paymentInProgress: 'Hay otro pago en curso. Inténtalo de nuevo cuando termine.',
       feesDeductedFromAmount: 'Las comisiones se deducirán del monto enviado',
       gettingQuote: 'Obteniendo cotización',
       insufficientAssetBalance: 'Saldo de activo insuficiente',
@@ -1803,7 +1945,7 @@ export const translations = {
       receiveViaTokensSubtext:
         'Con un monto, quien te paga también puede enviar {units}, que un tercero convierte a BTC en Arkade.',
       resetFailed:
-        'No se pudo restablecer la wallet. Es posible que se hayan borrado algunos datos; cierra otras pestañas e inténtalo de nuevo.',
+        'No se pudo restablecer la wallet. Es posible que se hayan borrado algunos datos. Cierra las demás pestañas de la wallet e inténtalo de nuevo. Si el problema persiste, comprueba tu copia de seguridad, cierra todas las pestañas de la wallet y borra los datos de este sitio en los ajustes del navegador.',
       resetWallet: 'Restablecer wallet',
       sameOperator: 'Mismo operador',
       secureChat: 'Chat seguro',
@@ -2414,6 +2556,63 @@ export const translations = {
       toggleVisibility: 'Alternar visibilidade',
       unexpectedError: 'O app encontrou um erro inesperado',
     },
+    requests: {
+      title: 'Pedidos de pagamento',
+      discoveryTitle: 'Pedidos por endereço Lightning',
+      discoveryInfo:
+        'Ao ativares os pedidos, a chave pública da tua caixa de entrada e os teus relés Nostr ficam associados a este endereço. Tu decides de quem aceitas pedidos.',
+      discoveryEnable: 'Ativar pedidos',
+      discoveryDisable: 'Desativar pedidos',
+      discoveryOther: 'Este endereço tem outra caixa de entrada. Desativa-a antes de ligares esta carteira.',
+      discoveryError: 'Não foi possível confirmar as definições dos pedidos. Tenta novamente para as verificar.',
+      myCode: 'Meu código',
+      paste: 'Também podes colar aqui o código de pedido de um contacto de confiança.',
+      verify:
+        'Confirma o código completo com o teu contacto. Ao guardá-lo ativas os pedidos neste dispositivo. Após restaurar a carteira, troquem os códigos de novo.',
+      invalidCode: 'Verifica o código, a rede e o endereço guardado. Um código diferente requer um novo contacto.',
+      ask: 'Pedir pagamento',
+      allow: 'Permitir pedidos de pagamento com este contacto',
+      from: 'Pedir a {name}',
+      sent: 'Um relay aceitou o pedido. A entrega e o pagamento ainda não foram confirmados.',
+      done: 'Concluir',
+      amount: 'Montante em sats',
+      note: 'Nota (opcional)',
+      expires: 'Expira em 7 dias. Ambos têm de guardar o código do outro.',
+      failed: 'Não foi possível confirmar a entrega. Confirma com o teu contacto antes de tentares novamente.',
+      send: 'Enviar pedido',
+      share:
+        'Partilha apenas com pessoas de confiança. Contém o teu endereço Arkade e a chave pública da tua caixa de entrada.',
+      copy: 'Copiar código',
+      shareIdentifier: 'Partilhar {address} com o serviço do destinatário ao continuar, antes de assinar',
+      link: 'Permitir pedidos',
+      linkHelp: 'Verifica se este endereço Lightning tem caixa de entrada e permite os seus pedidos.',
+      linkError:
+        'Não foi possível verificar a caixa de entrada. Verifica ambos os endereços ou troca códigos para um contacto Arkade.',
+      enableFirst: 'Ativa primeiro os pedidos para o teu endereço Lightning nos Contactos.',
+      firstRequest: 'Novo remetente · por verificar',
+      accept: 'Verificar e guardar contacto',
+      acceptHelp:
+        'A verificação consulta o seu serviço. Guardar permite pedidos. Cada pagamento exige a tua assinatura.',
+      block: 'Bloquear remetente',
+      lnExpires: 'Expira em 7 dias. O pedido encriptado inclui o teu endereço Lightning.',
+      setup: 'Guarda um endereço Lightning para receber pedidos ou troca códigos para pagamentos diretos Arkade.',
+      offline: 'Caixa de entrada offline · Tentar de novo',
+      partial: 'Histórico incompleto · Tentar de novo',
+      empty: 'Sem pedidos recentes',
+      unavailable: 'Pedido indisponível ou alterado. Verifica o teu histórico de pagamentos.',
+      paid: 'Pago',
+      submitted: 'Pagamento por confirmar. Verifica a atividade antes de pagares novamente.',
+      checkActivity:
+        'Os pedidos já pagos podem reaparecer ao restaurar a carteira ou mudar de dispositivo. Verifica a atividade antes de pagar.',
+      historyUnavailable:
+        'O histórico de pedidos não está disponível neste dispositivo. Verifica a atividade antes de pagar.',
+      cooldown: 'Aguarda alguns segundos antes de enviares outro pedido a este contacto.',
+      walletChanged:
+        'A carteira mudou durante o pagamento. Consulta a atividade da carteira original antes de voltares a pagar.',
+      change: 'A carteira não consegue dar troco para este pagamento. Adiciona fundos e tenta novamente.',
+      decline: 'Recusar',
+      review: 'Rever',
+    },
     contacts: {
       addNew: 'Novo contacto',
       addressTaken: 'Esse endereço já está guardado como outro contacto',
@@ -2436,7 +2635,10 @@ export const translations = {
       recentsEmpty: 'Os destinatários para quem enviar aparecerão aqui, prontos a guardar.',
       save: 'Guardar contacto',
       saveAsContact: 'Guardar este destinatário como contacto',
-      saveFailed: 'Não foi possível guardar o contacto. O armazenamento está cheio ou indisponível.',
+      saveFailed:
+        'Não foi possível guardar o contacto. Verifique o espaço disponível, recarregue este separador e tente novamente.',
+      permissionChanged:
+        'As permissões de pedidos mudaram. Fecha este formulário e volta a editar o contacto para as rever.',
       saved: 'Contactos guardados',
       sendTo: 'Enviar para um contacto',
       sendToName: 'Enviar para {name}',
@@ -2524,6 +2726,13 @@ export const translations = {
       restoreSuccessText: 'Sua carteira, configurações e swaps foram restaurados.',
       restoreWallet: 'Restaurar carteira',
       restoringWallet: 'Restaurando carteira...',
+      contactsMissing:
+        'Encontrámos uma cópia de segurança, mas não foi possível guardar os teus contactos neste dispositivo. Verifica o espaço disponível e tenta novamente.',
+      contactsUnreadable:
+        'Não foi possível ler os contactos neste dispositivo. Verifica o armazenamento do navegador, reinicia a configuração e volta a introduzir a tua frase de recuperação ou chave.',
+      restartSetup: 'Reiniciar a configuração da carteira',
+      retryContacts: 'Tentar restaurar os contactos novamente',
+      skipContacts: 'Continuar sem contactos',
       rotateReceiveAddresses: 'Alternar endereços de recebimento',
       rotateReceiveSubtext:
         'Deriva um novo endereço para cada pagamento recebido (carteira HD). Isso melhora a privacidade on-chain. Recomenda-se ativar os backups do Nostr para que os endereços alternados possam ser recuperados ao restaurar. Para usuários avançados.',
@@ -2748,6 +2957,11 @@ export const translations = {
       tryAgain: 'Tentar novamente',
     },
     send: {
+      contactNotSaved:
+        'O pagamento foi enviado, mas o contacto não foi guardado. Podes voltar a guardá-lo sem enviar outro pagamento.',
+      retryContact: 'Voltar a guardar o contacto',
+      contactSaveUnavailable:
+        'O pagamento foi enviado, mas o contacto não foi guardado. Adiciona o destinatário em Contactos quando houver espaço disponível.',
       amountAboveLnurlMax: 'Valor acima do máximo LNURL',
       amountAboveMax: 'Valor acima do máximo',
       amountBelowLnurlMin: 'Valor abaixo do mínimo LNURL',
@@ -2767,6 +2981,7 @@ export const translations = {
       directionSendingAssets: 'Enviando ativos',
       errorSendingTransaction: 'Erro ao enviar a transação',
       feeChanged: 'A taxa de rede mudou. Revise o novo total e toque para assinar novamente',
+      paymentInProgress: 'Há outro pagamento em curso. Tenta novamente quando terminar.',
       feesDeductedFromAmount: 'As taxas serão descontadas do valor enviado',
       gettingQuote: 'Obtendo cotação',
       insufficientAssetBalance: 'Saldo de ativos insuficiente',
@@ -2885,7 +3100,8 @@ export const translations = {
       receive: 'Receber',
       receiveViaTokens: 'Receber via tokens',
       receiveViaTokensSubtext: 'Receba pagamentos usando tokens específicos.',
-      resetFailed: 'Falha ao redefinir',
+      resetFailed:
+        'Não foi possível redefinir a carteira. Alguns dados podem ter sido apagados. Feche as outras abas da carteira e tente novamente. Se o problema persistir, verifique seu backup, feche todas as abas da carteira e limpe os dados deste site nas configurações do navegador.',
       resetWallet: 'Redefinir carteira',
       sameOperator: 'Mesmo operador',
       secureChat: 'Chat seguro',

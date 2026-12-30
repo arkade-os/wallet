@@ -101,6 +101,62 @@ it('starts the worker without holding the boot on contract sync', async () => {
   expect(mocks.setup).toHaveBeenCalledWith(expect.objectContaining({ lazyInitialization: true }))
 })
 
+describe('manual settlement', () => {
+  const start = async () => {
+    await startWallet()
+    const { service } = mocks.current
+    const settle = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    const getExpiringVtxos = vi.fn(async () => [{ value: 1000, createdAt: new Date(), expiresAt: new Date() }])
+    Object.assign(service.vtxoManager, { getExpiringVtxos })
+    Object.assign(service, { getBoardingUtxos: async () => [], settle })
+    service.getAddress.mockResolvedValue(fixtures.lib.address.ark[0].address)
+    act(() => wallet.updateWallet((current) => ({ ...current, thresholdMs: 60_000 })))
+    return { getExpiringVtxos, settle }
+  }
+
+  it('refuses before selecting inputs while a contact payment holds the send lock', async () => {
+    const { getExpiringVtxos, settle } = await start()
+    const request = vi.fn(async (_: string, _options: LockOptions, run: LockGrantedCallback<unknown>) => run(null))
+    vi.stubGlobal('navigator', { ...navigator, locks: { request } })
+
+    await expect(wallet.settlePreconfirmed()).rejects.toThrow(
+      'Another payment is in progress. Try again when it finishes.',
+    )
+    expect(request).toHaveBeenCalledWith('wallet.send', { mode: 'shared', ifAvailable: true }, expect.any(Function))
+    expect(getExpiringVtxos).not.toHaveBeenCalled()
+    expect(settle).not.toHaveBeenCalled()
+  })
+
+  it('holds the shared lock until the worker finishes settlement', async () => {
+    const { settle } = await start()
+    let finish!: () => void
+    settle.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    let held = false
+    const request = async (_: string, _options: LockOptions, run: LockGrantedCallback<unknown>) => {
+      held = true
+      try {
+        return await run({ name: 'wallet.send', mode: 'shared' })
+      } finally {
+        held = false
+      }
+    }
+    vi.stubGlobal('navigator', { ...navigator, locks: { request } })
+
+    const pending = wallet.settlePreconfirmed()
+    await vi.waitFor(() => expect(settle).toHaveBeenCalledOnce())
+    expect(held).toBe(true)
+    finish()
+    await pending
+    expect(held).toBe(false)
+  })
+
+  it('settles normally without Web Locks', async () => {
+    const { settle } = await start()
+    await wallet.settlePreconfirmed()
+    expect(settle).toHaveBeenCalledOnce()
+  })
+})
+
 it('reports syncing until the worker finishes its first sync, then reloads', async () => {
   await startWallet()
   expect(wallet.syncing).toBe(true)

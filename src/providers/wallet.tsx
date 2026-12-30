@@ -33,6 +33,7 @@ import {
 } from '../lib/storage'
 import { NavigationContext, Pages } from './navigation'
 import { canOpenWithCachedOperator, getBalance, getUnrolledVtxos, getVtxos, settleVtxos } from '../lib/operator'
+import { withSendLock } from '../lib/sendLock'
 import { decodeArkAddress } from '../lib/address'
 import { resolveExits, subtractExitedAssets, type ExitRecord } from '../lib/exitHistory'
 import { OperatorContext } from './operator'
@@ -82,6 +83,7 @@ import {
 } from '../lib/arkadeCash'
 import { mergeCash, type CashRecord } from '../lib/arkadeCashTransfer'
 import { encryptedSecretStorage } from '../lib/arkadeCashStore'
+import { createContactSession, type ContactSession } from '../lib/contactRequests'
 
 const SERVICE_WORKER_ACTIVATION_TIMEOUT_MS = 5_000
 const MESSAGE_BUS_INIT_TIMEOUT_MS = 30_000
@@ -122,6 +124,7 @@ export interface ExecutorSettlement {
 const noExecutorSettlement: ExecutorSettlement = { status: 'no-executor' }
 
 export interface WalletContextProps {
+  contactSession?: ContactSession
   cashRecords?: CashRecord[]
   pendingCashToken?: { current?: string }
   issueCash?: (amount: number) => Promise<CashRecord>
@@ -139,6 +142,7 @@ export interface WalletContextProps {
   }) => Promise<void>
   lockWallet: () => Promise<void>
   resetWallet: () => Promise<void>
+  resetIncomplete?: boolean
   settlePreconfirmed: () => Promise<void>
   unlockWallet: (password: string) => Promise<void>
   unlockWithPasskey: () => Promise<void>
@@ -284,6 +288,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const cashRecordsRef = useRef(cashRecords)
   cashRecordsRef.current = cashRecords
   const cashStoreRef = useRef<ReturnType<typeof encryptedSecretStorage>>()
+  const inbox = useRef<ContactSession>()
+  useEffect(() => () => inbox.current?.close(), [])
   const pendingCashToken = useRef<string>()
   const cashKeyRef = useRef<string>()
   const cashDeepLinkHandled = useRef(false)
@@ -301,6 +307,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const [initialized, setInitialized] = useState<boolean>(false)
   const [svcWallet, setSvcWallet] = useState<ServiceWorkerWallet>()
   const [dataReady, setDataReady] = useState(false)
+  const [resetIncomplete, setResetIncomplete] = useState(false)
   const [syncing, setSyncing] = useState(() => Boolean(wallet.pubkey))
   const [operatorRevalidation, setOperatorRevalidation] = useState<'ready' | 'checking' | 'failed'>('ready')
   const revalidatingOperator = operatorRevalidation !== 'ready'
@@ -315,7 +322,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
   const hasLoadedOnce = useRef(false)
   // A passkey-unlocked wallet has no default password to test, so whether it is open is whether this session opened it.
-  const openedThisSession = useRef(false)
+  // The first save changes wallet.pubkey after the credentials have already opened this wallet.
+  const openedThisSession = useRef<string>()
   const assetMetadataCache = useRef<Map<string, CachedAssetDetails>>(readAssetMetadataFromStorage() ?? new Map())
   const assetMetadataFailures = useRef(readAssetMetadataFailuresFromStorage())
   const assetMetadataFetches = useRef(new Set<string>())
@@ -412,6 +420,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     endExecutorSession()
     initAbortRef.current = new AbortController()
     return initAbortRef.current.signal
+  }
+
+  const closeInbox = () => {
+    inbox.current?.close()
+    inbox.current = undefined
   }
 
   const abortInitSession = () => {
@@ -648,7 +661,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     let cancelled = false
     setAuthState('unknown')
 
-    if ((wallet.passkeyPrf || wallet.lockedByBiometrics) && openedThisSession.current) {
+    if (openedThisSession.current === wallet.pubkey) {
       setAuthState('authenticated')
       return
     }
@@ -1377,6 +1390,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       birthday: credentials.birthday,
     })
     if (!didInit) return
+    closeInbox()
+    const active = initAbortRef.current
     cashStoreRef.current = undefined
     const secret = credentials.mnemonic
       ? deriveNostrKeyFromMnemonic(credentials.mnemonic, isMainnet(network))
@@ -1395,9 +1410,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     const restored = getCashRecords()
     const records = mergeCash(local, restored)
     if (!loadFailed) await cashStoreRef.current.save(records)
+    if (!active || active.signal.aborted || initAbortRef.current !== active) return
+    inbox.current = createContactSession(secret, network)
     cashKeyRef.current = keyId
     setCashRecords(records)
-    openedThisSession.current = true
+    openedThisSession.current = pubkey
     // One write with the pubkey: a failed init leaves no unlock method on a wallet that has none.
     updateWallet((current) => ({ ...current, network, operatorUrl, pubkey, ...credentials.passkeyUnlock }))
     setInitialized(true)
@@ -1519,6 +1536,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   })
 
   const lockWallet = async () => {
+    closeInbox()
     abortInitSession()
     if (!svcWallet) throw new Error('Service worker not initialized')
     if (statusPingInterval.current) clearInterval(statusPingInterval.current)
@@ -1531,7 +1549,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     setCashRecords([])
     cashRecordsRef.current = []
     cashStoreRef.current = undefined
-    openedThisSession.current = false
+    openedThisSession.current = undefined
     setAuthState('locked')
     setInitialized(false)
     setDataReady(false)
@@ -1543,43 +1561,58 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const resetWallet = async () => {
-    setCashRecords([])
-    // Aborting the session stops the LNURL history sync writing, so the purge below has nothing racing it.
-    abortInitSession()
-    lnurlResyncRef.current?.cancel()
     if (!svcWallet) throw new Error('Service worker not initialized')
-    // Before anything destructive, and fatal: these records hold preimages, so a
-    // reset that completed without them gone would hand the next wallet the
-    // previous one's payment history. Rejecting here leaves the wallet intact,
-    // and still showing balance updates, as the listeners stop only after it.
-    await clearLnurlPaymentsForReset()
-    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
-    statusPingInterval.current = undefined
-    clearTimeout(reloadTimerRef.current)
-    reloadTimerRef.current = undefined
-    removeServiceWorkerMessageHandler()
-    forgetLnurlSends()
-    // clearStorage() wipes every key, so contacts and recents go with it.
-    await clearStorage()
-    await cashStoreRef.current?.clear()
-    cashStoreRef.current = undefined
-    cashRecordsRef.current = []
+    let purged = false
+    const failures: unknown[] = []
+    const clear = async (operation: () => Promise<unknown> | undefined) => {
+      try {
+        await operation()
+      } catch (error) {
+        if (!purged) throw error
+        failures.push(error)
+      }
+    }
+
+    // Check contact storage first. After purging preimages, finish the other stores even if one fails.
+    await clear(() =>
+      clearStorage(async () => {
+        abortInitSession()
+        lnurlResyncRef.current?.cancel()
+        await clearLnurlPaymentsForReset()
+        purged = true
+        closeInbox()
+        if (statusPingInterval.current) clearInterval(statusPingInterval.current)
+        statusPingInterval.current = undefined
+        clearTimeout(reloadTimerRef.current)
+        reloadTimerRef.current = undefined
+        removeServiceWorkerMessageHandler()
+        forgetLnurlSends()
+      }),
+    )
+    await clear(async () => {
+      await cashStoreRef.current?.clear()
+      cashStoreRef.current = undefined
+      cashRecordsRef.current = []
+      setCashRecords([])
+    })
     // swap records outlive localStorage now: without this a reset leaves the
     // previous wallet's swaps in the activity list. Never fatal — a reset that
     // aborted here would leave the wallet itself half-cleared, which is worse
     // than stale swap rows.
-    await assetSwapRepository.clear().catch((err) => consoleError(err, 'failed to clear swap records'))
+    await assetSwapRepository.clear().catch(() => console.error('Failed to clear swap records'))
     setAssetSwaps([])
-    await svcWallet.clear()
-    await svcWallet.walletRepository.clear()
-    await svcWallet.contractRepository.clear()
-    openedThisSession.current = false
+    await clear(() => svcWallet.clear())
+    await clear(() => svcWallet.walletRepository.clear())
+    await clear(() => svcWallet.contractRepository.clear())
+    openedThisSession.current = undefined
+    setResetIncomplete(failures.length > 0)
     setDataReady(false)
     setBooting(false)
     hasLoadedOnce.current = false
     assetMetadataFailures.current = new Map()
     assetMetadataFetches.current = new Set()
     assetMetadataPrefetchRunning.current = null
+    if (failures.length) throw failures[0]
   }
 
   const settlePreconfirmed = async () => {
@@ -1588,7 +1621,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       throw new Error(t(operatorRevalidation === 'failed' ? 'wallet.operatorSignerUnverified' : 'wallet.syncing'))
     }
     if (!svcWallet || !vtxoManager) throw new Error('Service worker not initialized')
-    await settleVtxos(svcWallet, vtxoManager, operatorInfo.dust, wallet.thresholdMs, operatorInfo.fees?.intentFee)
+    const settle = () =>
+      settleVtxos(svcWallet, vtxoManager, operatorInfo.dust, wallet.thresholdMs, operatorInfo.fees?.intentFee)
+    await withSendLock('shared', settle, () => {
+      throw new Error(t('send.paymentInProgress'))
+    })
     notifyTxSettled()
   }
 
@@ -1613,11 +1650,20 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   return (
     <WalletContext.Provider
       value={{
+        contactSession:
+          authState === 'authenticated' &&
+          initialized &&
+          dataReady &&
+          openedThisSession.current === wallet.pubkey &&
+          inbox.current?.network === wallet.network
+            ? inbox.current
+            : undefined,
         authState,
         initWallet,
         isLocked,
         initialized,
         resetWallet,
+        resetIncomplete,
         settlePreconfirmed,
         unlockWallet,
         unlockWithPasskey,

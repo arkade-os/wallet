@@ -227,9 +227,9 @@ export default function Transaction() {
   const canSaveContact = Boolean(destinationAddress && !destinationContact && !savedContact)
   const contactBadge = destinationContact ? destinationContact.name?.trim() || t('contacts.badge') : undefined
 
-  const handleSaveContact = () => {
+  const handleSaveContact = async () => {
     if (!destinationAddress) return
-    if (!saveContact(destinationAddress, saveContactName)) return setError(t('contacts.saveFailed'))
+    if (!(await saveContact(destinationAddress, saveContactName))) return setError(t('contacts.saveFailed'))
     backupContacts(readContacts()).catch((err) => consoleError(err, 'failed to backup contacts'))
     setSavedContact(true)
     setSaveContactOpen(false)

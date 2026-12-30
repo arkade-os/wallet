@@ -5,6 +5,42 @@
   padding-bottom: 2rem;
 }
 
+.contact-request-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.625rem;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
+  border-radius: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.contact-request-card strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.contact-request-card .contact-section-head strong {
+  flex-shrink: 0;
+}
+
+.contact-request-qr {
+  width: min(60vw, 14rem);
+  align-self: center;
+}
+
+.contact-request-help,
+.contact-request-card small {
+  color: color-mix(in srgb, var(--fg) 70%, transparent);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.contact-request-code {
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .contact-section-head {
   display: flex;
   align-items: baseline;

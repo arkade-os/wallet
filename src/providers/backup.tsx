@@ -1,5 +1,5 @@
 import { Config } from '@/lib/types'
-import { Contact, readContacts, restoreContacts } from '@/lib/contacts'
+import { Contact, readContacts, startContactRestore, withoutRequestKeys } from '@/lib/contacts'
 import { ConfigContext } from './config'
 import { consoleError } from '@/lib/logs'
 import { isExecutorEnabled } from '@/lib/constants'
@@ -24,6 +24,8 @@ type NostrStorageData = {
   cash?: CashSnapshot
 }
 
+export type PartialRestore = { retryContacts: (() => Promise<boolean>) | null }
+
 type BackupContextProps = {
   backupAndUpdateConfig: (config: Config) => void
   backupConfig: (config: Config, force?: boolean) => Promise<void>
@@ -31,7 +33,7 @@ type BackupContextProps = {
   backupSolverCards: (solverCards: LocalCardInput[], configOverride?: Config) => Promise<void>
   fullBackup: (config: Config) => Promise<void>
   initialiseNostrBackup: (key: Uint8Array) => void
-  restore: (key: Uint8Array) => Promise<void>
+  restore: (key: Uint8Array) => Promise<void | PartialRestore>
   getCashRecords?: () => CashRecord[]
   backupCashRecords?: (records: CashRecord[], config?: Config) => Promise<void>
 }
@@ -51,6 +53,7 @@ export const BackupContext = createContext<BackupContextProps>({
 export function BackupProvider({ children }: { children: ReactNode }) {
   const { config, updateConfig } = useContext(ConfigContext)
   const storage = useRef<NostrStorage | null>(null)
+  const restoreAttempt = useRef(0)
   const configRef = useRef(config)
   const cashRecords = useRef<CashRecord[]>([])
   const cashKey = useRef<string>()
@@ -62,6 +65,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
       if (cashKey.current && cashKey.current !== nextKey) cashRecords.current = []
       cashKey.current = nextKey
       storage.current = new NostrStorage(key)
+      restoreAttempt.current++
     } catch (err) {
       consoleError(err, 'Failed to initialize Nostr backup')
     }
@@ -79,7 +83,9 @@ export function BackupProvider({ children }: { children: ReactNode }) {
 
   const backupContacts = async (contacts: Contact[], configOverride?: Config) => {
     if (!(configOverride ?? configRef.current).nostrBackup) return
-    await storage.current?.save(JSON.stringify({ contacts, contactsSplitVersion: 1 } satisfies NostrStorageData))
+    await storage.current?.save(
+      JSON.stringify({ contacts: withoutRequestKeys(contacts), contactsSplitVersion: 1 } satisfies NostrStorageData),
+    )
   }
 
   const backupSolverCards = async (solverCards: LocalCardInput[], configOverride?: Config) => {
@@ -121,7 +127,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
       if (!data) continue
 
       if (data.config) loaded.config = data.config
-      if (data.contacts) {
+      if (Array.isArray(data.contacts)) {
         loaded.contacts = data.contacts
         loaded.contactsSplitVersion = data.contactsSplitVersion
       }
@@ -142,19 +148,28 @@ export function BackupProvider({ children }: { children: ReactNode }) {
 
   const restore = async (key: Uint8Array) => {
     const incoming = new NostrStorage(key)
+    const attempt = ++restoreAttempt.current
+    const active = () => attempt === restoreAttempt.current
+    const restoreContacts = startContactRestore(active)
     const data = await loadData(incoming)
+    if (!active()) return
 
     if (data.config) {
       updateConfig({ ...data.config, operatorUrl: configRef.current.operatorUrl, executor: isExecutorEnabled() })
     }
-    if (data.contacts && !restoreContacts(data.contacts, data.contactsSplitVersion === 1)) {
-      consoleError(new Error('Failed to save contacts'), 'failed to restore contacts')
+    let partial: PartialRestore | undefined
+    const split = data.contactsSplitVersion === 1
+    if (data.contacts && !(await restoreContacts?.(data.contacts, split))) {
+      console.error('Failed to restore contacts')
+      const contacts = withoutRequestKeys(data.contacts)
+      partial = { retryContacts: restoreContacts ? () => restoreContacts(contacts, split) : null }
     }
+    if (!active()) return
     if (data.solverCards) {
       try {
         saveSolverCards(data.solverCards)
-      } catch (err) {
-        consoleError(err, 'failed to restore solver cards')
+      } catch {
+        console.error('Failed to restore solver cards')
       }
     }
     if (data.cash?.records) {
@@ -162,6 +177,7 @@ export function BackupProvider({ children }: { children: ReactNode }) {
     }
 
     storage.current = incoming
+    return partial
   }
 
   return (
