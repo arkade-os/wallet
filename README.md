@@ -152,8 +152,9 @@ pending payments again during the switch.
 If a delivery arrives during cleanup or the records are unreadable, it keeps
 the current operator.
 
-Settings can archive older sender refunds and reported receiver payouts
-that lack a signed payout ID. Use this only if you received the funds.
+If Taxi reported a payout to you but the wallet lacks a signed payout ID,
+you can archive the record in Settings. Older sender refunds also qualify.
+Use this only if you received the funds.
 Save the private JSON file and select it again. The wallet checks it locally.
 **Archive and switch** removes local history and leaves the payout unverified.
 A new claim, pending payment, held reservation or changed record stops the switch.

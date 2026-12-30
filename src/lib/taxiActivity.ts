@@ -31,10 +31,10 @@ export const forgetTaxiActivity = activity.forget
 export const unverifiedRefundCopy = (records: TaxiActivity[]): string | undefined => {
   if (
     !records.length ||
-    records.some((r) => {
-      if (r.expectedReleaseTxid || r.releaseTxid) return true
-      if (r.role === 'sender') return r.state !== 'refunded' || r.returnsTo === 'receiver'
-      return r.returnsTo !== 'receiver' || !r.reportedReleaseTxid || !['recovered', 'refunded'].includes(r.state)
+    !records.every((r) => {
+      if (r.expectedReleaseTxid || r.releaseTxid || r.role !== (r.returnsTo ?? 'sender')) return false
+      if (r.state === 'refunded' && r.role === 'sender') return true
+      return !!r.reportedReleaseTxid && (r.state === 'recovered' || r.state === 'refunded')
     })
   )
     return

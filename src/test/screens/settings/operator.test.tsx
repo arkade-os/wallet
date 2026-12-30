@@ -276,16 +276,22 @@ it('requires a matching saved copy and an explicit switch without verifying the 
   expect(taxiWallet.activity.unresolved('regtest')).toMatchObject([{ transferId: legacy.transferId }])
 })
 
-it.each(['refunded', 'recovered'])('requires the saved copy for an older receiver payout (%s)', async (state) => {
-  const prior = { ...legacy, state, role: 'receiver', returnsTo: 'receiver' }
+it.each([
+  ['receiver', 'refunded', 'receiver'],
+  ['receiver', 'recovered', 'receiver'],
+  ['sender', 'recovered', 'sender'],
+  ['sender', 'recovered', undefined],
+] as const)('requires a saved copy for an older %s payout (%s, returnsTo %s)', async (role, state, returnsTo) => {
+  const prior = { ...legacy, state, role, returnsTo }
   localStorage.setItem('taxiActivity', JSON.stringify([prior]))
   const { button, resetWallet } = await setup()
   await act(async () => fireEvent.click(button))
   expect(archiveAction()).toBeNull()
+  expect(downloadAction()).toBeVisible()
   const copy = await saveCopy()
   expect(JSON.parse(copy)).toMatchObject({
     status: 'unverified',
-    refunds: [{ role: 'receiver', reportedReleaseTxid: prior.releaseTxid }],
+    refunds: [{ role, reportedReleaseTxid: prior.releaseTxid }],
   })
   await chooseCopy(copy)
   expect(resetWallet).not.toHaveBeenCalled()
@@ -294,8 +300,20 @@ it.each(['refunded', 'recovered'])('requires the saved copy for an older receive
   expect(taxiWallet.activity.unresolved('regtest')[0].releaseTxid).toBeUndefined()
 })
 
-it.each([undefined, refund.expectedReleaseTxid])('never archives a live receiver collection (%s)', async (id) => {
-  const held = { ...refund, role: 'receiver', returnsTo: 'receiver', state: 'recovered', expectedReleaseTxid: id }
+it.each([
+  ['receiver', undefined],
+  ['receiver', refund.expectedReleaseTxid],
+  ['sender', undefined],
+  ['sender', refund.expectedReleaseTxid],
+] as const)('never archives a live %s collection (%s)', async (role, id) => {
+  const held = {
+    ...refund,
+    role,
+    returnsTo: role,
+    state: 'recovered',
+    expectedReleaseTxid: id,
+    reportedReleaseTxid: id,
+  }
   localStorage.setItem('taxiActivity', JSON.stringify([held]))
   const { button, resetWallet } = await setup()
   await act(async () => fireEvent.click(button))
