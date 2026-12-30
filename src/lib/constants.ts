@@ -8,6 +8,33 @@ export const testDomains = ['dev.arkade.money', 'next.arkade.money', 'pages.dev'
 export const devOperatorUrl = 'http://localhost:7070'
 export const testOperatorUrl = 'https://mutinynet.arkade.sh'
 export const mainOperatorUrl = 'https://arkade.computer'
+
+// Mirrors the OPERATOR_URL table on @arkade-os/sdk master, not yet exported by 0.5.24.
+const hostedOperatorUrls = {
+  bitcoin: mainOperatorUrl,
+  mutinynet: testOperatorUrl,
+  signet: 'https://signet.arkade.sh',
+} as const satisfies Partial<Record<NetworkName, string>>
+
+const isHostedOperatorNetwork = (network: string): network is keyof typeof hostedOperatorUrls =>
+  Object.keys(hostedOperatorUrls).includes(network)
+
+// Prefix/suffix + length instead of the whole token: docker-entrypoint.sh rewrites every
+// __VITE_NETWORK__ in the bundle at container start, and Rollup cannot fold the method calls.
+const NETWORK_PLACEHOLDER_LENGTH = '__VITE_'.length + 'NETWORK__'.length
+
+const isNetworkPlaceholder = (network: string): boolean =>
+  network.length === NETWORK_PLACEHOLDER_LENGTH && network.startsWith('__VITE_') && network.endsWith('NETWORK__')
+
+const hostedOperatorUrlFor = (network: string | undefined): string | undefined => {
+  if (!network || isNetworkPlaceholder(network)) return undefined
+  if (!isHostedOperatorNetwork(network)) {
+    const hosted = Object.keys(hostedOperatorUrls).join(', ')
+    throw new Error(`VITE_NETWORK '${network}' has no hosted operator: use one of ${hosted}, or set VITE_OPERATOR_URL`)
+  }
+  return hostedOperatorUrls[network]
+}
+
 export const defaultPassword = 'noah'
 export const minSatsToNudge = 100_000
 export const maxPercentage = import.meta.env.VITE_MAX_PERCENTAGE ?? 10
@@ -16,19 +43,25 @@ export const enableChainSwapsReceive = import.meta.env.VITE_CHAIN_SWAPS_RECEIVE_
 export const fromRuntimeEnv = (value: string | undefined): string | undefined =>
   value && !value.startsWith('__VITE_') ? value : undefined
 
-// VITE_ARK_SERVER is the deprecated name, still read so existing deployments keep working
-export const envOperatorUrl = (): string | undefined =>
-  fromRuntimeEnv(import.meta.env.VITE_OPERATOR_URL) ?? fromRuntimeEnv(import.meta.env.VITE_ARK_SERVER)
+/**
+ * VITE_ARK_SERVER is the deprecated name, still read so existing deployments keep working.
+ * @throws if VITE_NETWORK names no hosted operator; a domain fallback could put a test deploy on mainnet.
+ */
+export const envOperatorUrl = (): string | undefined => {
+  const url = fromRuntimeEnv(import.meta.env.VITE_OPERATOR_URL) ?? fromRuntimeEnv(import.meta.env.VITE_ARK_SERVER)
+  if (url) return url
+  return hostedOperatorUrlFor(import.meta.env.VITE_NETWORK)
+}
 
 export const defaultOperatorUrl = () => {
   const operatorUrl = envOperatorUrl()
   if (operatorUrl) return operatorUrl
   for (const domain of testDomains) {
     if (window.location.hostname.includes(domain)) {
-      return window.location.hostname.includes('localhost') ? devOperatorUrl : testOperatorUrl
+      return window.location.hostname.includes('localhost') ? devOperatorUrl : hostedOperatorUrls.mutinynet
     }
   }
-  return mainOperatorUrl
+  return hostedOperatorUrls.bitcoin
 }
 
 export const isMainnet = (network: NetworkName | string): boolean =>
