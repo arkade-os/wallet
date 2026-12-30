@@ -1,7 +1,19 @@
+import { createRememberedTaxiStore } from '@arkade-taxi/client/wallet'
 import { AssetDetails } from '@arkade-os/sdk'
 import { Config, LnSendActivity, Wallet } from '../lib/types'
 import { consoleError } from './logs'
+import { newRequestId } from './requestId'
 import { isValidUrl } from './validators'
+
+export const browserStorage = {
+  get length() {
+    return localStorage.length
+  },
+  key: (index: number) => localStorage.key(index),
+  getItem: (key: string) => localStorage.getItem(key),
+  setItem: (key: string, value: string) => localStorage.setItem(key, value),
+  removeItem: (key: string) => localStorage.removeItem(key),
+}
 
 // clear localStorage but persist config (with asset data reset)
 export async function clearStorage(): Promise<void> {
@@ -29,11 +41,13 @@ const setStorageItem = (key: string, value: string): void => {
 
 /** For non-critical persistence where a failed write (quota, private mode)
  * should degrade silently rather than fail the caller. */
-export const setStorageItemSafely = (key: string, value: string, context: string): void => {
+export const setStorageItemSafely = (key: string, value: string, context: string): boolean => {
   try {
     setStorageItem(key, value)
+    return true
   } catch (err) {
     consoleError(err, context)
+    return false
   }
 }
 
@@ -45,12 +59,63 @@ export const readConfigFromStorage = (): Config | undefined => {
   return getStorageItem('config', undefined, (val) => JSON.parse(val))
 }
 
-export const saveWalletToStorage = (wallet: Wallet): void => {
-  setStorageItem('wallet', JSON.stringify(wallet))
+type StoredWallet = Wallet & { instanceId?: string }
+const instanceKey = (pubkey: string) => `walletInstance:${pubkey}`
+
+const writeWallet = (wallet: StoredWallet): void => {
+  const raw = JSON.stringify(wallet)
+  if (!wallet.pubkey) return setStorageItem('wallet', raw)
+  const key = instanceKey(wallet.pubkey)
+  const before = localStorage.getItem(key)
+  const next = wallet.instanceId ?? null
+  const setId = (id: string | null) => (id === null ? localStorage.removeItem(key) : setStorageItem(key, id))
+  if (before !== next) setId(next)
+  try {
+    setStorageItem('wallet', raw)
+  } catch (error) {
+    if (before !== next && localStorage.getItem(key) === next) setId(before)
+    throw error
+  }
 }
 
-export const readWalletFromStorage = (): Wallet | undefined => {
-  return getStorageItem('wallet', undefined, (val) => JSON.parse(val))
+export const saveWalletToStorage = (wallet: Wallet): void => {
+  const previous = readWalletFromStorage()
+  // Giving a legacy wallet an ID on a settings save would invalidate its active Taxi session.
+  const instanceId = previous?.pubkey === wallet.pubkey ? previous?.instanceId : newRequestId()
+  writeWallet({ ...wallet, instanceId })
+}
+
+export const readWalletFromStorage = (): StoredWallet | undefined => {
+  return getStorageItem('wallet', undefined, (val) => {
+    const wallet = JSON.parse(val) as StoredWallet
+    // Older tabs can overwrite the settings snapshot without its current installation ID.
+    const current = wallet?.pubkey && localStorage.getItem(instanceKey(wallet.pubkey))
+    if (current) wallet.instanceId = current
+    return wallet
+  })
+}
+
+export const guardWalletReset = (check: () => void) => {
+  const owner = readWalletFromStorage()
+  const current = () => {
+    const saved = readWalletFromStorage()
+    return owner?.pubkey && saved?.pubkey === owner.pubkey && saved.instanceId === owner.instanceId ? saved : undefined
+  }
+  const validate = (revoke = false) => {
+    const saved = current()
+    if (!saved) throw new Error('Wallet changed during reset')
+    if (!revoke) return check()
+    // Invalidate peer receive sessions before the last read, even if their storage event is delayed.
+    const instanceId = newRequestId()
+    writeWallet({ ...saved, instanceId })
+    try {
+      check()
+    } catch (error) {
+      if (readWalletFromStorage()?.instanceId === instanceId) writeWallet(saved)
+      throw error
+    }
+  }
+  return { current, validate }
 }
 
 const LAST_SATS_KEY = 'lastSats'
@@ -117,6 +182,11 @@ export const readAllTransactionActivityMetadata = (): Record<string, Transaction
   getStorageItem<Record<string, TransactionActivityMetadata>>(TRANSACTION_ACTIVITY_METADATA_KEY, {}, (value) =>
     JSON.parse(value),
   )
+
+export const { read: readReceiverTaxis, remember: rememberReceiverTaxi } = createRememberedTaxiStore(
+  browserStorage,
+  consoleError,
+)
 
 // local storage caches the asset details for 24 hours
 export const ASSET_METADATA_TTL_MS = 24 * 60 * 60 * 1000

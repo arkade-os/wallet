@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { FlowContext, emptyRecvInfo } from '../../../providers/flow'
@@ -17,7 +17,7 @@ import { MUTINYNET_DEPIX_ASSET_ID, MUTINYNET_USDT_ASSET_ID } from '../../../lib/
 import { AssetsContext } from '../../../providers/assets'
 import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
-import { NavigationContext } from '../../../providers/navigation'
+import { NavigationContext, Pages } from '../../../providers/navigation'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { NotificationsContext } from '../../../providers/notifications'
@@ -29,6 +29,22 @@ import { Currencies, Language, Unit } from '../../../lib/types'
 import ReceiveQRCode from '../../../screens/Wallet/Receive/QrCode'
 import { CashContext } from '../../../providers/cash'
 import fixtures from '../../fixtures.json'
+
+type TaxiAsk = { url: string; receiverAddress: string } | undefined
+type TaxiAnswer = (ask: TaxiAsk) => { checking: boolean; taxi?: { payer: string; url: string; operatorKey: string } }
+const requestTaxi = vi.hoisted(() => ({ answer: (() => ({ checking: false })) as TaxiAnswer }))
+vi.mock('../../../hooks/useRequestTaxi', () => ({ useRequestTaxi: (ask: TaxiAsk) => requestTaxi.answer(ask) }))
+const TAXI_URL = 'http://localhost:7070'
+const taxiFor =
+  (address: string, payer = 'receiver') =>
+  (ask: TaxiAsk) =>
+    ask?.receiverAddress === address
+      ? { checking: false, taxi: { payer, url: ask.url, operatorKey: 'ab'.repeat(32) } }
+      : { checking: false }
+beforeEach(() => {
+  requestTaxi.answer = () => ({ checking: false })
+  vi.unstubAllEnvs()
+})
 
 // Mock qr module used by QrCode component
 vi.mock('qr', () => ({
@@ -116,6 +132,9 @@ type RenderOverrides = {
   fiat?: Partial<typeof mockFiatContextValue>
   limits?: Partial<typeof mockLimitsContextValue>
   language?: Language
+  navigation?: Partial<typeof mockNavigationContextValue>
+  notifications?: Partial<typeof mockNotificationsContextValue>
+  onLayout?: () => void
   cash?: {
     setVoucher: (id: string) => void
     clearVoucher: () => void
@@ -125,6 +144,13 @@ type RenderOverrides = {
   navigate?: (page: string) => void
   network?: string
   isRegistered?: (assetId: string) => boolean
+}
+
+function LayoutEvent({ run }: { run?: () => void }) {
+  useLayoutEffect(() => {
+    run?.()
+  }, [run])
+  return null
 }
 
 let receivingAddresses = { offchainAddr: '', boardingAddr: '' }
@@ -152,7 +178,7 @@ function buildTree(overrides?: RenderOverrides) {
       value={{ language, t: (k: string, p?: Record<string, string | number>) => translate(language, k, p) }}
     >
       <ToastProvider>
-        <NavigationContext.Provider value={navigation as any}>
+        <NavigationContext.Provider value={{ ...navigation, ...overrides?.navigation } as any}>
           <OperatorContext.Provider
             value={
               {
@@ -166,7 +192,9 @@ function buildTree(overrides?: RenderOverrides) {
           >
             <ConfigContext.Provider value={{ ...config, updateConfig } as any}>
               <FiatContext.Provider value={{ ...mockFiatContextValue, ...overrides?.fiat } as any}>
-                <NotificationsContext.Provider value={mockNotificationsContextValue as any}>
+                <NotificationsContext.Provider
+                  value={{ ...mockNotificationsContextValue, ...overrides?.notifications } as any}
+                >
                   <FlowContext.Provider value={flow as any}>
                     <WalletContext.Provider value={wallet as any}>
                       <CashContext.Provider value={cash as never}>
@@ -174,6 +202,7 @@ function buildTree(overrides?: RenderOverrides) {
                           <LimitsContext.Provider value={{ ...mockLimitsContextValue, ...overrides?.limits }}>
                             <BackupContext.Provider value={{ backupAndUpdateConfig, backupConfig } as any}>
                               <ReceiveQRCode />
+                              <LayoutEvent run={overrides?.onLayout} />
                             </BackupContext.Provider>
                           </LimitsContext.Provider>
                         </AssetsContext.Provider>
@@ -208,6 +237,28 @@ const tapFixture = (addrs = { off: 'ark1testaddr', bd: 'bc1testaddr' }): RenderO
   wallet: { svcWallet: mockSvcWallet as any },
 })
 
+// The screen updates recvInfo functionally; replay each update on the fixture to read what it wrote.
+const recvWrites = (setRecvInfo: ReturnType<typeof vi.fn>) =>
+  setRecvInfo.mock.calls.map(([update]) =>
+    typeof update === 'function' ? update(tapFixture().flow!.recvInfo) : update,
+  )
+
+const listeningWallet = () => {
+  let update!: (value: unknown) => void
+  const stop = vi.fn()
+  return {
+    svcWallet: {
+      ...mockSvcWallet,
+      onWalletUpdate: (callback: (value: unknown) => void) => {
+        update = callback
+        return stop
+      },
+    },
+    emit: (value: unknown) => update(value),
+    stop,
+  }
+}
+
 describe('Receive QR Code screen', () => {
   beforeEach(() => {
     copyToClipboardMock.mockClear()
@@ -216,12 +267,83 @@ describe('Receive QR Code screen', () => {
     backupConfig.mockClear()
   })
 
-  // Regression for the switched-QR path. We can't drive the Copy sheet in
-  // jsdom (IonModal portals children outside the React root so synthetic
-  // clicks on rows never fire). Instead we swap recvInfo addresses via
-  // rerender — this hits the same setQrCodeValue code path through the
-  // BIP21 effect's dep change — and assert the second tap copies the new
-  // value rather than a stale closure of the first.
+  it.each(['VTXO_UPDATE', 'UTXO_UPDATE'])(
+    'reports only a captured-wallet %s, never a raw service-worker message',
+    async (type) => {
+      const { svcWallet, emit } = listeningWallet()
+      const navigate = vi.fn()
+      const setRecvInfo = vi.fn()
+      const notifyPaymentReceived = vi.fn()
+      const add = vi.mocked(navigator.serviceWorker.addEventListener)
+      add.mockClear()
+      renderReceiveQrCode({
+        ...tapFixture(),
+        wallet: { svcWallet: svcWallet as any },
+        flow: { ...tapFixture().flow, setRecvInfo },
+        navigation: { navigate },
+        notifications: { notifyPaymentReceived },
+      })
+      const payload = type === 'VTXO_UPDATE' ? { newVtxos: [{ value: 500 }] } : { coins: [{ value: 500 }] }
+      await act(async () => {
+        const event = {
+          data: {
+            type,
+            broadcast: true,
+            walletRequestBinding: { scope: 'b'.repeat(64), network: 'regtest' },
+            payload,
+          },
+        } as MessageEvent
+        for (const [name, listener] of add.mock.calls)
+          if (name === 'message') (listener as (event: MessageEvent) => void)(event)
+      })
+      expect(navigate).not.toHaveBeenCalledWith(Pages.ReceiveSuccess)
+      expect(recvWrites(setRecvInfo)).not.toContainEqual(expect.objectContaining({ received: true }))
+      expect(notifyPaymentReceived).not.toHaveBeenCalled()
+
+      await act(async () => emit({ type, payload }))
+      expect(recvWrites(setRecvInfo)).toContainEqual(expect.objectContaining({ received: true, satoshis: 500 }))
+      expect(notifyPaymentReceived).toHaveBeenCalledWith(500)
+      expect(navigate).toHaveBeenCalledWith(Pages.ReceiveSuccess)
+    },
+  )
+
+  it('ignores a valid old-wallet update during the next wallet render before listener cleanup', async () => {
+    const first = listeningWallet()
+    const second = listeningWallet()
+    const navigate = vi.fn()
+    const notifyPaymentReceived = vi.fn()
+    const setRecvInfo = vi.fn()
+    const view = renderReceiveQrCode({
+      ...tapFixture(),
+      wallet: { svcWallet: first.svcWallet as any },
+      navigation: { navigate },
+      notifications: { notifyPaymentReceived },
+    })
+    const payment = { type: 'VTXO_UPDATE', payload: { newVtxos: [{ value: 500 }] } }
+    view.rerender(
+      buildTree({
+        ...tapFixture({ off: 'ark1walletB', bd: 'bc1walletB' }),
+        wallet: { svcWallet: second.svcWallet as any },
+        flow: { ...tapFixture().flow, setRecvInfo },
+        navigation: { navigate },
+        notifications: { notifyPaymentReceived },
+        onLayout: () => {
+          expect(first.stop).not.toHaveBeenCalled()
+          first.emit(payment)
+        },
+      }),
+    )
+    expect(navigate).not.toHaveBeenCalledWith(Pages.ReceiveSuccess)
+    expect(notifyPaymentReceived).not.toHaveBeenCalled()
+    expect(first.stop).toHaveBeenCalledOnce()
+    await act(async () => second.emit(payment))
+    expect(recvWrites(setRecvInfo)).toContainEqual(expect.objectContaining({ received: true, satoshis: 500 }))
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(Pages.ReceiveSuccess)
+    view.unmount()
+    await act(async () => second.emit(payment))
+    expect(navigate).toHaveBeenCalledOnce()
+    expect(second.stop).toHaveBeenCalledOnce()
+  })
 
   const expectNoCopyFormatsOrShare = () => {
     expect(screen.queryByRole('button', { name: 'Copy QR code' })).not.toBeInTheDocument()
@@ -686,6 +808,43 @@ describe('Receive QR Code screen — copy feedback', () => {
     copyToClipboardMock.mockImplementation((v) => Promise.resolve(v))
   })
 
+  it('offers nothing to copy until addresses arrive, then copies the ready address', async () => {
+    let provideAddresses!: (value: { offchainAddr: string; boardingAddr: string }) => void
+    const pending = new Promise<{ offchainAddr: string; boardingAddr: string }>((resolve) => {
+      provideAddresses = resolve
+    })
+    const service = {
+      ...mockSvcWallet,
+      getAddress: () => pending.then((addresses) => addresses.offchainAddr),
+      getBoardingAddress: () => pending.then((addresses) => addresses.boardingAddr),
+    }
+    const setRecvInfo = vi.fn()
+    const initial = {
+      ...tapFixture({ off: '', bd: '' }),
+      wallet: { svcWallet: service as any },
+    }
+    const view = renderReceiveQrCode({ ...initial, flow: { ...initial.flow, setRecvInfo } })
+    expect(screen.queryByRole('button', { name: 'Copy QR code' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId(/-address-copy$/)).not.toBeInTheDocument()
+    expect(copyToClipboardMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      provideAddresses({ offchainAddr: 'ark1ready', boardingAddr: 'bc1ready' })
+    })
+    const readyInfo = recvWrites(setRecvInfo).find((info) => info.offchainAddr === 'ark1ready')
+    expect(readyInfo).toEqual(expect.objectContaining({ offchainAddr: 'ark1ready', boardingAddr: 'bc1ready' }))
+    view.rerender(buildTree({ ...initial, flow: { recvInfo: readyInfo, setRecvInfo } }))
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    })
+    expect(copyToClipboardMock.mock.calls.at(-1)?.[0]).toContain('ark1ready')
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('bip21-address-copy'))
+    })
+    expect(copyToClipboardMock.mock.calls.at(-1)?.[0]).toContain('ark1ready')
+    expect(screen.queryByTestId('sheet-modal')).not.toBeInTheDocument()
+  })
+
   it('reports a refused clipboard write instead of claiming success', async () => {
     copyToClipboardMock.mockResolvedValue(false)
     renderReceiveQrCode(tapFixture())
@@ -995,6 +1154,39 @@ describe('Receive QR Code screen — Executor addresses', () => {
     await waitFor(async () => expect(await copied()).toContain(DELEGATED))
   })
 
+  it('asks the Taxi about the renewal contract it shows', async () => {
+    vi.stubEnv('VITE_TAXI_URL', TAXI_URL)
+    requestTaxi.answer = taxiFor(TWIN)
+    const svcWallet = walletOf(async () => DELEGATED)
+    const executorSettled = async (): Promise<Settlement> => ({ status: 'success' })
+    render(<Harness wallet={{ svcWallet, executorSettled } as any} />)
+
+    const uri = await copied()
+    expect(uri).toContain(`ark=${TWIN}`)
+    expect(uri).toContain('&taxi=receiver&taxiurl=http%3A%2F%2Flocalhost%3A7070')
+    expect(uri).not.toContain(OWN)
+  })
+
+  it('drops the Taxi answered for the own address once the QR moves to the renewal contract', async () => {
+    vi.stubEnv('VITE_TAXI_URL', TAXI_URL)
+    requestTaxi.answer = taxiFor(OWN)
+    let registered = false
+    const svcWallet = { ...walletOf(async () => DELEGATED), getAddress: async () => (registered ? TWIN : OWN) }
+    const failed = async (): Promise<Settlement> => ({ status: 'failure' })
+    const { rerender } = render(
+      <Harness wallet={{ svcWallet, executorSettled: failed, executorSettledCount: 0 } as any} />,
+    )
+    expect(await copied()).toContain(`ark=${OWN}`)
+    expect(await copied()).toContain('taxi=')
+
+    registered = true
+    const success = async (): Promise<Settlement> => ({ status: 'success' })
+    rerender(<Harness wallet={{ svcWallet, executorSettled: success, executorSettledCount: 1 } as any} />)
+
+    await waitFor(async () => expect(await copied()).toContain(`ark=${TWIN}`))
+    expect(await copied()).not.toContain('taxi=')
+  })
+
   it('keeps an amount entered while the addresses were still being read', async () => {
     let release!: () => void
     const svcWallet = walletOf(() => new Promise<string>((r) => (release = () => r(DELEGATED))))
@@ -1005,5 +1197,61 @@ describe('Receive QR Code screen — Executor addresses', () => {
     await act(async () => release())
 
     expect(await copied()).toContain('amount=')
+  })
+})
+
+describe('Receive QR Taxi request', () => {
+  const lastCopied = () => copyToClipboardMock.mock.calls.at(-1)?.[0] as string
+  beforeEach(() => copyToClipboardMock.mockClear())
+
+  it('names the Taxi only in the Any wallet link, without its operator key', async () => {
+    vi.stubEnv('VITE_TAXI_URL', TAXI_URL)
+    requestTaxi.answer = taxiFor('ark1testaddr')
+    renderReceiveQrCode(tapFixture())
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    await waitFor(() => expect(lastCopied()).toContain('&taxi=receiver&taxiurl='))
+    expect(lastCopied()).not.toContain('ab'.repeat(32))
+    fireEvent.click(await screen.findByRole('button', { name: /^Other formats/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /^Arkade address/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    await waitFor(() => expect(lastCopied()).toBe('ark1testaddr'))
+  })
+
+  it('holds the QR while the Taxi is checked, then shows it once', async () => {
+    vi.stubEnv('VITE_TAXI_URL', TAXI_URL)
+    const checking = vi.fn<TaxiAnswer>(() => ({ checking: true }))
+    requestTaxi.answer = checking
+    const view = renderReceiveQrCode(tapFixture())
+    await waitFor(() =>
+      expect(checking).toHaveBeenCalledWith(expect.objectContaining({ receiverAddress: 'ark1testaddr' })),
+    )
+    expect(screen.queryByTestId('receive-qr')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy QR code' })).toBeNull()
+
+    requestTaxi.answer = taxiFor('ark1testaddr')
+    view.rerender(buildTree(tapFixture()))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    await waitFor(() => expect(lastCopied()).toContain('&taxi=receiver'))
+  })
+
+  it("leaves the Taxi's URL out of an asset request when it is the network's own", async () => {
+    const assetId = 'ab'.repeat(32)
+    requestTaxi.answer = taxiFor('ark1testaddr', 'sender')
+    renderReceiveQrCode({
+      ...tapFixture(),
+      network: 'mutinynet',
+      flow: { recvInfo: { ...tapFixture().flow!.recvInfo!, assetId } },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    await waitFor(() => expect(lastCopied()).toMatch(new RegExp(`assetid=${assetId}&amount=0&taxi=sender$`)))
+  })
+
+  it('asks nothing of a Taxi on a network without one', async () => {
+    const asked = vi.fn(() => ({ checking: false }))
+    requestTaxi.answer = asked
+    renderReceiveQrCode(tapFixture())
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy QR code' }))
+    await waitFor(() => expect(lastCopied()).toContain('ark1testaddr'))
+    expect(asked).not.toHaveBeenCalledWith(expect.anything())
   })
 })

@@ -33,6 +33,9 @@ const ReactSwapsDefault = {
   recoverSwap: vi.fn(),
   quotePay: vi.fn(),
   acceptPay: vi.fn(),
+  quoteAssetPayment: vi.fn(),
+  acceptAssetPayment: vi.fn(),
+  checkAssetPayment: vi.fn(),
   receiveLightning: vi.fn(),
   sendRouter: vi.fn(),
   outcomeOf: vi.fn(),
@@ -116,7 +119,11 @@ function renderSolvers(
   )
   const result = render(tree())
   if (view === 'cards') fireEvent.click(screen.getByRole('tab', { name: 'Cards' }))
-  return { ...result, updateSwaps: () => result.rerender(tree([])) }
+  return {
+    ...result,
+    backupSolverCards: backupContextValue.backupSolverCards,
+    updateSwaps: () => result.rerender(tree([])),
+  }
 }
 
 describe('Solvers screen', () => {
@@ -390,7 +397,9 @@ describe('Solvers screen', () => {
   })
 
   it('adds a solver card and renders it in the list', async () => {
-    renderSolvers('regtest', [], 'priority')
+    const other = { network: 'mutinynet', label: 'Other', card: { name: 'Other', markets: [] } }
+    localStorage.setItem('solverCards', JSON.stringify([other]))
+    const { backupSolverCards, unmount } = renderSolvers('regtest', [], 'priority')
 
     fireEvent.click(screen.getByRole('button', { name: '+ Add new' }))
     expect(screen.getByRole('dialog', { name: 'Solver card' })).toBeInTheDocument()
@@ -402,8 +411,11 @@ describe('Solvers screen', () => {
     await waitFor(() => expect(screen.getByText('My Card')).toBeInTheDocument())
     expect(screen.getByRole('tab', { name: 'Cards' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(readSolverCards()).toHaveLength(1)
+    expect(readSolverCards().map(({ label }) => label)).toEqual(['Other', 'My Card'])
     expect(screen.getByText('You have 1 solver card stored in your wallet.')).toBeInTheDocument()
+    expect(backupSolverCards).not.toHaveBeenCalled()
+    unmount()
+    expect(backupSolverCards).toHaveBeenCalledExactlyOnceWith(readSolverCards())
   })
 
   it('labels a pointer card instead of listing no pairs', () => {
@@ -498,7 +510,7 @@ describe('Solvers screen', () => {
       'solverCards',
       JSON.stringify([{ network: 'regtest', label: 'My Card', card: { name: 'My Card', markets: [] } }]),
     )
-    renderSolvers()
+    const { backupSolverCards, unmount } = renderSolvers()
 
     expect(screen.getByText('My Card')).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])
@@ -506,6 +518,8 @@ describe('Solvers screen', () => {
 
     await waitFor(() => expect(readSolverCards()).toHaveLength(0))
     await waitFor(() => expect(screen.queryByText('My Card')).not.toBeInTheDocument())
+    unmount()
+    expect(backupSolverCards).toHaveBeenCalledExactlyOnceWith([])
   })
 
   it('shows card info when Info is clicked', async () => {

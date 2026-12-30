@@ -107,6 +107,14 @@ describe('what the send success screen claims', () => {
     expect(await screen.findByText(/sent successfully/i)).toBeDefined()
   })
 
+  it('shows and announces the sats a Taxi send paid, though it sets no total', async () => {
+    notifications.notifyPaymentSent.mockClear()
+    renderSuccess({ arkAddress: 'ark1...', satoshis: 100, txid: 'taxi-txid' })
+
+    expect(await screen.findByText(/sent successfully/i)).toHaveTextContent('€100.00 sent successfully')
+    expect(notifications.notifyPaymentSent).toHaveBeenCalledWith(100)
+  })
+
   it('says sent when the collaborative exit paid, not that it is on the way', async () => {
     renderSuccess({ address: ONCHAIN, total: 10_000, railId: WALLET_EXIT_RAIL })
 

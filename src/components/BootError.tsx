@@ -5,10 +5,11 @@ import Button from './Button'
 import Text from './Text'
 
 export default function BootError() {
-  const { loadError, reloadWallet, dismissLoadError } = useContext(WalletContext)
+  const { svcWallet, loadError, reloadWallet, dismissLoadError } = useContext(WalletContext)
   const [retrying, setRetrying] = useState(false)
 
   const handleRetry = async () => {
+    if (!svcWallet) return window.location.reload()
     setRetrying(true)
     try {
       await reloadWallet()
@@ -44,11 +45,13 @@ export default function BootError() {
           {loadError}
         </Text>
         <Button onClick={handleRetry} loading={retrying}>
-          Retry
+          {svcWallet ? 'Retry' : 'Reload'}
         </Button>
-        <Button clear onClick={dismissLoadError}>
-          Continue anyway
-        </Button>
+        {svcWallet ? (
+          <Button clear onClick={dismissLoadError}>
+            Continue anyway
+          </Button>
+        ) : null}
       </div>
     </div>,
     document.body,

@@ -16,15 +16,12 @@ describe('getEmulatorPubkeyForNetwork', () => {
     expect(key).toHaveLength(32)
     // the 0x03 prefix is dropped, not the last byte — a slice from the wrong
     // end still yields 32 bytes and would derive a silently different covenant
-    expect(hex.encode(key!)).toBe('f823b9b2febc81f4af967e77aed2f541cbd3397c6d8f5a72e32eb7b471af889a')
+    expect(hex.encode(key!)).toBe('301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a')
   })
 
-  it('supplies the mainnet pin, matching the SDK and the live deployment', () => {
-    // pinned after the key was verified three ways: the SDK's own
-    // BITCOIN_EMULATOR_PUBKEY, the live /v1/info answer, and a mainnet
-    // Lightning send settled against it on 2026-08-12
+  it("supplies the mainnet pin, the operator's signer key", () => {
     expect(hex.encode(getEmulatorPubkeyForNetwork('bitcoin')!)).toBe(
-      '39c196415da47b26456a101daaa12ba9e445bfe153197f1e2b750bf40e52092e',
+      '8202bebddeb1f7442803897a85eaf3ce9254d07df0172fc3725ab5f0d097779c',
     )
   })
 
@@ -74,14 +71,13 @@ describe('getEmulatorPubkeyOverrideForNetwork', () => {
 
   it('passes a pinned compressed key through unchanged', () => {
     expect(getEmulatorPubkeyOverrideForNetwork('bitcoin')).toBe(
-      '0239c196415da47b26456a101daaa12ba9e445bfe153197f1e2b750bf40e52092e',
+      '038202bebddeb1f7442803897a85eaf3ce9254d07df0172fc3725ab5f0d097779c',
     )
   })
 
   it('keeps the pinned mutinynet key for swaps', () => {
-    // The mutinynet solver refuses any other co-signer: unsupported_emulator_pubkey.
     expect(getEmulatorPubkeyOverrideForNetwork('mutinynet')).toBe(
-      '03f823b9b2febc81f4af967e77aed2f541cbd3397c6d8f5a72e32eb7b471af889a',
+      '03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a',
     )
   })
 

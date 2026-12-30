@@ -60,12 +60,14 @@ export default function SendSuccess() {
   const assetAmountValue = sendInfo.account?.amount ?? sendInfo.assets?.[0]?.amount ?? BigInt(0)
   const assetDecimals = sendInfo.account?.decimals ?? assetMeta?.metadata?.decimals ?? 0
 
+  // A Taxi send sets no total; a bitcoin one then paid exactly its amount.
+  const totalSats = sendInfo.total || (isAssetSend ? 0 : (sendInfo.satoshis ?? 0))
+
   // Show payment sent notification
   useEffect(() => {
-    if (sendInfo.total) notifyPaymentSent(sendInfo.total)
-  }, [sendInfo.total])
+    if (totalSats) notifyPaymentSent(totalSats)
+  }, [totalSats])
 
-  const totalSats = sendInfo.total ?? 0
   // currency formatting keys on the ticker string; a spoofed "USD" mint must
   // not earn it (account sends are designated, hence verified by id)
   const trustedTicker = sendInfo.account || (assetId && isVerifiedAsset(assetId)) ? assetTicker : undefined

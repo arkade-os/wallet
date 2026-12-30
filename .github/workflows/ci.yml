@@ -18,6 +18,9 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        submodules: recursive
+        persist-credentials: false
 
     - name: Setup Node.js
       uses: actions/setup-node@v7
@@ -40,9 +43,15 @@ jobs:
         restore-keys: |
           ${{ runner.os }}-pnpm-store-
 
+    - name: Verify carrier artifacts
+      run: node scripts/carrier-artifacts/verify.mjs
+
     - name: Install dependencies
-      run: pnpm install
-    
+      run: pnpm install --frozen-lockfile
+
+    - name: Verify the installed carrier packages
+      run: node scripts/carrier-artifacts/verify.mjs --installed
+
     - name: Run formatter
       run: pnpm format:check
 
@@ -58,5 +67,11 @@ jobs:
     - name: Run unit tests
       run: pnpm test:unit
 
+    - name: Run regtest CLI tests
+      run: pnpm test:regtest
+
+    - name: Run typecheck
+      run: pnpm typecheck
+
     - name: Run build
-      run: pnpm build 
+      run: pnpm build

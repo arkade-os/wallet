@@ -37,6 +37,7 @@ Recovery records are stored in this browser, not in the Nostr backup; use the sa
 | Variable                      | Description                                                         | Example Value                                                                        |
 | ----------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `VITE_OPERATOR_URL`           | Override the default operator URL (`VITE_ARK_SERVER` still works)   | `VITE_OPERATOR_URL=http://localhost:7070`                                            |
+| `VITE_ELECTRUM_URL`           | Regtest-only Electrum WebSocket for an isolated local stack         | `VITE_ELECTRUM_URL=ws://127.0.0.1:50003`                                             |
 | `VITE_APP_VERSION`            | App version string shown in support diagnostics                     | `VITE_APP_VERSION=1.2.3`                                                             |
 | `VITE_CHATWOOT_WEBSITE_TOKEN` | ChatWoot website token for customer support integration             | `VITE_CHATWOOT_WEBSITE_TOKEN=your-token`                                             |
 | `VITE_CHATWOOT_BASE_URL`      | ChatWoot server base URL for customer support integration           | `VITE_CHATWOOT_BASE_URL=https://app.chatwoot.com`                                    |
@@ -119,6 +120,63 @@ Install dependencies
 pnpm install
 ```
 
+### Taxi packages
+
+[Taxi's wallet client](https://github.com/ArkLabsHQ/arkade-taxi/blob/9eb998053d49ab2c5eb8feabdac9e66d32d77422/packages/client/WALLET.md)
+handles payment planning, reservation recovery, claim streams and returns.
+`src/lib/taxi.ts` binds it to browser storage, the network's configured service
+and chain height. Before writing payment state, the client checks the stored
+public key and wallet installation ID. Restoring the same key after a reset
+creates a fresh ID, so a delayed update from another tab cannot reuse the old
+session. The wallet also stores the ID separately from settings so an older
+tab saving a snapshot cannot replace it. Existing wallets without an ID keep
+working and get one when restored.
+The wallet supplies the SDK wallet, Web Locks and swap callbacks.
+
+Payment links use `taxi=receiver` or `taxi=sender` to say who repays the carrier.
+`taxiurl` is optional. When the link names a different service, the sender sees
+its full URL and must approve it for that payment before the wallet contacts it.
+Changing the payment, wallet or operator clears that approval. A free delivery
+uses the normal send flow. A charge requires a separate confirmation.
+
+“Refund reported” means the Taxi reported a refund. A sender sees “Returned”
+and a receiver sees “Completed” for a payout only after the wallet sees
+output 1 of a transaction it checked and signed. A receipt alone leaves
+the payout pending, including after a restart.
+
+Before switching operators, finish pending payments in Send and check Activity
+for claims and returns. If the refund is owed to you, the wallet keeps it
+visible until confirmed, even after 200 newer payments. A report about
+someone else's refund can age out of your history. The wallet checks for
+pending payments again during the switch.
+If a delivery arrives during cleanup or the records are unreadable, it keeps
+the current operator.
+
+If Taxi reported a payout to you but the wallet lacks a signed payout ID,
+you can archive the record in Settings. Older sender refunds also qualify.
+Use this only if you received the funds.
+Save the private JSON file and select it again. The wallet checks it locally.
+**Archive and switch** removes local history and leaves the payout unverified.
+A new claim, pending payment, held reservation or changed record stops the switch.
+
+Close or reload older tabs before using Taxi after an upgrade. A tab still
+running the old Settings screen can erase shared payment records when it
+switches operators. Resolve pending payments before rolling back or clearing
+browser storage.
+
+To review payment recovery, open `packages/client/src/wallet/paymentJournal.ts`
+at the linked revision. Before discarding an unreadable payment, the client
+compares the stored value with the original snapshot, verifies a backup, then
+checks the original again before removal. A changed record triggers a fresh check.
+The installed archive includes these sources in `dist/wallet/index.js.map`.
+
+`vendor/carrier/manifest.json` records the source revisions and digests of the
+three unpublished Taxi libraries; the SDK and swap come from npm at exact versions.
+Workspace overrides and the lockfile bind the Taxi packages to these archives, and
+the client and covenant use Wallet's SDK through scoped overrides. Run `pnpm verify:artifacts` before installation and
+`pnpm verify:artifacts --installed` afterward; verification compares installed
+package bytes with the archives without executing them.
+
 ## Development
 
 ### `pnpm run start`
@@ -144,6 +202,8 @@ Requires Docker and Node.js v20.19+ or v22.12+. The stack is driven by the in-ho
 `arkade-regtest` Node CLI (`regtest/regtest.mjs`) — no Nigiri required.
 
 Use `pnpm run regtest:stop` to stop it and `pnpm run regtest:clean` to tear it down.
+
+`pnpm test:regtest` runs the submodule's CLI checks with Node's native test runner.
 
 ### Funding your local wallet
 
@@ -183,14 +243,40 @@ Access the playwright code generator tool with:
 pnpm run test:codegen
 ```
 
-On CI the suite runs as four parallel jobs: two browser projects (`Mobile Chrome`,
+On CI the standard suite runs as four parallel jobs: two browser projects (`Mobile Chrome`,
 `Google Chrome`) times two file groups defined in `.github/workflows/playwright.yml`:
 
-- `assets-send`: `asset.test.ts`, `send.test.ts`
+- `assets-send`: `asset.test.ts`, `send.test.ts`, `send-onchain-fallback.test.ts`
 - `core`: every other file in `src/test/e2e/`
 
 The groups list files explicitly, so **a new test file must be added to one of them**,
 otherwise it will never run on CI.
+
+### Native Taxi tests
+
+Initialize the pinned `regtest` submodule and check out the solver and Taxi at
+the revisions and paths in the [Playwright workflow](.github/workflows/playwright.yml).
+Install and build the solver as shown there. Run either browser project with
+
+```bash
+node --experimental-eventsource scripts/taxi-native-ci.mjs "Google Chrome"
+node --experimental-eventsource scripts/taxi-native-ci.mjs "Mobile Chrome"
+```
+
+The [regtest fixture](regtest/README.md) starts an isolated Taxi, funded solver,
+price feed and relay. Wallet verifies the signed market card and serves the three
+registry responses from memory in the test server. An interrupted run leaves the
+checkout's registries untouched. The suite runs eight browser cases. Regtest
+simulates a lost funding response and reopens the swap database using the
+wallet’s installed SDK.
+The final browser case asks regtest to advance the isolated clock for reclaim.
+Each browser job rejects skipped, failed or flaky cases.
+
+Append `--manual` locally to keep the app, solver and isolated stack running after
+the primary tests. The harness prints the wallet URL and a loopback stop URL.
+Posting to the stop URL runs the terminal phase, then releases only that run's
+resources. The clock remains unchanged during the manual session. Manual mode is
+refused in CI.
 
 ## App links
 

@@ -23,6 +23,7 @@ export default function Toggle({ checked, onClick, text, subtext, testId }: Togg
           {subtext ? <span className='settings-toggle-card__subtext'>{subtext}</span> : null}
         </span>
         <Switch
+          aria-label={text}
           checked={checked}
           onCheckedChange={handleChange}
           data-testid={testId}

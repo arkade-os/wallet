@@ -4,7 +4,7 @@ import { useContext } from 'react'
 import { BackupContext, BackupProvider } from '../../providers/backup'
 import { ConfigContext } from '../../providers/config'
 import { mockConfigContextValue } from '../screens/mocks'
-import { saveSolverCards } from '../../lib/solverCards'
+import { readSolverCards, saveSolverCards } from '../../lib/solverCards'
 import type { Config } from '../../lib/types'
 import type { BackupEvent } from '../../lib/nostr'
 import { readContacts, readRecents, saveContacts } from '@/lib/contacts'
@@ -72,8 +72,8 @@ describe('BackupProvider restore', () => {
 
   afterEach(() => vi.restoreAllMocks())
 
-  it('backs up existing solver cards when enabling Nostr backups before fullBackup', async () => {
-    const cards = [
+  const solverCards = () => {
+    return [
       {
         network: 'regtest',
         label: 'my-card',
@@ -98,6 +98,44 @@ describe('BackupProvider restore', () => {
         },
       },
     ] as any
+  }
+
+  it.each([false, true])('restores the last solver edit in one second, deleting=%s', async (deleting) => {
+    const before = deleting ? solverCards() : []
+    const after = deleting ? [] : solverCards()
+    mocks.events = [
+      makeEvent({ solverCards: after, solverCardsUpdatedAt: 100900 }, 100, 101, 'a'),
+      makeEvent({ solverCards: before, solverCardsUpdatedAt: 100100 }, 100, 101, 'z'),
+    ]
+    renderProvider(() => undefined)
+    await restore(new Uint8Array(32))
+    expect(readSolverCards()).toEqual(after)
+  })
+
+  it.each(['a', 'z'])('keeps event order for the whole second containing legacy edit %s', async (id) => {
+    mocks.events = [
+      makeEvent({ solverCards: solverCards(), solverCardsUpdatedAt: 100900 }, 100, 101, 'b'),
+      makeEvent({ solverCards: [] }, 100, 101, id),
+      makeEvent({ solverCards: [], solverCardsUpdatedAt: 100100 }, 100, 101, 'c'),
+    ]
+    renderProvider(() => undefined)
+    await restore(new Uint8Array(32))
+    expect(readSolverCards()).toEqual([])
+  })
+
+  it('keeps event order for legacy cards and ignores precision outside the event second', async () => {
+    mocks.events = [
+      makeEvent({ solverCards: solverCards() }, 100, 101, 'b'),
+      makeEvent({ solverCards: [] }, 100, 101, 'a'),
+      makeEvent({ solverCards: [], solverCardsUpdatedAt: 300000 }, 99, 101, 'z'),
+    ]
+    renderProvider(() => undefined)
+    await restore(new Uint8Array(32))
+    expect(readSolverCards()).toEqual(solverCards())
+  })
+
+  it('backs up existing solver cards when enabling Nostr backups before fullBackup', async () => {
+    const cards = solverCards()
     saveSolverCards(cards)
 
     const updatedConfig = { ...localConfig, nostrBackup: true }
@@ -110,7 +148,10 @@ describe('BackupProvider restore', () => {
     expect(mocks.save).toHaveBeenNthCalledWith(1, JSON.stringify({ config: updatedConfig }))
     expect(mocks.save).toHaveBeenNthCalledWith(2, JSON.stringify({ contacts: [], contactsSplitVersion: 1 }))
     expect(JSON.parse(mocks.save.mock.calls[2][0]).cash.records).toEqual([])
-    expect(mocks.save).toHaveBeenNthCalledWith(4, JSON.stringify({ solverCards: cards }))
+    expect(JSON.parse(mocks.save.mock.calls[3][0])).toEqual({
+      solverCards: cards,
+      solverCardsUpdatedAt: expect.any(Number),
+    })
   })
 
   it('backs up existing contacts when enabling Nostr backups before fullBackup', async () => {
@@ -134,7 +175,10 @@ describe('BackupProvider restore', () => {
     expect(mocks.save).toHaveBeenNthCalledWith(1, JSON.stringify({ config: updatedConfig }))
     expect(mocks.save).toHaveBeenNthCalledWith(2, JSON.stringify({ contacts, contactsSplitVersion: 1 }))
     expect(JSON.parse(mocks.save.mock.calls[2][0]).cash.records).toEqual([])
-    expect(mocks.save).toHaveBeenNthCalledWith(4, JSON.stringify({ solverCards: [] }))
+    expect(JSON.parse(mocks.save.mock.calls[3][0])).toEqual({
+      solverCards: [],
+      solverCardsUpdatedAt: expect.any(Number),
+    })
   })
 
   it('keeps the local operator and applies the rest of the restored config', async () => {
