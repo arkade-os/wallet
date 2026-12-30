@@ -1879,6 +1879,19 @@ describe('Wallet swap flow', () => {
     expect(screen.queryByText(/^(Minimum|Maximum) /)).not.toBeInTheDocument()
   })
 
+  it('reports the pair as unavailable when the returned carrier alone exceeds the maximum', async () => {
+    renderSwap({
+      config: { currency: Currencies.USD, unit: Unit.SATS },
+      flow: { swapFromAssetId: USDT_ID, setSwapFromAssetId: vi.fn() },
+      swap: { markets: [{ ...btcUsdtCarrier, min_base_amount: '1', max_base_amount: '329' }] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bitcoin/i }))
+    for (const key of '10') fireEvent.click(screen.getByRole('button', { name: key }))
+    expect(await screen.findByText('Swap unavailable for this pair', undefined, { timeout: 3_000 })).toBeInTheDocument()
+    expect(screen.queryByText(/^Maximum /)).not.toBeInTheDocument()
+  })
+
   it('does not show a wildly inflated fiat preview for a sats amount before a receive asset is chosen', async () => {
     renderSwap({ config: { unit: Unit.SATS }, flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() } })
 

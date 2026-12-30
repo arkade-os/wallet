@@ -145,8 +145,12 @@ export const giveLimit = (plan: OfferPlan, bound: 'min' | 'max', dust: bigint): 
         safetyBps: plan.safetyBps,
       }).deposit.atomic
     const atLeast = (amount: bigint, floor: bigint) => (amount > floor ? amount : floor)
-    // one less than what pays a unit too much, as several deposits can round down to the same payout
-    if (bound === 'max') return depositFor(limit.atomic + 1n) - 1n
+    if (bound === 'max') {
+      // one less than what pays a unit too much, as several deposits can round down to the same payout
+      const max = depositFor(limit.atomic + 1n) - 1n
+      // a returned carrier can exceed the limit by itself, leaving no deposit that fits
+      return max < 1n ? undefined : max
+    }
     // dust binds the BTC side: the deposit when that is BTC, else the payout
     if (marketLegId(plan.deposit.asset) === BTC_ASSET_ID) return atLeast(depositFor(limit.atomic), dust)
     const receivesBtc = marketLegId(plan.receive.asset) === BTC_ASSET_ID

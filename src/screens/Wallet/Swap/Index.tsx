@@ -1951,7 +1951,9 @@ function swapValidationMessage({
     case 'below-min':
       return formatLimitMessage('Minimum', giveLimit(plan, 'min', dust), plan, fromAsset)
     case 'above-max':
-      return formatLimitMessage('Maximum', giveLimit(plan, 'max', dust), plan, fromAsset)
+      return (
+        formatLimitMessage('Maximum', giveLimit(plan, 'max', dust), plan, fromAsset) || 'Swap unavailable for this pair'
+      )
     case 'below-dust':
       return 'Amount too small'
     default:

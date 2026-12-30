@@ -385,4 +385,14 @@ describe('giveLimit', () => {
     expect(giveLimit(planFor({ ...btcUsdt, fee_bps: 10_000 }, 'base', 100n, 100_000), 'min', DUST)).toBeUndefined()
     expect(giveLimit(planFor(btcUsdtOneWay[1], 'base', 100n, 100_000), 'min', DUST)).toBeUndefined()
   })
+
+  it.each([
+    { maxSats: '329', max: undefined },
+    { maxSats: '330', max: undefined },
+    { maxSats: '331', max: undefined },
+    { maxSats: '400', max: 7n },
+  ])('has a maximum of $max when the 330-sat carrier counts towards $maxSats sats', ({ maxSats, max }) => {
+    const market = { ...btcUsdtCarrier, min_base_amount: '1', max_base_amount: maxSats }
+    expect(giveLimit(planFor(market, 'quote', 1_000n, 100_000), 'max', DUST)).toBe(max)
+  })
 })
