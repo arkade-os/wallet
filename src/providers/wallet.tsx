@@ -101,6 +101,7 @@ interface InitSvcWorkerWalletParams {
   executorUrl?: string
   walletMode?: ServiceWorkerWalletMode
   restoring?: boolean
+  birthday?: Date
 }
 
 const defaultWallet: Wallet = {
@@ -132,6 +133,8 @@ export interface WalletContextProps {
     privateKey?: Uint8Array
     walletMode?: ServiceWorkerWalletMode
     restoring?: boolean
+    /** Only for a seed generated just now; restore and unlock omit it, and the SDK keeps the stored one. */
+    birthday?: Date
     /** Onboarding sets this; the unlock paths omit it and keep the flags already stored. */
     passkeyUnlock?: InitInfo['passkeyUnlock']
   }) => Promise<void>
@@ -999,6 +1002,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       executorUrl,
       walletMode,
       restoring = false,
+      birthday,
     } = params
     try {
       setLoadingStatus(t('loading.startingWallet'))
@@ -1042,6 +1046,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         operatorUrl,
         executorUrl,
         walletMode: mode,
+        birthday,
         lazyInitialization: true,
         lazyBoarding: true,
         storage: { walletRepository, contractRepository },
@@ -1333,6 +1338,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     privateKey?: Uint8Array
     walletMode?: ServiceWorkerWalletMode
     restoring?: boolean
+    birthday?: Date
     passkeyUnlock?: InitInfo['passkeyUnlock']
   }) => {
     const operatorUrl = operatorInfo.url
@@ -1377,6 +1383,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       executorUrl,
       walletMode,
       restoring: credentials.restoring,
+      birthday: credentials.birthday,
     })
     if (!didInit) return
     cashStoreRef.current = undefined

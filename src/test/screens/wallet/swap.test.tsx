@@ -28,7 +28,16 @@ import {
   mockNavigationContextValue,
   mockWalletContextValue,
 } from '../mocks'
-import { btcDepix, btcUsdt, btcUsdtOneWay, DEPIX_ID, MARAT_ID, maratNapo, USDT_ID } from '../../lib/swapFixtures'
+import {
+  btcDepix,
+  btcUsdt,
+  btcUsdtCarrier,
+  btcUsdtOneWay,
+  DEPIX_ID,
+  MARAT_ID,
+  maratNapo,
+  USDT_ID,
+} from '../../lib/swapFixtures'
 
 const fetchMocker = createFetchMock(vi)
 fetchMocker.enableMocks()
@@ -1846,6 +1855,41 @@ describe('Wallet swap flow', () => {
     expect(await screen.findByRole('button', { name: 'Refresh offers' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.getByText(/^Minimum \S+ USD$/)).toBeInTheDocument()
+  })
+
+  it.each([
+    // $0.50 after the fee is 510 sats, plus the 330-sat carrier the solver charges for
+    { bound: 'minimum', from: 'btc', receive: /USD/i, keys: '600', limit: '840', hint: 'Minimum 840 sats' },
+    // the carrier comes back on top of the payout, so it counts towards the 100,000-sat maximum
+    { bound: 'maximum', from: USDT_ID, receive: /Bitcoin/i, keys: '120', limit: '99.97', hint: 'Maximum 99.97 USD' },
+  ])('accepts exactly the $bound it shows when a carrier is involved', async ({ from, receive, keys, limit, hint }) => {
+    renderSwap({
+      config: { currency: from === 'btc' ? Currencies.BTC : Currencies.USD, unit: Unit.SATS },
+      flow: { swapFromAssetId: from, setSwapFromAssetId: vi.fn() },
+      swap: { markets: [{ ...btcUsdtCarrier, max_base_amount: '100000' }] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    fireEvent.click(screen.getByRole('button', { name: receive }))
+    for (const key of keys) fireEvent.click(screen.getByRole('button', { name: key }))
+    expect(await screen.findByText(hint, undefined, { timeout: 3_000 })).toBeInTheDocument()
+
+    for (let i = 0; i < keys.length; i++) fireEvent.click(screen.getByRole('button', { name: 'Delete digit' }))
+    for (const key of limit) fireEvent.click(screen.getByRole('button', { name: key }))
+    await openSmartRoutingReview()
+    expect(screen.queryByText(/^(Minimum|Maximum) /)).not.toBeInTheDocument()
+  })
+
+  it('reports the pair as unavailable when the returned carrier alone exceeds the maximum', async () => {
+    renderSwap({
+      config: { currency: Currencies.USD, unit: Unit.SATS },
+      flow: { swapFromAssetId: USDT_ID, setSwapFromAssetId: vi.fn() },
+      swap: { markets: [{ ...btcUsdtCarrier, min_base_amount: '1', max_base_amount: '329' }] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bitcoin/i }))
+    for (const key of '10') fireEvent.click(screen.getByRole('button', { name: key }))
+    expect(await screen.findByText('Swap unavailable for this pair', undefined, { timeout: 3_000 })).toBeInTheDocument()
+    expect(screen.queryByText(/^Maximum /)).not.toBeInTheDocument()
   })
 
   it('does not show a wildly inflated fiat preview for a sats amount before a receive asset is chosen', async () => {
