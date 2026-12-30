@@ -262,6 +262,27 @@ it('starts the wallet when the Executor refuses the registration', async () => {
   expect(wallet.svcWallet).toBe(mocks.current.service)
 })
 
+describe('wallet birthday', () => {
+  const privateKey = new Uint8Array(32).fill(1)
+
+  it('reaches the SDK for a wallet created just now', async () => {
+    const birthday = new Date()
+    await startWallet(mockConfigContextValue.config, { privateKey, restoring: false, birthday })
+
+    expect(mocks.setup).toHaveBeenCalledWith(expect.objectContaining({ birthday }))
+  })
+
+  // A birthday later than the real one hides coins under operator keys retired in between.
+  it.each([
+    ['unlock', undefined],
+    ['restore', true],
+  ])('is never made up on %s', async (_, restoring) => {
+    await startWallet(mockConfigContextValue.config, { privateKey, restoring })
+
+    expect(mocks.setup).toHaveBeenCalledWith(expect.objectContaining({ birthday: undefined }))
+  })
+})
+
 describe('restoring from a seed', () => {
   const restoring = { privateKey: new Uint8Array(32).fill(1), restoring: true }
 

@@ -118,6 +118,7 @@ describe('Init screen — passkey wallets', () => {
         mnemonic: words,
         passkeyPrf: true,
         restoring: false,
+        birthday: expect.any(Date),
         passkeyUnlock: { passkeyPrf: true, passkeyId: 'ab', passkeyRpId: 'localhost', lockedByBiometrics: false },
       }),
     )
@@ -149,6 +150,7 @@ describe('Init screen — passkey wallets', () => {
         mnemonic: words,
         password: 'cafe',
         restoring: false,
+        birthday: expect.any(Date),
         passkeyUnlock: { lockedByBiometrics: true, passkeyId: 'ab', passkeyRpId: 'localhost' },
       }),
     )
@@ -181,6 +183,8 @@ describe('Init screen — passkey wallets', () => {
         passkeyUnlock: { passkeyPrf: true, passkeyId: 'cd', passkeyRpId: 'localhost', lockedByBiometrics: false },
       }),
     )
+    // The words may be years old: a birthday of today would hide coins under keys retired since.
+    expect(setInitInfo.mock.calls.at(-1)?.[0]).not.toHaveProperty('birthday')
   })
 
   it('ignores a passkey login that lands after the screen is gone', async () => {

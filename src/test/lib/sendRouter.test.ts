@@ -37,7 +37,9 @@ vi.mock('../../lib/operator', async (importOriginal) => ({
 const consoleError = vi.fn()
 vi.mock('../../lib/logs', () => ({ consoleError: (...args: unknown[]) => consoleError(...args), consoleLog: vi.fn() }))
 
-const RECIPIENT = 'bcrt1qv9zftxjdep9x3sq85aguvd3d4n7dj4ytnf4ez7'
+/** Taproot: the swap rail refuses any other payout. */
+const RECIPIENT = 'bcrt1pq6gt72nxevsxk5fwl3h2sx56jeah6qfzh98mksxyakkg5l0q65gsa27khh'
+const SEGWIT_V0 = 'bcrt1qv9zftxjdep9x3sq85aguvd3d4n7dj4ytnf4ez7'
 const INVOICE = fixtures.lib.bolt11.invoice
 const INVOICE_SATS = fixtures.lib.bolt11.amountSats
 const ARK_ADDRESS = fixtures.lib.address.ark[0].address
@@ -199,7 +201,7 @@ describe('quoteIsForThisSend: the wrong-address guard', () => {
   // paid the FIRST recipient.
   const screen = { destination: RECIPIENT, satoshis: 9_500, total: 10_000 }
   const quote = { amount: 9_500, total: 10_000 }
-  const OTHER = 'bcrt1pq6gt72nxevsxk5fwl3h2sx56jeah6qfzh98mksxyakkg5l0q65gsa27khh'
+  const OTHER = SEGWIT_V0
 
   it('funds a quote for the send the screen is showing', () => {
     expect(quoteIsForThisSend(quote, screen, RECIPIENT)).toBe(true)

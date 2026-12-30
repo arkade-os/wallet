@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { previewSolverQuote, validateSwapPlan } from '../../lib/solverQuote'
-import { btcUsdt, btcUsdtOneWay } from './swapFixtures'
+import { giveLimit, previewSolverQuote } from '../../lib/solverQuote'
+import { btcUsdt, btcUsdtCarrier, btcUsdtOneWay } from './swapFixtures'
 import { planOffer, quoteOffer, solverDirectionKey, solverId } from '@arkade-os/solver-discovery'
-import { ASSET_CARRIER_SATS, findMarket, QUOTE_OPTIONS } from '@arkade-os/swap/protocol'
+import { ASSET_CARRIER_SATS, findMarket, QUOTE_OPTIONS, validatePlan } from '@arkade-os/swap/protocol'
 import { saveSolverCardEnabled, saveSolverRouting } from '../../lib/solverRouting'
 import { assetSwapRepository } from '../../lib/swapRepository'
 import { solverHealth } from '../../lib/solverHealth'
@@ -10,7 +10,7 @@ import { solverHealth } from '../../lib/solverHealth'
 describe('solver quote preview', () => {
   beforeEach(() => localStorage.clear())
   it.each(['bounds', 'cancel'])('does not penalize a solver for %s', async (reason) => {
-    const market = { ...btcUsdt, max_base_amount: '1' }
+    const market = { ...btcUsdt, max_quote_amount: '500' }
     const error = Object.assign(new Error('cancelled'), { name: 'AbortError' })
     const fetchImpl = vi.fn(async () => {
       if (reason === 'cancel') throw error
@@ -31,8 +31,8 @@ describe('solver quote preview', () => {
   })
 
   it('reports definitive amount exclusion only after all saved solvers produced invalid plans', async () => {
-    const first = { ...btcUsdt, source: 'first', max_base_amount: '1' }
-    const second = { ...btcUsdt, source: 'second', max_base_amount: '5000' }
+    const first = { ...btcUsdt, source: 'first', max_quote_amount: '100' }
+    const second = { ...btcUsdt, source: 'second', max_quote_amount: '500' }
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ bitcoin: { usd: 100000 } }))) as typeof fetch
 
     await expect(
@@ -47,7 +47,7 @@ describe('solver quote preview', () => {
   it('does not infer negotiated solver incapability from an invalid indicative feed plan', async () => {
     const market = {
       ...btcUsdt,
-      max_base_amount: '5000',
+      max_quote_amount: '500',
       discovery_pubkey: 'ab'.repeat(32),
       transports: { nostr: { relays: ['wss://solver.test'] } },
     }
@@ -60,7 +60,7 @@ describe('solver quote preview', () => {
   it.each([true, false])(
     'preserves amount uncertainty when a saved feed also fails (invalid first: %s)',
     async (invalidFirst) => {
-      const invalid = { ...btcUsdt, source: 'invalid', max_base_amount: '1' }
+      const invalid = { ...btcUsdt, source: 'invalid', max_quote_amount: '500' }
       const unknown = { ...btcUsdt, source: 'unknown', price_feed: 'https://unknown.example/price' }
       const fetchImpl = vi.fn(async (url: string | URL | Request) => {
         if (String(url) === unknown.price_feed) throw new Error('offline')
@@ -296,8 +296,8 @@ describe('solver quote preview', () => {
     expect(plan.receive.atomic).toBeLessThan(BigInt(1000))
   })
 
-  it('skips a solver whose give maximum cannot serve the entered amount', async () => {
-    const small = { ...btcUsdt, source: 'small', max_base_amount: '5000' }
+  it('skips a solver whose payout maximum cannot serve the entered amount', async () => {
+    const small = { ...btcUsdt, source: 'small', max_quote_amount: '500' }
     const large = { ...btcUsdt, source: 'large' }
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ bitcoin: { usd: 100000 } }))) as typeof fetch
     const plan = await previewSolverQuote(
@@ -345,29 +345,54 @@ describe('solver quote preview', () => {
   })
 })
 
-describe('validateSwapPlan', () => {
-  const base_asset = { ...btcUsdt.base_asset, id: 'arkade:mutinynet/slip44:1' }
-  const oneWay = { ...btcUsdtOneWay[0], base_asset }
-  const check = (market: typeof btcUsdt, giveAmount: bigint, balance = giveAmount, dust = 330n) =>
-    validateSwapPlan(
-      planOffer({ market, give: 'base', giveAmount, feedValue: 100_000, ...QUOTE_OPTIONS }),
-      balance,
-      dust,
-    )
+describe('giveLimit', () => {
+  const DUST = 330n
+  const planFor = (market: typeof btcUsdt, give: 'base' | 'quote', giveAmount: bigint, feedValue: number | string) =>
+    planOffer({ market, give, giveAmount, feedValue, carrierSats: ASSET_CARRIER_SATS, ...QUOTE_OPTIONS })
 
-  it('checks everything but the deposit bound on a one-way row', () => {
-    expect(check(oneWay, 10_000n)).toBeUndefined()
-    expect(check(oneWay, 10_000n, 9_999n)).toBe('insufficient-balance')
-    expect(check(oneWay, 500n)).toBe('below-min')
-    expect(check(oneWay, 6_000_000n)).toBe('above-max')
-    expect(check(oneWay, 10_000n, 10_000n, 10_001n)).toBe('below-dust')
+  const perSideFee = { solver_fee: { base: { bps: 10, flat: '100' }, quote: { bps: 30, flat: '5' } } }
+  const markets: [string, typeof btcUsdt][] = [
+    ['a plain spread', btcUsdt],
+    ['a carrier', btcUsdtCarrier],
+    ['a flat fee', { ...btcUsdt, fee_flat: '10' }],
+    ['a fee per side', { ...btcUsdtCarrier, ...perSideFee }],
+    ['a payout minimum under dust', { ...btcUsdt, min_quote_amount: '1', min_base_amount: '1' }],
+  ]
+  const cases = markets.flatMap(([name, market]) =>
+    (['base', 'quote'] as const).flatMap((give) =>
+      [100_000, '48853.17361255974675394872'].map((feed) => ({ name, market, give, feed })),
+    ),
+  )
+
+  it.each(cases)('is the last amount accepted with $name, giving $give at $feed', ({ market, give, feed }) => {
+    const plan = planFor(market, give, 1_000n, feed)
+    const check = (amount: bigint) => validatePlan(planFor(market, give, amount, feed), amount, DUST)
+    const min = giveLimit(plan, 'min', DUST)!
+    const max = giveLimit(plan, 'max', DUST)!
+
+    expect(check(min)).toBeUndefined()
+    if (min > 1n) expect(check(min - 1n)).toMatch(/^below-/)
+    expect(check(max)).toBeUndefined()
+    expect(check(max + 1n)).toBe('above-max')
+  })
+
+  it('counts the carrier the solver charges for', () => {
+    expect(giveLimit(planFor(btcUsdt, 'base', 100n, 100_000), 'min', DUST)).toBe(510n)
+    expect(giveLimit(planFor(btcUsdtCarrier, 'base', 100n, 100_000), 'min', DUST)).toBe(840n)
+  })
+
+  it('has no answer when no deposit can satisfy the limit', () => {
+    expect(giveLimit(planFor({ ...btcUsdt, fee_bps: 10_000 }, 'base', 100n, 100_000), 'min', DUST)).toBeUndefined()
+    expect(giveLimit(planFor(btcUsdtOneWay[1], 'base', 100n, 100_000), 'min', DUST)).toBeUndefined()
   })
 
   it.each([
-    ['a payout side the solver disabled', { min_quote_amount: '0', max_quote_amount: '0' }, 'side-disabled'],
-    ['a malformed deposit bound', { min_base_amount: '0' }, 'side-disabled'],
-    ['a deposit under the bound the card sets', { min_base_amount: '20000' }, 'below-min'],
-  ])('still refuses %s', (_, bounds, error) => {
-    expect(check({ ...btcUsdt, ...bounds }, 10_000n)).toBe(error)
+    { maxSats: '329', max: undefined },
+    { maxSats: '330', max: undefined },
+    { maxSats: '331', max: undefined },
+    { maxSats: '400', max: 7n },
+  ])('has a maximum of $max when the 330-sat carrier counts towards $maxSats sats', ({ maxSats, max }) => {
+    const market = { ...btcUsdtCarrier, min_base_amount: '1', max_base_amount: maxSats }
+    expect(giveLimit(planFor(market, 'quote', 1_000n, 100_000), 'max', DUST)).toBe(max)
   })
 })

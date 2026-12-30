@@ -21,6 +21,13 @@ export const btcUsdt: DiscoveredMarket = {
   sourceType: 'registry',
 }
 
+// discovery qualifies asset ids; without this one the planner sees no carrier to charge or return
+export const btcUsdtCarrier: DiscoveredMarket = {
+  ...btcUsdt,
+  quote_asset: { ...btcUsdt.quote_asset, caip19_id: `arkade:mutinynet/asset:${USDT_ID}` },
+  charges_delivered_carrier: true,
+}
+
 // one solver pricing each direction on its own row; `0/0` is the side that row never pays out
 export const btcUsdtOneWay: [givesBtc: DiscoveredMarket, givesUsdt: DiscoveredMarket] = [
   {
