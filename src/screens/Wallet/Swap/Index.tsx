@@ -24,6 +24,7 @@ import { formatFiatAmountParts, normalizeBitcoinUnit, prettyFiatAmount, prettyNu
 import { hapticLight, hapticSubtle, hapticTap } from '../../../lib/haptics'
 import { swapRouteTicker } from '../../../lib/swapDisplay'
 import { BTC_ASSET_ID, findMarket, l1ScriptForAddress, validatePlan } from '@arkade-os/swap/protocol'
+import { giveLimit } from '../../../lib/solverQuote'
 import { marketLegId, preFeeDisplayRate } from '../../../lib/swapMarkets'
 import { type AssetSwapQuoteSnapshot } from '../../../lib/swapRepository'
 import { Currencies, Unit } from '../../../lib/types'
@@ -369,6 +370,7 @@ export default function WalletSwap() {
   const fundsShort = exceedsBalance || lacksChangeCarrier
   const validationMessage = swapValidationMessage({
     amount,
+    dust: operatorInfo.dust,
     exceedsBalance,
     lacksChangeCarrier,
     fromAsset,
@@ -1911,6 +1913,7 @@ function amountForQuote(amount: string, fromAsset: SwapAsset): string {
 
 function swapValidationMessage({
   amount,
+  dust,
   exceedsBalance,
   lacksChangeCarrier,
   fromAsset,
@@ -1921,6 +1924,7 @@ function swapValidationMessage({
   status,
 }: {
   amount: string
+  dust: bigint
   exceedsBalance: boolean
   lacksChangeCarrier: boolean
   fromAsset: SwapAsset
@@ -1945,9 +1949,9 @@ function swapValidationMessage({
     case 'side-disabled':
       return 'Swap unavailable for this pair'
     case 'below-min':
-      return formatLimitMessage('Minimum', plan.limits.min, plan, fromAsset)
+      return formatLimitMessage('Minimum', giveLimit(plan, 'min', dust), plan, fromAsset)
     case 'above-max':
-      return formatLimitMessage('Maximum', plan.limits.max, plan, fromAsset)
+      return formatLimitMessage('Maximum', giveLimit(plan, 'max', dust), plan, fromAsset)
     case 'below-dust':
       return 'Amount too small'
     default:
@@ -1979,40 +1983,22 @@ function swapValidationText(message: string, t: (key: string) => string): string
 /** plan.limits bound the RECEIVE side (see validatePlan), but the user is
  * typing the GIVE (from) side — quoting a receive-side minimum/maximum while
  * they're staring at the from-asset field reads as a typo ("Minimum 1 USDT"
- * while typing a BTC amount). Convert through the plan's own price into the
- * equivalent give-side amount instead. */
+ * while typing a BTC amount). `limit` is the equivalent deposit (giveLimit). */
 function formatLimitMessage(
-  label: string,
-  limit: OfferPlan['limits']['min'],
+  label: 'Minimum' | 'Maximum',
+  limit: bigint | undefined,
   plan: OfferPlan,
   fromAsset: SwapAsset,
 ): string {
-  if (!limit) return ''
-  const rate = preFeeDisplayRate(plan)
-  if (!rate) return ''
-  const isMin = label === 'Minimum'
-  // the limits bound the NET receive side (post-fee), but the rate is the
-  // pre-fee price — gross the bound up by the market fee or the suggested
-  // give amount pays out just under the minimum. In whole atomic units, as the
-  // plan takes the fee off a payout already rounded down to one
-  const netBps = 10_000 - plan.market.fee_bps
-  const gross = Number(limit.atomic) * (netBps > 0 ? 10_000 / netBps : 1)
-  const grossAtomic = isMin ? Math.ceil(gross - 1e-9) : Math.floor(gross + 1e-9)
-  const grossProtocol = grossAtomic / Math.pow(10, plan.receive.asset.decimals)
-  // the rate is oriented give→receive, so dividing the receive-side limit by
-  // it lands back on the give side in both market orientations. The card's own
-  // limits on the give side play no part: they cap what the solver pays out in
-  // that asset, not what it takes in
-  const raw = (grossProtocol / rate) * protocolToDisplayScale(fromAsset)
+  if (limit === undefined) return ''
+  const raw = new Decimal(fromAtomic(limit, plan.deposit.asset.decimals)).mul(protocolToDisplayScale(fromAsset))
   // round the bound so the displayed amount actually satisfies it: a minimum
   // rounds up, a maximum rounds down — round-to-nearest could display a
-  // minimum one atomic unit short of clearing the check, so entering exactly
-  // the suggested amount still failed (the epsilon absorbs float noise). The
-  // bound can never be finer than the asset's own precision: a 0-decimal
-  // sats/₿ unit ceils to whole units, never "296.3665 sats"
-  const decimals = Math.min(swapAmountDecimals(raw), fromAsset.decimals)
-  const scale = Math.pow(10, decimals)
-  const value = isMin ? Math.ceil(raw * scale - 1e-9) / scale : Math.floor(raw * scale + 1e-9) / scale
+  // minimum one atomic unit short of clearing the check. The bound can never
+  // be finer than the asset's own precision: a 0-decimal sats/₿ unit rounds to
+  // whole units, never "296.3665 sats"
+  const decimals = Math.min(swapAmountDecimals(raw.toNumber()), fromAsset.decimals)
+  const value = raw.toDecimalPlaces(decimals, label === 'Minimum' ? Decimal.ROUND_UP : Decimal.ROUND_DOWN)
   return `${label} ${prettyNumber(value, decimals)} ${fromAsset.ticker}`.trim()
 }
 

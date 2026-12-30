@@ -1,4 +1,5 @@
 import {
+  planOffer,
   quoteOffer,
   orderSolverMarkets,
   rankSolverMarkets,
@@ -8,8 +9,9 @@ import {
   type DiscoveredMarket,
   type OfferPlan,
 } from '@arkade-os/solver-discovery'
-import { ASSET_CARRIER_SATS, findMarket, QUOTE_OPTIONS, validatePlan } from '@arkade-os/swap/protocol'
+import { ASSET_CARRIER_SATS, BTC_ASSET_ID, findMarket, QUOTE_OPTIONS, validatePlan } from '@arkade-os/swap/protocol'
 import { effectiveSolverRouting } from './solverRouting'
+import { marketLegId } from './swapMarkets'
 import { solverUsage } from './swapRecords'
 import { solverHealth } from './solverHealth'
 import { getActiveLanguage } from './language'
@@ -108,4 +110,49 @@ export const previewSolverQuote = async (
     return invalidPlan
   }
   throw lastError
+}
+
+/** A plan's price as a decimal string. It came from a decimal feed value, so it always terminates. */
+const priceAsDecimal = ({ num, den }: OfferPlan['price']): string => {
+  const maxPlaces = den.toString(2).length
+  let places = 0
+  let digits = num
+  while (digits % den !== 0n) {
+    if (++places > maxPlaces) throw new Error('price is not a decimal')
+    digits *= 10n
+  }
+  return `${digits / den}e-${places}`
+}
+
+/**
+ * The smallest or largest deposit, in atomic units, whose payout is within the plan's limits. The planner
+ * inverts it, so every charge it applies counts: spread, flat fees, and the carrier charged or returned.
+ */
+export const giveLimit = (plan: OfferPlan, bound: 'min' | 'max', dust: bigint): bigint | undefined => {
+  const limit = plan.limits[bound]
+  if (!limit) return undefined
+  try {
+    const feedValue = priceAsDecimal(plan.price)
+    /** The smallest deposit paying at least `wantAmount`. */
+    const depositFor = (wantAmount: bigint) =>
+      planOffer({
+        // the plan's price is already in atomic units
+        market: { ...plan.market, price_decimals: 0 },
+        give: plan.give,
+        wantAmount,
+        feedValue,
+        carrierSats: ASSET_CARRIER_SATS,
+        safetyBps: plan.safetyBps,
+      }).deposit.atomic
+    const atLeast = (amount: bigint, floor: bigint) => (amount > floor ? amount : floor)
+    // one less than what pays a unit too much, as several deposits can round down to the same payout
+    if (bound === 'max') return depositFor(limit.atomic + 1n) - 1n
+    // dust binds the BTC side: the deposit when that is BTC, else the payout
+    if (marketLegId(plan.deposit.asset) === BTC_ASSET_ID) return atLeast(depositFor(limit.atomic), dust)
+    const receivesBtc = marketLegId(plan.receive.asset) === BTC_ASSET_ID
+    return atLeast(depositFor(receivesBtc ? atLeast(limit.atomic, dust) : limit.atomic), 1n)
+  } catch {
+    // no deposit satisfies the limit, as when the spread takes the whole payout
+    return undefined
+  }
 }

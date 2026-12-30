@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { previewSolverQuote } from '../../lib/solverQuote'
-import { btcUsdt, btcUsdtOneWay } from './swapFixtures'
-import { quoteOffer, solverDirectionKey, solverId } from '@arkade-os/solver-discovery'
-import { ASSET_CARRIER_SATS, findMarket, QUOTE_OPTIONS } from '@arkade-os/swap/protocol'
+import { giveLimit, previewSolverQuote } from '../../lib/solverQuote'
+import { btcUsdt, btcUsdtCarrier, btcUsdtOneWay } from './swapFixtures'
+import { planOffer, quoteOffer, solverDirectionKey, solverId } from '@arkade-os/solver-discovery'
+import { ASSET_CARRIER_SATS, findMarket, QUOTE_OPTIONS, validatePlan } from '@arkade-os/swap/protocol'
 import { saveSolverCardEnabled, saveSolverRouting } from '../../lib/solverRouting'
 import { assetSwapRepository } from '../../lib/swapRepository'
 import { solverHealth } from '../../lib/solverHealth'
@@ -342,5 +342,47 @@ describe('solver quote preview', () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ bid: 99_000, ask: 101_000 }))) as typeof fetch
     const plan = await previewSolverQuote(btcUsdtOneWay, from, to, amount, 'mutinynet', fetchImpl)
     expect(plan.market).toEqual(row)
+  })
+})
+
+describe('giveLimit', () => {
+  const DUST = 330n
+  const planFor = (market: typeof btcUsdt, give: 'base' | 'quote', giveAmount: bigint, feedValue: number | string) =>
+    planOffer({ market, give, giveAmount, feedValue, carrierSats: ASSET_CARRIER_SATS, ...QUOTE_OPTIONS })
+
+  const perSideFee = { solver_fee: { base: { bps: 10, flat: '100' }, quote: { bps: 30, flat: '5' } } }
+  const markets: [string, typeof btcUsdt][] = [
+    ['a plain spread', btcUsdt],
+    ['a carrier', btcUsdtCarrier],
+    ['a flat fee', { ...btcUsdt, fee_flat: '10' }],
+    ['a fee per side', { ...btcUsdtCarrier, ...perSideFee }],
+    ['a payout minimum under dust', { ...btcUsdt, min_quote_amount: '1', min_base_amount: '1' }],
+  ]
+  const cases = markets.flatMap(([name, market]) =>
+    (['base', 'quote'] as const).flatMap((give) =>
+      [100_000, '48853.17361255974675394872'].map((feed) => ({ name, market, give, feed })),
+    ),
+  )
+
+  it.each(cases)('is the last amount accepted with $name, giving $give at $feed', ({ market, give, feed }) => {
+    const plan = planFor(market, give, 1_000n, feed)
+    const check = (amount: bigint) => validatePlan(planFor(market, give, amount, feed), amount, DUST)
+    const min = giveLimit(plan, 'min', DUST)!
+    const max = giveLimit(plan, 'max', DUST)!
+
+    expect(check(min)).toBeUndefined()
+    if (min > 1n) expect(check(min - 1n)).toMatch(/^below-/)
+    expect(check(max)).toBeUndefined()
+    expect(check(max + 1n)).toBe('above-max')
+  })
+
+  it('counts the carrier the solver charges for', () => {
+    expect(giveLimit(planFor(btcUsdt, 'base', 100n, 100_000), 'min', DUST)).toBe(510n)
+    expect(giveLimit(planFor(btcUsdtCarrier, 'base', 100n, 100_000), 'min', DUST)).toBe(840n)
+  })
+
+  it('has no answer when no deposit can satisfy the limit', () => {
+    expect(giveLimit(planFor({ ...btcUsdt, fee_bps: 10_000 }, 'base', 100n, 100_000), 'min', DUST)).toBeUndefined()
+    expect(giveLimit(planFor(btcUsdtOneWay[1], 'base', 100n, 100_000), 'min', DUST)).toBeUndefined()
   })
 })
