@@ -350,10 +350,7 @@ button {
   height: auto;
   min-height: 100%;
   padding-top: 0;
-}
-
-.wallet-home-content > .content-shell > div {
-  min-height: calc(100dvh + 11rem);
+  padding-bottom: var(--padding-bottom);
 }
 
 .home-stack {
